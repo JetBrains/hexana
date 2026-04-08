@@ -9,7 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.intellij.openapi.application.invokeLater
-import com.intellij.openapi.application.runReadActionBlocking
+import com.intellij.openapi.application.runReadAction
 import org.jetbrains.hexana.HexViewStateHolder
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.ui.components.Table
@@ -47,7 +47,7 @@ fun WasmComponentPanelExports( wasmBinaryProvider: WasmComponentBinaryProvider,
                 ContextMenuItem("Navigate to WIT definition") {
                     val exportRecord = exports[rowIndex]
                     invokeLater {
-                        runReadActionBlocking {
+                        runReadAction {
                             navigateToWitDefinition(exportRecord.exportName, state.project)
                         }
                     }
