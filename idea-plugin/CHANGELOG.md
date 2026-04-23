@@ -14,6 +14,12 @@
 
 ### Security
 
+## 0.8.1 - 2026-04-23
+
+### Fixed
+
+- Minor bug fixes and improvements
+
 ## 0.8 - 2026-04-21
 
 ### Added
