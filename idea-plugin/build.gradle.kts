@@ -188,6 +188,15 @@ tasks {
             outputFile.get().asFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(rawScheme)))
         }
     }
+
+    register("verifyHexanaToolsetUpToDate") {
+        group = "verification"
+        description =
+            "Temporary TeamCity compatibility task for release/0.8 where generated toolset verification is unavailable."
+        doLast {
+            logger.lifecycle("Skipping Hexana toolset verification on release/0.8: generation tasks are not present on this branch.")
+        }
+    }
 }
 
 kotlin {

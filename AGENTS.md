@@ -136,3 +136,6 @@ Docker build instructions for the Rust modules already exist in `wasm-modules/RE
 ## Known Project Quirks
 
 - `README.md` is mostly publishing-oriented and does not describe the implementation in enough detail. Trust code, build files, and nested `AGENTS.md` files over the README for architecture.
+- On `release/0.8`, `:idea-plugin:verifyHexanaToolsetUpToDate` and `:mcp:server:verifyHexanaToolDispatcherUpToDate` are
+  no-op TeamCity compatibility tasks. The real generated-source verification pipeline from newer branches is not
+  backported there.

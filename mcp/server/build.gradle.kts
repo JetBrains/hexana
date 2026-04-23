@@ -79,6 +79,15 @@ tasks.register<Test>("integrationTest") {
     )
 }
 
+tasks.register("verifyHexanaToolDispatcherUpToDate") {
+    group = "verification"
+    description =
+        "Temporary TeamCity compatibility task for release/0.8 where generated MCP dispatcher verification is unavailable."
+    doLast {
+        logger.lifecycle("Skipping Hexana tool dispatcher verification on release/0.8: generation tasks are not present on this branch.")
+    }
+}
+
 kotlin {
     jvmToolchain(21)
 }
