@@ -128,12 +128,18 @@ class WasmtimeCommandLineState(
     companion object {
         private val LOG = Logger.getInstance(WasmtimeCommandLineState::class.java)
 
+        private val IS_WINDOWS: Boolean =
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+        private val WASMTIME_EXE_NAME: String =
+            if (IS_WINDOWS) "wasmtime.exe" else "wasmtime"
+
         val DEFAULT_WASMTIME_PATH: String =
-            System.getProperty("user.home") + File.separator + ".wasmtime" + File.separator + "bin" + File.separator + "wasmtime"
+            System.getProperty("user.home") + File.separator + ".wasmtime" + File.separator + "bin" + File.separator + WASMTIME_EXE_NAME
 
         fun resolveDefaultWasmtimePath(): String {
             val defaultPath = DEFAULT_WASMTIME_PATH
-            return if (File(defaultPath).exists()) defaultPath else "wasmtime"
+            return if (File(defaultPath).exists()) defaultPath else WASMTIME_EXE_NAME
         }
     }
 }

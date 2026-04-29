@@ -206,12 +206,13 @@ internal object WacComponentComposer {
     }
 
     private fun resolveWasmToolsPath(): String? {
+        val exeName = if (IS_WINDOWS) "wasm-tools.exe" else "wasm-tools"
         val candidates = listOfNotNull(
-            System.getenv("HOME")?.let { "$it/.cargo/bin/wasm-tools" },
-            "wasm-tools",
+            userHome()?.let { File(it, ".cargo${File.separator}bin${File.separator}$exeName").path },
+            exeName,
         )
         return candidates.firstOrNull { path ->
-            if (path == "wasm-tools") {
+            if (path == exeName) {
                 isCommandAvailable(path)
             } else {
                 File(path).exists()
@@ -220,12 +221,13 @@ internal object WacComponentComposer {
     }
 
     private fun resolveWacPath(): String? {
+        val exeName = if (IS_WINDOWS) "wac.exe" else "wac"
         val candidates = listOfNotNull(
-            System.getenv("HOME")?.let { "$it/.cargo/bin/wac" },
-            "wac",
+            userHome()?.let { File(it, ".cargo${File.separator}bin${File.separator}$exeName").path },
+            exeName,
         )
         return candidates.firstOrNull { path ->
-            if (path == "wac") {
+            if (path == exeName) {
                 isCommandAvailable(path)
             } else {
                 File(path).exists()
@@ -235,7 +237,8 @@ internal object WacComponentComposer {
 
     private fun isCommandAvailable(command: String): Boolean {
         return try {
-            val process = ProcessBuilder("which", command)
+            val whichCommand = if (IS_WINDOWS) "where" else "which"
+            val process = ProcessBuilder(whichCommand, command)
                 .redirectErrorStream(true)
                 .start()
             process.waitFor() == 0
@@ -243,6 +246,14 @@ internal object WacComponentComposer {
             false
         }
     }
+
+    private fun userHome(): String? =
+        System.getProperty("user.home")
+            ?: System.getenv("HOME")
+            ?: System.getenv("USERPROFILE")
+
+    private val IS_WINDOWS: Boolean =
+        System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
     data class ComposeResult(
         val wasmPath: String,

@@ -55,8 +55,9 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     WasmtimeCommandLineState.resolveDefaultWasmtimePath()
                 }
 
+                val lldbExe = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "lldb.exe" else "lldb"
                 val commandLine = GeneralCommandLine().apply {
-                    exePath = "lldb"
+                    exePath = lldbExe
                     addParameter("--")
                     addParameter(wasmtimePath)
                     addParameters(buildResult.arguments)
