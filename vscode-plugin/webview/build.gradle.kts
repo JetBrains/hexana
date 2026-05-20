@@ -58,3 +58,10 @@ val copyWasmPrinterDev by tasks.registering(Copy::class) {
 tasks.named("jsBrowserDevelopmentWebpack") {
     finalizedBy(copyWasmPrinterDev)
 }
+
+// jsBrowserDistribution (Sync) reads the same directories that copyWasmPrinter
+// / copyWasmPrinterDev write into. Without an explicit edge, Gradle 9 rejects
+// the build with an implicit-dependency validation error.
+tasks.matching { it.name == "jsBrowserDistribution" }.configureEach {
+    dependsOn(copyWasmPrinter, copyWasmPrinterDev)
+}
