@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- Goto Symbol / Search Everywhere → Symbols now surfaces `.wit` declarations, component-model exports, and regular `.wasm` exports; picking a `.wasm` export opens the file and selects the matching row in the Exports tab
+
 ### Changed
 
 ### Deprecated
@@ -13,6 +13,12 @@
 ### Fixed
 
 ### Security
+
+## 0.9.1 - 2026-0520
+
+### Added
+
+- Goto Symbol / Search Everywhere → Symbols now surfaces `.wit` declarations, component-model exports, and regular `.wasm` exports; picking a `.wasm` export opens the file and selects the matching row in the Exports tab
 
 ## 0.9 - 2026-05-07
 
