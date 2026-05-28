@@ -11,6 +11,8 @@
 ### Removed
 
 ### Fixed
+- Now we list entries for regular ZIP files instead of showing "no classes"
+- Added a missing scrollbar to the classes/entries list for JAR/ZIP files
 
 ### Security
 
