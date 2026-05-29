@@ -11,11 +11,15 @@
 ### Removed
 
 ### Fixed
+
+### Security
+
+## 0.10.1 - 2025-05-29
+
+### Fixed
 - Now we list entries for regular ZIP files instead of showing "no classes"
 - Added a missing scrollbar to the classes/entries list for JAR/ZIP files
 - Fixed problems with JIT binaries
-
-### Security
 
 ## 0.10 - 2025-05-27
 
