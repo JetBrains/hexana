@@ -66,6 +66,7 @@ Run the narrowest command that proves your change.
 - Build the standalone MCP server: `./gradlew :mcp:server:build`
 - Build the plugin ZIP: `./gradlew :idea-plugin:buildPlugin`
 - Build the FUS scheme artifact: `./gradlew :idea-plugin:buildEventsScheme`
+- Run the TeamCity Tests build aggregator: `./gradlew teamcityCiTests`
 - Run JVM parser tests: `./gradlew :wasmParser:jvmTest`
 - Run JS browser parser tests: `./gradlew :wasmParser:jsBrowserTest`
 - Run WasmJS browser parser tests: `./gradlew :wasmParser:wasmJsBrowserTest`

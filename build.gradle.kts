@@ -52,6 +52,25 @@ plugins.withType<WasmNodeJsRootPlugin> {
     }
 }
 
+// Aggregator task driven by hexana-teamcity-configuration's `Tests` build configuration.
+// Keep this list branch-local: release/0.8 does not contain the newer parser,
+// disassembly, shared-plugin, VS Code, or MCP generator modules.
+tasks.register("teamcityCiTests") {
+    group = "verification"
+    description = "Aggregate every subproject's test surface for the TeamCity Tests build."
+    val taskPaths = listOf(
+        ":analytics:allTests",
+        ":binaryProvider:allTests",
+        ":encdec:allTests",
+        ":wasmParser:allTests",
+        ":idea-plugin:test",
+        ":mcp:core:build",
+        ":mcp:server:test",
+        ":mcp:server:integrationTest",
+    )
+    taskPaths.forEach { dependsOn(it) }
+}
+
 subprojects {
     val ignoreTestFailuresOnTeamCity = providers.gradleProperty("teamcityIgnoreTestFailures")
         .map(String::toBoolean)
