@@ -21,6 +21,122 @@
 - Fixed the problem with the directory whose name is ended on .wasm
 - Tabs UX improvements
 
+## 0.10.2 - 2025-06-03
+
+### Added
+
+- GraalVM Web Image: `.wasm` modules compiled from Java via Web Image (`native-image --tool:svm-wasm`) are detected by
+  their `interop`/`jsbody`/`compat` import fingerprint. Functions whose names demangle to a Java method get a "Java"
+  badge — in the Functions tab and inline on each code-section entry in the WAT (virtualized) view — that opens the
+  corresponding method's bytecode. Available when the module retained function names (built with debug names);
+  stripped/minified and Graal-internal functions are left unbadged
+- jitview: the `.jit` view splits into Combined / Bytecode / Machine Code tabs, each with multiline selection and copy
+  (full text / bytecode / hex / instruction bytes), a per-tab Go-To-Offset, and a symbol-name header showing the current
+  method; the Machine Code tab can copy offset + instruction bytes
+- jitview: search compiled methods by inlined callee with `in:<method>` — surfaces every nmethod that inlined the given
+  method, using the JVMTI inline records in the dump
+- JIT Viewer: new "Instrument JMH forks" option attaches the dump agent to each forked JMH benchmark JVM via a bundled
+  `-javaagent`, writing one `ClassName_method.jit` per benchmark; because it rides on JVM options (not JMH's `-prof`) it
+  works for any JMH run type — the IDE gutter run, the Gradle JMH plugin, and `org.openjdk.jmh.Main`
+- WAT (virtualized): custom sections now render as a foldable entry — an `offset hex name` header with the section's raw
+  content below, shown in selectable `u8`/`u16`/`u32`/`u64`/`ascii`/`utf8` encodings (the same representation as Data
+  entries)
+
+### Changed
+
+- WAT (virtualized): WasmGC `(rec …)` recursive type groups now render as a collapsible group (collapsed by default)
+  instead of a flat list of types; reference-type targets show as `$typeN` (e.g. `(ref null $type4923)`)
+- Binary editor: switching tabs now cancels the previous tab's in-flight off-thread analysis (for example the Top size
+  tree) instead of letting it run to completion, so navigating away frees CPU and background threads for the tab you
+  just opened
+
+### Fixed
+
+- Top (size analysis): switching to the Top tab no longer freezes the IDE on large binaries — the top-level size tree
+  and data-segment parse ran inside composition on the EDT; they now build off-thread with a loading indicator
+- Functions tab: the Name column and the unreachable `●` marker were keyed by the defined-function row index rather than
+  the global function index, so for modules with function imports both were shifted by the import count; they now
+  resolve the correct name and reachability for every row
+- WAT (virtualized): opening a large WasmGC binary no longer hangs the IDE. The type section's single `(rec …)` group
+  (tens of thousands of types) was rendered as one multi-megabyte row, freezing the UI thread in text layout; it now
+  folds to a collapsible group with each type as a separate virtualized row, and the view's model is built off the UI
+  thread
+- Top (size analysis): restoring a Top tab on startup no longer freezes the IDE on large modules — the size tree's depth
+  metrics were still computed during composition on the EDT even though the tree data was already built off-thread; they
+  now compute off-thread together with the tree
+- WAT: the WAT text conversion was rebuilt on every recomposition and its background coroutine was never cancelled when
+  leaving the tab; it is now created once and cancelled on tab switch
+
+## 0.10.1 - 2025-05-29
+
+### Fixed
+
+- Now we list entries for regular ZIP files instead of showing "no classes"
+- Added a missing scrollbar to the classes/entries list for JAR/ZIP files
+- Fixed problems with JIT binaries
+
+## 0.10 - 2025-05-27
+
+### Added
+
+- Goto Symbol / Search Everywhere → Symbols now surfaces `.wit` declarations, component-model exports, and regular
+  `.wasm` exports; picking a `.wasm` export opens the file and selects the matching row in the Exports tab
+- Editable binary documents — inline WAT row editing, hex-cell editing, length-changing append+redirect, IDE-keymap
+  Undo/Redo, Discard / Finalize buttons, sidecar persistence with restore-on-reopen — plus a virtualized WAT viewer with
+  per-entry Function / Data / Import / Export breakouts (foldable xxd bodies, `u8`/`u16`/`u32`/`u64`/`ascii`/`utf8` view
+  modes for Data), Go-To-Declaration / Go-To-Symbol / Back / Forward navigation through the IDE keymap, and a section
+  shortcut bar.
+- Java archives & class files: hex view on top + tabs/list below for `.jar`/`.zip`/`.war`/`.apk` (searchable, sortable
+  class list) and `.class` (header / WAT-style foldable methods with decoded bytecode / constant pool); project-view
+  `Open in... → Hexana` action for archives, including entries under External
+  Libraries. [#91](https://github.com/JetBrains/hexana/issues/91)
+- JIT Viewer run-configuration tab — opt-in attachment of the bundled JVMTI agent to any Java run configuration;
+  configurable per-run dump file (`default.jit`) that auto-opens in Hexana when the run completes.
+- WASM proposals used by a binary now are displayed in the information bar, and corresponding arguments are passed to
+  the runtimes to enable them for run configurations
+- Experimental support for [ELF, Mach-O, PE](https://github.com/JetBrains/hexana/issues/90)
+- Experimental support for llvm-objdump disassembly
+
+### Changed
+
+- Improved support for GraalVM for run configurations – now we support builds of GraalVM without the embedded wasm
+  runner
+- Fixed issues with debug not hitting the breakpoints when the information is encoded in the .debug_loc section in DWARF
+- Fixed WASM debug backwards compatibility with IntelliJ IDEA 2025
+- Improved MCP
+
+## 0.9.1 - 2026-05-20
+
+### Added
+
+- Goto Symbol / Search Everywhere → Symbols now surfaces `.wit` declarations, component-model exports, and regular
+  `.wasm` exports; picking a `.wasm` export opens the file and selects the matching row in the Exports tab
+
+## 0.9 - 2026-05-07
+
+### Added
+
+- Experimental support for WASM debugging (requires llvm 22.1 or newer; works only with wasmtime and wamr; works only
+  for targets debuggable with lldb)
+- Added support for WAMR for running and debugging
+- Added an option to specify a custom GraalVM home dir for running (previously only built-in Graal was used)
+- UX: added an information bar showing file size (hover to see some stats), module kind and with run/debug buttons
+- UX: improvements for the 'Top' tab: added headers, sorting, scrolling
+- UX: when opening a nested module, you now see a backreference allowing to easily navigate back to the containing
+  module
+- Java: [RedHat/Chicory Java completion and inspections](https://github.com/JetBrains/hexana/issues/22)
+- Java: [Oracle/GraalWasm Java completion and inspections](https://github.com/JetBrains/hexana/issues/20)
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
 ## 0.8.2 - 2026-04-30
 
 ### Added
