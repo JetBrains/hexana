@@ -14,6 +14,12 @@
 
 ### Security
 
+## 0.10.3 - 2026-06-10
+
+### Fixed
+
+- Problems with statistics
+
 ## 0.10.2 - 2026-06-03
 
 ### Added
