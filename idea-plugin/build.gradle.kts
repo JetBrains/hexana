@@ -3,7 +3,9 @@ import groovy.json.JsonSlurper
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
+import org.jetbrains.intellij.platform.gradle.tasks.PublishPluginTask
 import org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask
+import org.jetbrains.intellij.platform.gradle.tasks.SignPluginTask
 import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware
 
 plugins {
@@ -23,6 +25,9 @@ group = "org.jetbrains.hexana"
 
 val baseVersion = project.property("pluginVersion") as String
 val hexanaBuild = project.property("hexanaBuild")
+val hexanaPublishPluginArchiveFile =
+    providers.gradleProperty("hexanaPublishPluginArchiveFile").orNull?.takeIf { it.isNotBlank() }
+val hexanaPublishChannel = providers.gradleProperty("hexanaPublishChannel").orNull?.takeIf { it.isNotBlank() }
 val defaultIdeaType = ideLibs.versions.defaultIdeType.map(IntelliJPlatformType::valueOf)
 version = when (hexanaBuild) {
     "release" -> {
@@ -65,6 +70,7 @@ dependencies {
         // TODO: whenever composeUI() will be updated, we can safely remove direct dependencies to dekstop runtime
         // see https://chat.example.invalid/archives/CHANNEL/p1763485226889799
         composeUI()
+        zipSigner()
     }
 
     implementation(project(":analytics"))
@@ -99,7 +105,9 @@ intellijPlatform {
 
     publishing {
         token = providers.gradleProperty("publishToken")
-        if (hexanaBuild == "nightly") {
+        if (hexanaPublishChannel != null) {
+            channels = listOf(hexanaPublishChannel)
+        } else if (hexanaBuild == "nightly") {
             channels = listOf("nightly")
         }
     }
@@ -134,6 +142,36 @@ tasks {
     withType<org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask>().configureEach {
         //jvmArgs("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:5007")
         jvmArgs("-Xmx8g", "-XX:HeapDumpPath=/tmp")
+    }
+
+    named<SignPluginTask>("signPlugin") {
+        hexanaPublishPluginArchiveFile?.let {
+            archiveFile.set(project.file(it))
+        }
+    }
+
+    named<PublishPluginTask>("publishPlugin") {
+        hexanaPublishPluginArchiveFile?.let {
+            val explicitPublishChannel = hexanaPublishChannel
+                ?: throw GradleException(
+                    "hexanaPublishChannel must be set when hexanaPublishPluginArchiveFile is set.",
+                )
+            val expectedBuild = when (explicitPublishChannel) {
+                "default" -> "release"
+                "nightly" -> "nightly"
+                else -> throw GradleException(
+                    "Unsupported hexanaPublishChannel '$explicitPublishChannel' when hexanaPublishPluginArchiveFile " +
+                            "is set. Expected 'default' or 'nightly'.",
+                )
+            }
+            val actualBuild = hexanaBuild.toString()
+            if (actualBuild != expectedBuild) {
+                throw GradleException(
+                    "hexanaBuild must be '$expectedBuild' when publishing a prebuilt archive to " +
+                            "'$explicitPublishChannel', but was '$actualBuild'.",
+                )
+            }
+        }
     }
 
     patchPluginXml {
