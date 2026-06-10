@@ -14,6 +14,13 @@
 
 ### Security
 
+## 0.8.3 - 2026-06-10
+
+### Fixed
+
+- Fixed the problem with the directory whose name is ended on .wasm
+- Tabs UX improvements
+
 ## 0.8.2 - 2026-04-30
 
 ### Added
