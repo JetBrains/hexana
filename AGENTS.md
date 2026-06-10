@@ -67,6 +67,7 @@ Run the narrowest command that proves your change.
 - Build the plugin ZIP: `./gradlew :idea-plugin:buildPlugin`
 - Build the FUS scheme artifact: `./gradlew :idea-plugin:buildEventsScheme`
 - Run the TeamCity Tests build aggregator: `./gradlew teamcityCiTests`
+- Run the TeamCity UI-driver test aggregator: `./gradlew :ui-driver-tests:teamcityUiDriverTests`
 - Run JVM parser tests: `./gradlew :wasmParser:jvmTest`
 - Run JS browser parser tests: `./gradlew :wasmParser:jsBrowserTest`
 - Run WasmJS browser parser tests: `./gradlew :wasmParser:wasmJsBrowserTest`

@@ -33,3 +33,12 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+// Aggregator task driven by hexana-teamcity-configuration's `UI Driver Tests` build.
+// Keep the surface broad on purpose: any UI driver test class present in this
+// branch is picked up automatically without a DSL change.
+tasks.register("teamcityUiDriverTests") {
+    group = "verification"
+    description = "Aggregate every UI driver test for the TeamCity UI Driver Tests build."
+    dependsOn(tasks.test)
+}

@@ -30,6 +30,7 @@ Do not use this module as the default validation path for normal parser or edito
 
 ## Run Command
 
+- `./gradlew :ui-driver-tests:teamcityUiDriverTests`
 - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaWasmProjectDriverTest`
 
 ## Required Environment Configuration
