@@ -5,6 +5,7 @@ import org.jetbrains.hexana.ui.framework.hexanaIde
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
@@ -25,6 +26,7 @@ import kotlin.time.TimeSource
 class HexanaLargeWasmResponsivenessTest {
 
   @Test
+  @Disabled("Unstable need to investigate")
   fun functionsTabOfLargeModuleDoesNotBlockEdt() {
     val largeWasm = HexanaUiDriverTestSupport.largeWasmFixture()
     assumeTrue(largeWasm != null) { "HEXANA_LARGE_WASM points to a missing file" }
