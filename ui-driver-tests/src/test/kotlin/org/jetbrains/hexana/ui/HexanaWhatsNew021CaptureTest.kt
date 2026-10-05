@@ -48,7 +48,10 @@ class HexanaWhatsNew021CaptureTest {
         val project = Files.createTempDirectory("hexana-021-hex-")
         val before = compileNativeFixture(project, "before", "return a + b;")
         val after = compileNativeFixture(project, "after", "return a * b;")
-        hexanaIde("hexana-021-hex-diff", projectDir = project, configure = { showWhatsNewOnNewVersion(false) }) {
+        hexanaIde("hexana-021-hex-diff", projectDir = project, configure = {
+            showWhatsNewOnNewVersion(false)
+            lightLaf()
+        }) {
             maximizeWindow()
             closeProjectToolWindow()
             closeServicesToolWindow()
@@ -65,7 +68,10 @@ class HexanaWhatsNew021CaptureTest {
         val project = Files.createTempDirectory("hexana-021-functions-")
         val before = compileNativeFixture(project, "before", "return a + b;")
         val after = compileNativeFixture(project, "after", "return a * b;")
-        hexanaIde("hexana-021-native-function-diff", projectDir = project, configure = { showWhatsNewOnNewVersion(false) }) {
+        hexanaIde("hexana-021-native-function-diff", projectDir = project, configure = {
+            showWhatsNewOnNewVersion(false)
+            lightLaf()
+        }) {
             maximizeWindow()
             closeProjectToolWindow()
             closeServicesToolWindow()
@@ -116,10 +122,38 @@ class HexanaWhatsNew021CaptureTest {
         val source = project.resolve("$name.c")
         Files.writeString(source, "__attribute__((noinline)) int hexana_add(int a, int b) { $body }\n")
         val output = project.resolve("$name.o")
-        val process = ProcessBuilder("gcc", "-c", "-O0", "-fno-stack-protector", "-o", output.toString(), source.toString()).redirectErrorStream(true).start()
+        // On macOS, cross-compile to x86_64 ELF: the host Mach-O .o surfaces the ltmp0 assembler
+        // label instead of 'hexana_add', and aarch64 codegen has no 'imul' for the assertion below.
+        // The CI agent (Windows x64) keeps plain gcc, which emits COFF with both already correct.
+        val compiler = if (System.getProperty("os.name").contains("mac", ignoreCase = true)) {
+            listOf("clang", "-target", "x86_64-unknown-linux-gnu")
+        } else {
+            listOf("gcc")
+        }
+        val process = ProcessBuilder(
+            compiler + listOf("-c", "-O0", "-fno-stack-protector", "-o", output.toString(), source.toString()),
+        ).redirectErrorStream(true).start()
         val log = process.inputStream.bufferedReader().readText()
         check(process.waitFor() == 0) { "Native fixture compilation failed: $log" }
         return output
+    }
+
+    /** Same ExperimentalLight laf.xml patch as HexanaWasmGcTypeGraphCaptureTest: release art is light-theme. */
+    private fun org.jetbrains.hexana.ui.framework.HexanaIdeConfiguration.lightLaf() {
+        patchContext { context ->
+            val optionsDir = context.paths.configDir.resolve("options").createDirectories()
+            Files.writeString(
+                optionsDir.resolve("laf.xml"),
+                """
+                <application>
+                  <component name="LafManager" autodetect="false">
+                    <laf themeId="ExperimentalLight" />
+                  </component>
+                </application>
+                """.trimIndent()
+            )
+            context
+        }
     }
 
     private fun copyScreenshot(driver: Driver, name: String) {
