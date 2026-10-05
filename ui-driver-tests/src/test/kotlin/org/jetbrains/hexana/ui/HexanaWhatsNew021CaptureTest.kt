@@ -118,6 +118,60 @@ class HexanaWhatsNew021CaptureTest {
         }
     }
 
+    @Test
+    fun captureScriptSuiteRun() {
+        val project = Files.createTempDirectory("hexana-021-suite-")
+        val playground = repoRoot().resolve("examples/scripting-playground")
+        val wasm = project.resolve("app-debug.wasm")
+        Files.copy(playground.resolve("bin/app-debug.wasm"), wasm)
+        val tests = project.resolve("hexana-script/tests").createDirectories()
+        Files.copy(playground.resolve("hexana-script/tests/app.test.js"), tests.resolve("app.test.js"))
+        Files.copy(
+            playground.resolve("hexana-script/tests/helpers/expect.mjs"),
+            tests.resolve("helpers").createDirectories().resolve("expect.mjs"),
+        )
+        hexanaIde("hexana-021-script-suite", projectDir = project, configure = {
+            showWhatsNewOnNewVersion(false)
+            lightLaf()
+        }) {
+            maximizeWindow()
+            closeProjectToolWindow()
+            closeServicesToolWindow()
+            openAbsoluteFile(wasm)
+            // The action hides until the suite-declaration cache warms up, and the first
+            // update() is what triggers the background fill: retry until it is enabled.
+            val actionDeadline = System.nanoTime() + 120.seconds.inWholeNanoseconds
+            while (true) {
+                val attempt = runCatching { driver.invokeAction("hexana.runSuitesForBinary") }
+                if (attempt.isSuccess) break
+                check(System.nanoTime() < actionDeadline) {
+                    "runSuitesForBinary never became enabled: ${attempt.exceptionOrNull()?.message}"
+                }
+                Thread.sleep(1_000)
+            }
+            // Neither the console banner nor tree rows are addressable via byText (canvas and
+            // tree-row rendering); target the SM tree component itself and expand it. The run
+            // itself takes well under a second once the console exists.
+            val testTree = driver.ui
+                .x(com.intellij.driver.sdk.ui.components.elements.JTreeUiComponent::class.java) {
+                    byClass("SMTRunnerTestTreeView")
+                }
+                .waitFound(120.seconds)
+            Thread.sleep(3_000)
+            // All tests pass, and the console's passed-tests filter is off by default here,
+            // which leaves the tree with just the root row: toggle it on, then expand.
+            driver.ui.x { byAccessibleName("Show Passed") }.waitFound(10.seconds).click()
+            Thread.sleep(500)
+            testTree.expandAll()
+            Thread.sleep(1_500)
+            // Put the suite source (with its gutter run icons) above the test console.
+            openAbsoluteFile(tests.resolve("app.test.js"))
+            clearNotifications()
+            Thread.sleep(3_000)
+            copyScreenshot(driver, "script-suite-run")
+        }
+    }
+
     private fun compileNativeFixture(project: Path, name: String, body: String): Path {
         val source = project.resolve("$name.c")
         Files.writeString(source, "__attribute__((noinline)) int hexana_add(int a, int b) { $body }\n")
