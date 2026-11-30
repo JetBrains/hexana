@@ -210,6 +210,10 @@
                 "type": "string",
                 "description": "CDP WebSocket debugger URL; skips endpoint discovery for nodejs/browser."
               },
+              "pageUrl": {
+                "type": "string",
+                "description": "Browser tab to attach to: a substring of its URL or title. Without it, a browser with several tabs asks which one."
+              },
               "wasmFile": {
                 "type": "string",
                 "description": "Optional local copy of the running module, for DWARF and disassembly. Without it, Node.js/Chrome sessions read the module from the target."

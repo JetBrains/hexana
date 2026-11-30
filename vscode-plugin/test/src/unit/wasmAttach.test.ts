@@ -159,6 +159,66 @@ describe('wasm debugger attach', function () {
                 .to.equal('ws://127.0.0.1/page');
         });
 
+        describe('browser tab choice', function () {
+            const tabs = [
+                {id: 'A', type: 'page', title: 'Wasm demo', url: 'http://localhost:8080/demo.html',
+                    webSocketDebuggerUrl: 'ws://127.0.0.1/page/A'},
+                {id: 'N', type: 'page', title: 'New Tab', url: 'chrome://newtab/',
+                    webSocketDebuggerUrl: 'ws://127.0.0.1/page/N'},
+                {id: 'B', type: 'page', title: 'Docs', url: 'https://example.com/docs',
+                    webSocketDebuggerUrl: 'ws://127.0.0.1/page/B'},
+            ];
+            let picks: Array<{items: Array<{label: string; description?: string}>}>;
+            let answer: (items: any[]) => any;
+            let errors: string[];
+
+            beforeEach(function () {
+                picks = [];
+                errors = [];
+                answer = (items) => items[1];
+                const mock = vscode.module as {window: Record<string, unknown>};
+                mock.window.showQuickPick = async (items: any[]) => {
+                    picks.push({items});
+                    return answer(items);
+                };
+                mock.window.showErrorMessage = async (message: string) => { errors.push(message); };
+            });
+
+            it('asks which tab when several are open, leaving out browser pages', async function () {
+                const {resolveCdpAttachWebSocketUrl} = require(path.join(OUT, 'WasmAttach'));
+                const port = await serve({'/json': tabs});
+                expect(await resolveCdpAttachWebSocketUrl({runtime: 'browser', port})).to.equal('ws://127.0.0.1/page/B');
+                expect(picks).to.have.length(1);
+                expect(picks[0].items.map((i) => [i.label, i.description])).to.deep.equal([
+                    ['Wasm demo', 'http://localhost:8080/demo.html'],
+                    ['Docs', 'https://example.com/docs'],
+                ]);
+            });
+
+            it('takes the tab pageUrl matches without asking', async function () {
+                const {resolveCdpAttachWebSocketUrl} = require(path.join(OUT, 'WasmAttach'));
+                const port = await serve({'/json': tabs});
+                expect(await resolveCdpAttachWebSocketUrl({runtime: 'browser', port, pageUrl: 'localhost:8080'}))
+                    .to.equal('ws://127.0.0.1/page/A');
+                expect(picks).to.have.length(0);
+            });
+
+            it('ends quietly when the choice is dismissed, and explains a pageUrl that matches nothing', async function () {
+                const {resolveAttachConfiguration} = require(path.join(OUT, 'WasmAttach'));
+                const port = await serve({'/json': tabs});
+                answer = () => undefined;
+                expect(await resolveAttachConfiguration(undefined, {request: 'attach', runtime: 'browser', port}))
+                    .to.equal(undefined);
+                expect(errors).to.deep.equal([]);
+
+                expect(await resolveAttachConfiguration(undefined, {request: 'attach', runtime: 'browser', port, pageUrl: 'nope'}))
+                    .to.equal(undefined);
+                expect(errors).to.have.length(1);
+                expect(errors[0]).to.contain("no tab matches pageUrl 'nope'");
+                expect(errors[0]).to.contain('http://localhost:8080/demo.html');
+            });
+        });
+
         it('fails clearly when nothing answers', async function () {
             const {resolveCdpAttachWebSocketUrl} = require(path.join(OUT, 'WasmAttach'));
             const port = await serve({});

@@ -9,10 +9,13 @@ import com.intellij.execution.process.ProcessTerminatedListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.ThrowableComputable
 import com.intellij.openapi.util.UserDataHolder
+import com.intellij.ui.ColoredListCellRenderer
+import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.execution.ParametersListUtil
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugProcessStarter
@@ -33,6 +36,7 @@ import org.jetbrains.hexana.run.WasmEngine
 import org.jetbrains.hexana.run.WasmRuntimeSettings
 import org.jetbrains.hexana.run.WasmtimeGdbDebugProcess
 import org.jetbrains.hexana.run.startAttachedDebugSession
+import org.jetbrains.hexana.shared.CdpPageTarget
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
 import org.jetbrains.hexana.shared.ListeningEndpoint
 import org.jetbrains.hexana.shared.splitWindowsCommandLine
@@ -41,6 +45,7 @@ import org.jetbrains.hexana.shared.WasmAttachTarget
 import org.jetbrains.hexana.shared.detectWasmAttachTarget
 import org.jetbrains.hexana.shared.gdbStubEndpoint
 import java.io.File
+import javax.swing.JList
 
 /**
  * Contributes Hexana's Wasm debuggers to **Run | Attach to Process…** for
@@ -138,13 +143,54 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
 
     override fun attachDebugSession(project: Project, attachHost: XAttachHost, processInfo: ProcessInfo) {
         val sessionName = "${processInfo.executableDisplayName} (${processInfo.pid})"
-        val starter = runBlockingWork(project, "Attaching to ${processInfo.executableDisplayName}…") {
+        val prepared = runBlockingWork(project, "Attaching to ${processInfo.executableDisplayName}…") {
             prepareStarter(project, processInfo)
         }
-        runOnEdt { startAttachedDebugSession(project, sessionName, starter) }
+        runOnEdt {
+            when (prepared) {
+                is Prepared.Ready -> startAttachedDebugSession(project, sessionName, prepared.starter)
+                is Prepared.ChoosePage -> choosePage(project, prepared.pages) { page ->
+                    startAttachedDebugSession(project, "$sessionName: ${page.label}", prepared.starterFor(page))
+                }
+            }
+        }
     }
 
-    private fun prepareStarter(project: Project, processInfo: ProcessInfo): XDebugProcessStarter {
+    /** What attaching needs after the blocking preparation: a starter, or the user's tab choice first. */
+    private sealed class Prepared {
+        class Ready(val starter: XDebugProcessStarter) : Prepared()
+        class ChoosePage(
+            val pages: List<CdpPageTarget>,
+            val starterFor: (CdpPageTarget) -> XDebugProcessStarter,
+        ) : Prepared()
+    }
+
+    /** A popup listing the browser's tabs (title, then URL); [onChosen] runs on the EDT. */
+    private fun choosePage(project: Project, pages: List<CdpPageTarget>, onChosen: (CdpPageTarget) -> Unit) {
+        JBPopupFactory.getInstance()
+            .createPopupChooserBuilder(pages)
+            .setTitle("Choose the Tab to Debug")
+            .setRenderer(object : ColoredListCellRenderer<CdpPageTarget>() {
+                override fun customizeCellRenderer(
+                    list: JList<out CdpPageTarget>,
+                    value: CdpPageTarget,
+                    index: Int,
+                    selected: Boolean,
+                    hasFocus: Boolean,
+                ) {
+                    append(value.label)
+                    if (value.title.isNotBlank() && value.url.isNotBlank()) {
+                        append("  ${value.url}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    }
+                }
+            })
+            .setNamerForFiltering { "${it.title} ${it.url}" }
+            .setItemChosenCallback { page -> onChosen(page) }
+            .createPopup()
+            .showCenteredInCurrentWindow(project)
+    }
+
+    private fun prepareStarter(project: Project, processInfo: ProcessInfo): Prepared {
         val wasmPath = resolveModulePath(target.wasmPathCandidates, processInfo.pid, project.basePath)
         val wasmBytes = wasmPath?.let { path ->
             try {
@@ -165,7 +211,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         return when (target) {
             is WasmAttachTarget.GdbStub -> {
                 val endpoint = if (target.needsPortDiscovery) gdbStubEndpoint(processInfo.pid) else target
-                gdbStubStarter(project, endpoint, wasmPath, dwarfResolver)
+                Prepared.Ready(gdbStubStarter(project, endpoint, wasmPath, dwarfResolver))
             }
             is WasmAttachTarget.NodeInspector -> {
                 val wsUrl = if (target.needsPortDiscovery) {
@@ -182,13 +228,13 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                                 "Another debugger may already be attached."
                         )
                 }
-                cdpStarter(project, wsUrl, WasmEngine.NODE_JS, wasmPath, wasmBytes, dwarfResolver)
+                Prepared.Ready(cdpStarter(project, wsUrl, WasmEngine.NODE_JS, wasmPath, wasmBytes, dwarfResolver))
             }
             is WasmAttachTarget.ChromeDevTools -> {
                 val ports = chromeDevToolsPort(target)?.let(::listOf)
                     ?: listeningEndpoints(processInfo.pid).map { it.port }
-                val wsUrl = ports.firstNotNullOfOrNull { port ->
-                    CdpDebugRunner.discoverPageWebSocketUrl(LOOPBACK, port, retries = 1)
+                val pages = ports.firstNotNullOfOrNull { port ->
+                    CdpDebugRunner.listDebuggablePages(port).ifEmpty { null }
                 } ?: throw ExecutionException(
                     if (ports.isEmpty()) {
                         "Cannot find the DevTools port of this browser."
@@ -196,7 +242,11 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                         "The browser on DevTools port ${ports.joinToString()} has no page to debug."
                     }
                 )
-                cdpStarter(project, wsUrl, WasmEngine.BROWSER, wasmPath, wasmBytes, dwarfResolver)
+                val starterFor = { page: CdpPageTarget ->
+                    cdpStarter(project, page.webSocketDebuggerUrl, WasmEngine.BROWSER, wasmPath, wasmBytes, dwarfResolver)
+                }
+                // Several tabs: the user picks the one running the module.
+                pages.singleOrNull()?.let { Prepared.Ready(starterFor(it)) } ?: Prepared.ChoosePage(pages, starterFor)
             }
         }
     }
@@ -402,6 +452,5 @@ private fun runOnEdt(action: () -> Unit) {
     if (error != null) throw error
 }
 
-private const val LOOPBACK = "127.0.0.1"
 
 private val LOG = Logger.getInstance(WasmAttachDebuggerProvider::class.java)

@@ -377,6 +377,21 @@ export function parseProcNetTcpListening(content: string, socketInodes: string[]
 export function netstatListeningArguments(): string[];
 export function parseNetstatListening(output: string, pid: number): JsListeningEndpoint[];
 
+/** A browser tab a CDP attach can connect to; `label` is what a chooser shows. */
+export interface JsCdpPageTarget {
+    readonly id: string;
+    readonly title: string;
+    readonly url: string;
+    readonly label: string;
+    readonly webSocketDebuggerUrl: string;
+}
+
+/**
+ * The debuggable tabs of a browser DevTools `/json` body, in the browser's order,
+ * narrowed to those whose URL or title contains `filter` (blank matches all).
+ */
+export function debuggableCdpPages(targetsJson: string, filter: string | null): JsCdpPageTarget[];
+
 // ── ShellUtils ──────────────────────────────────────────────────────
 
 /**

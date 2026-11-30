@@ -222,3 +222,4 @@ Append one line per write-back: date, page, what changed.
 - 2026-11-27 — `entities/vscode-wasm-debugger-attach-plan` — VS Code Wasm attach: current launch-only state and implementation plan (not started).
 - 2026-11-27 — `entities/vscode-wasm-debugger-attach-plan` — implemented VS Code attach; detector moved to plugins-shared.
 - 2026-11-27 — `entities/wasm-debugger-attach` — OS-chosen port discovery (ListeningPorts), exact argv / Windows tokenizing / path candidates, CDP navigation handling.
+- 2026-11-30 — `entities/wasm-debugger-attach` — browser tab chooser (shared CdpPageTargets, IntelliJ popup, VS Code QuickPick + pageUrl).
