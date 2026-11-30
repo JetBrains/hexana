@@ -6,7 +6,10 @@ import com.intellij.openapi.util.SystemInfo
 import com.intellij.testFramework.UsefulTestCase
 import org.jetbrains.hexana.shared.WasmAttachRuntime
 import org.jetbrains.hexana.shared.WasmAttachTarget
+import com.sun.net.httpserver.HttpServer
+import org.jetbrains.hexana.run.CdpDebugRunner
 import java.io.File
+import java.net.InetSocketAddress
 
 /** IntelliJ-side attach plumbing; target detection is tested in plugins-shared. */
 class WasmAttachDebuggerProviderTest : UsefulTestCase() {
@@ -55,5 +58,28 @@ class WasmAttachDebuggerProviderTest : UsefulTestCase() {
         } finally {
             process.destroyForcibly()
         }
+    }
+
+    fun testListsTheDebuggableTabsOfABrowser() {
+        val body = """[
+            {"id":"A","type":"page","title":"Wasm demo","url":"http://localhost:8080/","webSocketDebuggerUrl":"ws://127.0.0.1/page/A"},
+            {"id":"W","type":"service_worker","title":"sw","url":"http://localhost:8080/sw.js","webSocketDebuggerUrl":"ws://127.0.0.1/page/W"},
+            {"id":"B","type":"page","title":"Docs","url":"https://example.com/","webSocketDebuggerUrl":"ws://127.0.0.1/page/B"}
+        ]""".toByteArray()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/json") { exchange ->
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val pages = CdpDebugRunner.listDebuggablePages(server.address.port)
+            assertEquals(listOf("Wasm demo", "Docs"), pages.map { it.label })
+            assertEquals("ws://127.0.0.1/page/B", pages[1].webSocketDebuggerUrl)
+        } finally {
+            server.stop(0)
+        }
+        // Nothing listening: no tabs rather than an exception.
+        assertEmpty(CdpDebugRunner.listDebuggablePages(server.address.port))
     }
 }

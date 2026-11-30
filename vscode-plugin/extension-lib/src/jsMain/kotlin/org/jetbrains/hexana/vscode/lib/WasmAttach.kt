@@ -2,6 +2,7 @@
 
 package org.jetbrains.hexana.vscode.lib
 
+import org.jetbrains.hexana.shared.CdpPageTargets
 import org.jetbrains.hexana.shared.ListeningEndpoint
 import org.jetbrains.hexana.shared.ListeningPorts
 import org.jetbrains.hexana.shared.WasmAttachTarget
@@ -91,3 +92,24 @@ private fun WasmAttachTarget.toJs(): JsWasmAttachTarget {
         needsPortDiscovery = needsPortDiscovery,
     )
 }
+
+/** A browser tab a CDP attach can connect to; [label] is what a chooser shows. */
+@JsExport
+class JsCdpPageTarget(
+    val id: String,
+    val title: String,
+    val url: String,
+    val label: String,
+    val webSocketDebuggerUrl: String,
+)
+
+/**
+ * The debuggable tabs of a browser DevTools `/json` response body, in the
+ * browser's order, narrowed to those whose URL or title contains [filter]
+ * (the `pageUrl` attribute; blank matches all).
+ */
+@JsExport
+fun debuggableCdpPages(targetsJson: String, filter: String?): Array<JsCdpPageTarget> =
+    CdpPageTargets.matchingPages(CdpPageTargets.debuggablePages(targetsJson), filter)
+        .map { JsCdpPageTarget(it.id, it.title, it.url, it.label, it.webSocketDebuggerUrl) }
+        .toTypedArray()

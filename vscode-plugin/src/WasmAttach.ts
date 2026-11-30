@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as http from "http";
 import * as path from "path";
 import * as vscode from "vscode";
-import type { JsWasmAttachTarget } from "./extension-lib";
+import type { JsCdpPageTarget, JsWasmAttachTarget } from "./extension-lib";
 import { extensionLib } from "./WasmRunConfigurations";
 
 /**
@@ -274,10 +274,14 @@ export async function resolveAttachConfiguration(
         }
         return config;
     } catch (e) {
+        if (e instanceof AttachCancelled) return undefined;
         vscode.window.showErrorMessage(`Cannot attach: ${e instanceof Error ? e.message : String(e)}`);
         return undefined;
     }
 }
+
+/** The user dismissed a chooser; the attach ends without an error. */
+class AttachCancelled extends Error {}
 
 /**
  * Resolves the module from its path candidates (longest first; a listing
@@ -344,13 +348,17 @@ export async function discoverEndpoint(config: vscode.DebugConfiguration, pid: n
         return;
     }
     for (const e of endpoints) {
-        const url = runtime === "nodejs"
-            ? await findWebSocketDebuggerUrl(e.host, e.port, "/json/list", () => true)
-            : await findWebSocketDebuggerUrl(e.host, e.port, "/json", (t) => t.type === "page");
-        if (url) {
-            config.host = e.host;
+        if (runtime === "nodejs") {
+            const url = await findWebSocketDebuggerUrl(e.host, e.port, "/json/list", () => true);
+            if (url) {
+                config.host = e.host;
+                config.port = e.port;
+                config.wsUrl = url;
+                return;
+            }
+        } else if (isTargetList(await fetchDevToolsJson(e.host, e.port, "/json"))) {
+            // Only the port: the tab is chosen by resolveCdpAttachWebSocketUrl.
             config.port = e.port;
-            config.wsUrl = url;
             return;
         }
     }
@@ -407,8 +415,10 @@ function listeningEndpointsFromProc(pid: number): Array<{ host: string; port: nu
 
 /**
  * Finds the WebSocket debugger URL of a Node.js inspector (`/json/list`) or
- * of the first page of a browser (`/json`). Browsers started with
+ * of a browser tab (`/json`). Browsers started with
  * `--remote-debugging-port=0` are reached through `DevToolsActivePort`.
+ * With several tabs, `pageUrl` (a URL or title substring) narrows them,
+ * and the user picks among what is left.
  */
 export async function resolveCdpAttachWebSocketUrl(config: vscode.DebugConfiguration): Promise<string> {
     if (config.runtime === "nodejs") {
@@ -427,9 +437,44 @@ export async function resolveCdpAttachWebSocketUrl(config: vscode.DebugConfigura
     if (port === 0) {
         throw new Error("the browser's DevTools port is unknown (set `port`, or `userDataDir` for --remote-debugging-port=0)");
     }
-    const url = await findWebSocketDebuggerUrl("127.0.0.1", port, "/json", (t) => t.type === "page");
-    if (!url) throw new Error(`the browser on DevTools port ${port} has no page to debug`);
-    return url;
+    const page = await chooseBrowserPage(port, config.pageUrl as string | undefined);
+    return page.webSocketDebuggerUrl;
+}
+
+/**
+ * The tab to attach to on the browser DevTools `port`: the only debuggable
+ * tab, the only one matching `pageUrl`, or the user's pick from a QuickPick.
+ */
+export async function chooseBrowserPage(port: number, pageUrl: string | undefined): Promise<JsCdpPageTarget> {
+    const lib = extensionLib;
+    const body = await fetchDevToolsJson("127.0.0.1", port, "/json");
+    if (!lib || body === undefined) throw new Error(`no browser answered on DevTools port ${port}`);
+    const all = lib.debuggableCdpPages(body, null);
+    if (all.length === 0) throw new Error(`the browser on DevTools port ${port} has no page to debug`);
+    const pages = pageUrl ? lib.debuggableCdpPages(body, pageUrl) : all;
+    if (pages.length === 0) {
+        throw new Error(`no tab matches pageUrl '${pageUrl}'; open tabs: ${all.map((p) => p.url).join(", ")}`);
+    }
+    if (pages.length === 1) return pages[0];
+    const picked = await vscode.window.showQuickPick(
+        pages.map((page) => ({
+            label: page.label,
+            description: page.title ? page.url : undefined,
+            page,
+        })),
+        { placeHolder: "Select the browser tab to debug", matchOnDescription: true },
+    );
+    if (!picked) throw new AttachCancelled();
+    return picked.page;
+}
+
+function isTargetList(body: string | undefined): boolean {
+    if (body === undefined) return false;
+    try {
+        return Array.isArray(JSON.parse(body));
+    } catch {
+        return false;
+    }
 }
 
 /** Reads the port from `<userDataDir>/DevToolsActivePort` (its first line). */
@@ -443,27 +488,31 @@ export function readDevToolsActivePort(userDataDir: string): number | undefined 
     }
 }
 
-function findWebSocketDebuggerUrl(
+async function findWebSocketDebuggerUrl(
     host: string,
     port: number,
     endpoint: string,
     accept: (target: any) => boolean,
 ): Promise<string | undefined> {
+    const body = await fetchDevToolsJson(host, port, endpoint);
+    if (body === undefined) return undefined;
+    try {
+        const targets = JSON.parse(body) as any[];
+        return targets.find((t) => accept(t) && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl;
+    } catch {
+        return undefined;
+    }
+}
+
+/** GETs a DevTools HTTP endpoint (`/json`, `/json/list`); undefined when nothing answers. */
+function fetchDevToolsJson(host: string, port: number, endpoint: string): Promise<string | undefined> {
     const hostPart = host.includes(":") ? `[${host}]` : host;
     return new Promise((resolve) => {
         const req = http.get(`http://${hostPart}:${port}${endpoint}`, { timeout: 2000 }, (res) => {
             let data = "";
             res.setEncoding("utf-8");
             res.on("data", (chunk: string) => data += chunk);
-            res.on("end", () => {
-                try {
-                    const targets = JSON.parse(data) as any[];
-                    const match = targets.find((t) => accept(t) && t.webSocketDebuggerUrl);
-                    resolve(match?.webSocketDebuggerUrl);
-                } catch {
-                    resolve(undefined);
-                }
-            });
+            res.on("end", () => resolve(res.statusCode === 200 ? data : undefined));
         });
         req.on("timeout", () => req.destroy());
         req.on("error", () => resolve(undefined));

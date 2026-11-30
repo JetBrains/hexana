@@ -78,6 +78,31 @@ VS Code. Then:
     at options, `key=value` words and `host:port` words. Hosts take the first candidate that exists.
   - Node's inline runner path is found even after its quotes are stripped: `readFileSync(<path>.wasm)`.
 
+## Browser tab choice
+
+`plugins-shared/.../shared/CdpPageTargets.kt` turns a DevTools `/json` body (kotlinx JSON, lenient)
+into the tabs a chooser offers:
+- only `type == "page"` targets with a `webSocketDebuggerUrl` (a tab already held by DevTools has none);
+- browser-internal pages are dropped (`chrome://`, `devtools://`, `chrome-extension://`, `edge://`,
+  `about:blank`, …) unless nothing else is open;
+- the browser's order is kept, most recently active first.
+
+`matchingPages` filters by URL or title substring.
+
+How each host chooses:
+- **IntelliJ:** `CdpDebugRunner.listDebuggablePages(port)`. With several tabs, `attachDebugSession`
+  shows a `JBPopupFactory` chooser (title, then the URL greyed, speed search over both). The session is
+  named `<process> (<pid>): <tab>`.
+- **VS Code:** `chooseBrowserPage(port, pageUrl)` opens a QuickPick.
+  - The optional `pageUrl` attach attribute narrows the list first, so one match connects without
+    asking. A `pageUrl` that matches nothing errors and lists the open tab URLs.
+  - Dismissing the QuickPick ends the attach quietly (`AttachCancelled`).
+  - Port discovery (`discoverEndpoint`) only finds the DevTools port now; the tab choice happens after.
+
+Verified with headless Chrome: of 7 targets (3 pages, the omnibox `browser_ui`, 3 extension service
+workers), the two non-internal pages were offered in recency order, and `pageUrl` picked one directly.
+Headless Chrome accepts a single start URL; open more tabs with `PUT /json/new?<url>`.
+
 ## Page navigation (CDP)
 
 Verified with headless Chrome: a top-level navigation sends `Runtime.executionContextsCleared`, not
@@ -97,4 +122,3 @@ The next page's module goes through the usual instrumentation pause, which re-re
 - No end-to-end UI test, and no live LLDB connect/detach yet.
 - Stale CDP breakpoint ids from a previous page stay in the id maps. Removing such a breakpoint gets a
   CDP error, which is caught.
-- Chrome attaches to the first `page` target; there is no picker for several tabs.

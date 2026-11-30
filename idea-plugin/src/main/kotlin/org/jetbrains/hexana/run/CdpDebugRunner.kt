@@ -26,6 +26,8 @@ import com.sun.net.httpserver.HttpServer
 import org.jetbrains.hexana.shared.WasmRunInput
 import org.jetbrains.hexana.shared.buildNodeJsRunArgs
 import org.jetbrains.hexana.shared.generateBrowserRunnerHtml
+import org.jetbrains.hexana.shared.CdpPageTarget
+import org.jetbrains.hexana.shared.CdpPageTargets
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
 import java.io.File
 import java.net.HttpURLConnection
@@ -425,19 +427,9 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
             path: String = "/json",
             accept: (Map<String, Any?>) -> Boolean,
         ): String? {
-            val hostPart = if (host.contains(':')) "[$host]" else host
-            val jsonUrl = "http://$hostPart:$port$path"
-
             repeat(retries) { attempt ->
                 try {
-                    val conn = URI(jsonUrl).toURL().openConnection() as HttpURLConnection
-                    conn.connectTimeout = 2_000
-                    conn.readTimeout = 2_000
-                    val body = try {
-                        conn.inputStream.bufferedReader().readText()
-                    } finally {
-                        conn.disconnect()
-                    }
+                    val body = fetchDevToolsJson(host, port, path)
 
                     val targets = com.google.gson.Gson().fromJson(
                         body, List::class.java
@@ -452,11 +444,36 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
                         }
                     }
                 } catch (e: Exception) {
-                    LOG.debug("WebSocket debugger URL discovery attempt ${attempt + 1} at $jsonUrl failed: ${e.message}")
+                    LOG.debug("WebSocket debugger URL discovery attempt ${attempt + 1} at $host:$port$path failed: ${e.message}")
                 }
                 if (attempt < retries - 1) Thread.sleep(PAGE_DISCOVERY_INTERVAL_MS)
             }
             return null
+        }
+
+        /**
+         * The debuggable pages (tabs) of the browser DevTools endpoint on
+         * [port], in the browser's order; empty when nothing answers.
+         */
+        internal fun listDebuggablePages(port: Int, host: String = "127.0.0.1"): List<CdpPageTarget> =
+            try {
+                CdpPageTargets.debuggablePages(fetchDevToolsJson(host, port, "/json"))
+            } catch (e: Exception) {
+                LOG.debug("Listing DevTools pages at $host:$port failed: ${e.message}")
+                emptyList()
+            }
+
+        /** GETs a DevTools HTTP endpoint (`/json`, `/json/list`) with short timeouts. */
+        private fun fetchDevToolsJson(host: String, port: Int, path: String): String {
+            val hostPart = if (host.contains(':')) "[$host]" else host
+            val conn = URI("http://$hostPart:$port$path").toURL().openConnection() as HttpURLConnection
+            conn.connectTimeout = 2_000
+            conn.readTimeout = 2_000
+            return try {
+                conn.inputStream.bufferedReader().readText()
+            } finally {
+                conn.disconnect()
+            }
         }
 
         /** Matches WebSocket debug URLs printed by Node.js and Chrome. */
