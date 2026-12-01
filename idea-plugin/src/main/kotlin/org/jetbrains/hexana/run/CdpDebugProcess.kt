@@ -201,7 +201,7 @@ internal class CdpDebugProcess(
     private fun dwarfPositionOf(frame: Map<String, Any?>): Pair<String, Int>? {
         val location = frame["location"] as? Map<String, Any?> ?: return null
         val scriptId = location["scriptId"] as? String ?: return null
-        if (cdp.scripts[scriptId]?.url?.startsWith("wasm://") != true) return null
+        if (cdp.scripts[scriptId]?.isWasm != true) return null
         val offset = (location["columnNumber"] as? Number)?.toInt() ?: return null
         val source = sourceLocationResolver?.wasmOffsetToSource(offset.toULong()) ?: return null
         return source.file to source.line
@@ -223,7 +223,7 @@ internal class CdpDebugProcess(
             }
             val pos = physical?.let { frame ->
                 val scriptId = frame.scriptId
-                if (scriptId != null && cdp.scripts[scriptId]?.url?.startsWith("wasm://") == true) {
+                if (scriptId != null && cdp.scripts[scriptId]?.isWasm == true) {
                     sourceLocationResolver?.wasmOffsetToSource(frame.columnNumber.toULong())
                 } else null
             }
@@ -345,7 +345,7 @@ internal class CdpDebugProcess(
             val scriptId = params["scriptId"] as? String
             val url = params["url"] as? String ?: return@on
             LOG.warn("CDP: Debugger.scriptParsed scriptId=$scriptId url=$url")
-            if (url.startsWith("wasm://")) {
+            if (isWasmScript(url, params["scriptLanguage"] as? String)) {
                 wasmScriptSeen.set(true)
                 LOG.warn("CDP: wasm script seen, retrying ${pendingWasmBreakpoints.size} pending breakpoints, re-registering ${allRegisteredBreakpoints.size} existing breakpoints")
                 // Breakpoint re-registration is handled by the
@@ -453,7 +453,7 @@ internal class CdpDebugProcess(
             val location = frame["location"] as? Map<String, Any?> ?: continue
             val scriptId = location["scriptId"] as? String ?: continue
             val scriptInfo = cdp.scripts[scriptId] ?: continue
-            if (scriptInfo.url.startsWith("wasm://")) return true
+            if (scriptInfo.isWasm) return true
         }
         return false
     }
@@ -676,7 +676,7 @@ internal class CdpDebugProcess(
         // Only hide wasm frames (scriptId present, on a wasm:// script)
         val sid = frame.scriptId ?: return false
         val scriptInfo = cdp.scripts[sid] ?: return false
-        if (!scriptInfo.url.startsWith("wasm://")) return false
+        if (!scriptInfo.isWasm) return false
         // Hide frames with blank or "unknown" function names — these
         // are V8 internal frames with no useful debug information.
         if (frame.functionName.isBlank() || frame.functionName == "unknown") {
@@ -772,7 +772,7 @@ internal class CdpDebugProcess(
         val locResolver = sourceLocationResolver
         if (locResolver == null || scriptId == null) return listOf(physical)
         val scriptInfo = cdp.scripts[scriptId] ?: return listOf(physical)
-        if (!scriptInfo.url.startsWith("wasm://")) return listOf(physical)
+        if (!scriptInfo.isWasm) return listOf(physical)
 
         val chain: List<DwarfInlineFrame> = locResolver.inlinedFramesAt(columnNumber.toULong())
         if (chain.isEmpty()) return listOf(physical)
@@ -838,8 +838,8 @@ internal class CdpDebugProcess(
         val scriptInfo = cdp.scripts[scriptId] ?: return null
         val url = scriptInfo.url
 
-        // For wasm:// scripts, use DWARF line info to map byte offset → source
-        if (url.startsWith("wasm://")) {
+        // For wasm scripts, use DWARF line info to map byte offset → source
+        if (scriptInfo.isWasm) {
             val locResolver = sourceLocationResolver
             if (locResolver != null) {
                 // In wasm scripts, columnNumber is the byte offset within the module
@@ -1226,7 +1226,7 @@ internal class CdpDebugProcess(
             try {
                 val resolvedCondition = resolveBreakpointCondition(condition, offset.toInt())
                 val params = buildMap<String, Any?> {
-                    put("urlRegex", "^wasm://")
+                    put("urlRegex", WASM_SCRIPT_URL_REGEX)
                     put("lineNumber", 0)
                     put("columnNumber", offset.toInt())
                     if (resolvedCondition != null) put("condition", resolvedCondition)
@@ -1371,7 +1371,7 @@ internal class CdpDebugProcess(
      * when a WebAssembly module is compiled and instantiated.
      */
     private fun findWasmScriptId(): String? {
-        return cdp.scripts.values.firstOrNull { it.url.startsWith("wasm://") }?.scriptId
+        return cdp.scripts.values.firstOrNull { it.isWasm }?.scriptId
     }
 
     // --- Binary-view breakpoints (adapter lane) ---
@@ -1401,7 +1401,7 @@ internal class CdpDebugProcess(
                 cdp.send(
                     "Debugger.setBreakpointByUrl",
                     mapOf(
-                        "urlRegex" to "^wasm://",
+                        "urlRegex" to WASM_SCRIPT_URL_REGEX,
                         "lineNumber" to 0,
                         "columnNumber" to byteOffset.toInt(),
                     ),
@@ -1482,7 +1482,7 @@ internal class CdpDebugProcess(
             val wasmLocation = callFrames.firstNotNullOfOrNull { frame ->
                 val location = frame["location"] as? Map<String, Any?> ?: return@firstNotNullOfOrNull null
                 val scriptId = location["scriptId"] as? String ?: return@firstNotNullOfOrNull null
-                if (cdp.scripts[scriptId]?.url?.startsWith("wasm://") == true) location else null
+                if (cdp.scripts[scriptId]?.isWasm == true) location else null
             } ?: return
             val column = (wasmLocation["columnNumber"] as? Number)?.toLong() ?: return
             session.project.service<BreakpointMaterializationCoordinator>().breakpointHit(

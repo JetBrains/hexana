@@ -446,7 +446,7 @@ internal fun registerDebugTabsListener(
         // ---- Wasm Disassembly ----
         val scriptId = physical.scriptId
         val byteOffset = physical.columnNumber
-        val isWasmFrame = scriptId != null && cdp.scripts[scriptId]?.url?.startsWith("wasm://") == true
+        val isWasmFrame = scriptId != null && cdp.scripts[scriptId]?.isWasm == true
 
         if (!isWasmFrame || !disassemblySource.isAvailable()) {
             ApplicationManager.getApplication().invokeLater { disassemblyPanel.model.clear() }

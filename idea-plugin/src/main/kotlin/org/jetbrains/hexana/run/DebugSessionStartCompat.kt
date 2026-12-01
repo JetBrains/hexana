@@ -69,10 +69,20 @@ private fun startAttachedWithSessionBuilder(
     sessionName: String,
     starter: XDebugProcessStarter,
 ) {
-    XDebuggerManager.getInstance(project)
+    // Without an ExecutionEnvironment the builder must be told to show the
+    // tab: its default (showTab = false) is only valid with an environment and
+    // fails with "Environment must be provided when showTab is false".
+    val builder = XDebuggerManager.getInstance(project)
         .newSessionBuilder(starter)
         .sessionName(sessionName)
-        .startSession()
+    try {
+        builder.showTab(true)
+    } catch (_: NoSuchMethodError) {
+        // A builder without showTab(): the legacy call shows the tab itself.
+        startAttachedWithLegacyApi(project, sessionName, starter)
+        return
+    }
+    builder.startSession()
 }
 
 @Suppress("DEPRECATION")
