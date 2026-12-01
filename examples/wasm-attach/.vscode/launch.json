@@ -1,0 +1,53 @@
+{
+    // Attach configurations for examples/wasm-attach (see README.md).
+    // Start the matching ./run-*.sh script first.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Attach: pick a process",
+            "type": "wasm",
+            "request": "attach",
+            "processId": "${command:hexana.pickWasmProcess}"
+        },
+        {
+            "name": "Attach: wasmtime gdbstub :1234",
+            "type": "wasm",
+            "request": "attach",
+            "runtime": "wasmtime",
+            "host": "127.0.0.1",
+            "port": 1234,
+            "wasmFile": "${workspaceFolder}/wasm/app.wasm"
+        },
+        {
+            "name": "Attach: WAMR gdbstub :1234",
+            "type": "wasm",
+            "request": "attach",
+            "runtime": "wamr",
+            "host": "127.0.0.1",
+            "port": 1234,
+            "wasmFile": "${workspaceFolder}/wasm/app.wasm"
+        },
+        {
+            "name": "Attach: Node.js :9229",
+            "type": "wasm",
+            "request": "attach",
+            "runtime": "nodejs",
+            "port": 9229
+        },
+        {
+            "name": "Attach: Chrome :9222 (asks for the tab)",
+            "type": "wasm",
+            "request": "attach",
+            "runtime": "browser",
+            "port": 9222
+        },
+        {
+            "name": "Attach: Chrome :9222, demo tab via pageUrl",
+            "type": "wasm",
+            "request": "attach",
+            "runtime": "browser",
+            "port": 9222,
+            "pageUrl": "Wasm attach demo"
+        }
+    ]
+}

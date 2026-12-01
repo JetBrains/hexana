@@ -116,6 +116,42 @@ On `executionContextsCleared`, browser sessions:
 
 The next page's module goes through the usual instrumentation pause, which re-registers the breakpoints.
 
+## Manual test project
+
+`examples/wasm-attach/` (see its README) has:
+- one freestanding `src/tick.c` with two marked breakpoint lines, used by every runtime;
+- committed `-O0` DWARF modules (`wasm/app.wasm` WASI command, `wasm/lib.wasm` with no imports),
+  built by `build.sh` with `-fdebug-prefix-map`;
+- `run-wasmtime.sh`, `run-iwasm.sh`, `run-node.sh` and `run-chrome.sh`, with port, port-0 and
+  `--spaces` variants (Chrome gets two tabs, the demo plus a decoy);
+- `.vscode/launch.json` with the attach configurations.
+
+Homebrew's iwasm 2.4.5 has no `-g`, so WAMR needs a `WAMR_BUILD_DEBUG_INTERP=1` build.
+
+## Bugs the test project surfaced (fixed 2026-12-01)
+
+- **Streaming-compiled modules:** Chrome names them after their fetch URL (`http://…/lib.wasm`,
+  `scriptLanguage: "WebAssembly"`), not `wasm://`. Node and Hexana's own browser runner compile from
+  a buffer, which is why it went unnoticed.
+  - Both CDP debuggers now key on `isWasmScript(url, scriptLanguage)`: `CdpClient.ScriptInfo.isWasm`
+    in IntelliJ, `scripts[].isWasm` in VS Code.
+  - Pre-load `urlRegex` breakpoints use `WASM_SCRIPT_URL_REGEX`, which also matches `.wasm` URLs.
+- **VS Code `setBreakpoints` never removed a source's earlier CDP breakpoints,** so a breakpoint
+  removed in the editor kept pausing. `removeSourceBreakpoints` runs first now, and
+  `originalBreakpointMessages` keeps only the latest request per source.
+- **VS Code repeat-hit heuristic:** after Continue, a hit of the same breakpoint set was auto-resumed,
+  meant for wasm-bindgen helpers called once per argument. It never reset, so a breakpoint in
+  recurring code stopped once per session. It now applies only within `REPEAT_HIT_WINDOW_MS`
+  (100 ms) of the last resume. IntelliJ never had it.
+
+Verified end to end by driving the compiled VS Code adapters with DAP messages:
+- Node: attach, stop with locals, stop again after Continue, detach while the process keeps running.
+- Headless Chrome:
+  - the tab chooser offered only the demo and decoy tabs;
+  - the breakpoint stopped on page 1, and again after Continue;
+  - after a navigation it stopped on page 2, where `i` restarts at 0;
+  - after the breakpoint was removed there were no more stops.
+
 ## Open points
 
 - VS Code attach: see [[entities/vscode-wasm-debugger-attach-plan]].
