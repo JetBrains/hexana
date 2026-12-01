@@ -115,6 +115,26 @@ const WebSocketImpl: any = (() => { try { return require("ws"); } catch { return
 const WS_URL_REGEX = /\bws:\/\/(\[[0-9a-fA-F:]+\]|[\w.-]+):?(\d+)?(?:\/([\w\-./]*))?/;
 const WASM_VAR_REGEX = /^\$var(\d+)$/;
 
+
+/**
+ * Whether a `Debugger.scriptParsed` script is a WebAssembly module: its
+ * `scriptLanguage` says so (Chrome reports `WebAssembly.instantiateStreaming`
+ * modules under their fetch URL), or V8 named it `wasm://` (Node.js and
+ * buffer-compiled modules). Mirrors IntelliJ's `isWasmScript` in `CdpClient.kt`.
+ */
+export function isWasmScript(url: string, scriptLanguage: unknown): boolean {
+    return scriptLanguage === "WebAssembly" || url.startsWith("wasm://");
+}
+
+/** `setBreakpointByUrl` regex for wasm modules not parsed yet: `wasm://` names and fetched `.wasm` URLs. */
+/**
+ * How soon after a resume a repeat hit of the same breakpoints counts as the
+ * same burst (a wasm-bindgen helper called once per argument) and is skipped.
+ */
+const REPEAT_HIT_WINDOW_MS = 100;
+
+export const WASM_SCRIPT_URL_REGEX = "^wasm://|\\.wasm([?#].*)?$";
+
 /**
  * Parses a Wasm binary to extract the byte offset of each function
  * body's first instruction in the code section.
@@ -201,7 +221,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private readonly cdpPending = new Map<number, (result: any) => void>();
     private readonly cdpEvents = new Map<string, Array<(params: any) => void>>();
     /** CDP scripts keyed by scriptId. */
-    private readonly scripts = new Map<string, { scriptId: string; url: string }>();
+    private readonly scripts = new Map<string, { scriptId: string; url: string; isWasm: boolean }>();
     /** The scriptId of the first wasm:// script seen. */
     private wasmScriptId: string | undefined;
     /** Byte offsets of each function body in the wasm code section. */
@@ -229,6 +249,8 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private frameIdToCdpFrameIndex: number[] = [];
     /** Whether the last DAP action was "continue" (not step). */
     private lastActionWasContinue = false;
+    /** When the target was last resumed by "continue" or a repeat-hit auto-resume (ms epoch). */
+    private lastResumeAt = 0;
     /**
      * In-flight source-line step: V8 steps wasm one instruction at a time,
      * so a source-level step re-issues `command` until the DWARF line (or
@@ -363,6 +385,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
 
             case "continue":
                 this.lastActionWasContinue = true;
+                this.lastResumeAt = Date.now();
                 await this.cdpSend("Debugger.resume");
                 this.sendDapResponse(msg, true, undefined, { allThreadsContinued: true });
                 break;
@@ -809,8 +832,9 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         this.onCdp("Debugger.scriptParsed", (params) => {
             const scriptId = params.scriptId as string;
             const url = params.url as string || "";
-            this.scripts.set(scriptId, { scriptId, url });
-            if (url.startsWith("wasm://")) {
+            const isWasm = isWasmScript(url, params.scriptLanguage);
+            this.scripts.set(scriptId, { scriptId, url, isWasm });
+            if (isWasm) {
                 this.wasmScriptSeen = true;
                 if (!this.wasmScriptId) {
                     this.wasmScriptId = scriptId;
@@ -940,7 +964,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private dwarfPositionOf(frame: any): { file: string; line: number } | undefined {
         const loc = frame?.location;
         const scriptId = loc?.scriptId as string | undefined;
-        if (!scriptId || !this.scripts.get(scriptId)?.url?.startsWith("wasm://")) return undefined;
+        if (!scriptId || !this.scripts.get(scriptId)?.isWasm) return undefined;
         const offset = loc.columnNumber as number | undefined;
         if (offset == null || !this.sourceLocationResolver) return undefined;
         const resolved = this.sourceLocationResolver.wasmOffsetToSource(offset);
@@ -990,7 +1014,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         const top = this.pausedFrames?.[0];
         const loc = top?.location;
         const scriptId = loc?.scriptId as string | undefined;
-        if (scriptId && this.scripts.get(scriptId)?.url?.startsWith("wasm://") && this.disassembly) {
+        if (scriptId && this.scripts.get(scriptId)?.isWasm && this.disassembly) {
             const offset = (loc.columnNumber as number) || 0;
             const range = this.disassembly.functionRangeForOffset(offset);
             if (range) {
@@ -1170,7 +1194,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
             // Non-wasm instrumentation pauses (JS scripts) should just resume.
             const pausedScriptId = callFrames[0]?.location?.scriptId as string | undefined;
             const pausedScript = pausedScriptId ? this.scripts.get(pausedScriptId) : undefined;
-            const isWasmInstrumentation = pausedScript?.url?.startsWith("wasm://") ?? false;
+            const isWasmInstrumentation = pausedScript?.isWasm ?? false;
             this.log.appendLine(
                 `[Hexana CDP] Instrumentation pause — isWasm=${isWasmInstrumentation} wasmScriptId=${this.wasmScriptId ?? "none"}`,
             );
@@ -1200,7 +1224,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         const hasWasm = callFrames.some((f: any) => {
             const sid = f.location?.scriptId;
             const info = sid ? this.scripts.get(sid) : undefined;
-            return info?.url?.startsWith("wasm://");
+            return info?.isWasm;
         });
 
         // Auto-resume pauses that don't match any of our breakpoints
@@ -1222,17 +1246,20 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         }
 
         // If the user pressed "Continue" and we hit exactly the same
-        // set of CDP breakpoints again, auto-resume.  This happens when
-        // a wasm helper (e.g. FromWasmAbi) is called multiple times in
-        // a row for successive arguments — V8 fires the same breakpoint
-        // for each invocation.
-        if (this.lastActionWasContinue && hasOurBp) {
+        // set of CDP breakpoints again right away, auto-resume.  This
+        // happens when a wasm helper (e.g. FromWasmAbi) is called multiple
+        // times in a row for successive arguments — V8 fires the same
+        // breakpoint for each invocation. Only a burst counts: a later
+        // call (the next event, timer tick or frame) stops again, or a
+        // breakpoint in code that runs repeatedly would stop only once.
+        if (this.lastActionWasContinue && hasOurBp && Date.now() - this.lastResumeAt <= REPEAT_HIT_WINDOW_MS) {
             const currentBpSet = new Set(hitBreakpoints.filter(id => this.breakpoints.has(id)));
             if (
                 currentBpSet.size > 0 &&
                 currentBpSet.size === this.lastStoppedBreakpoints.size &&
                 [...currentBpSet].every(id => this.lastStoppedBreakpoints.has(id))
             ) {
+                this.lastResumeAt = Date.now();
                 this.cdpSend("Debugger.resume").catch(() => {});
                 return;
             }
@@ -1294,6 +1321,11 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         // may arrive from VS Code before handleLaunch finishes connecting.
         await this.cdpReady;
         await this.loadDebugInfoFromTargetIfNeeded();
+
+        // DAP sends the complete list for a source, so first drop the CDP
+        // breakpoints set for its previous list; otherwise a breakpoint
+        // removed in the editor keeps pausing the target.
+        await this.removeSourceBreakpoints(sourcePath);
 
         // When the wasm script is already loaded, query V8 for the
         // precise set of valid breakpoint byte offsets.
@@ -1391,7 +1423,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                                 ...(condition !== undefined ? { condition } : {}),
                             })
                             : await this.cdpSend("Debugger.setBreakpointByUrl", {
-                                urlRegex: "^wasm://",
+                                urlRegex: WASM_SCRIPT_URL_REGEX,
                                 lineNumber: 0,
                                 columnNumber: snapped,
                                 ...(condition !== undefined ? { condition } : {}),
@@ -1495,7 +1527,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                     }
                     try {
                         const cdpResult = await this.cdpSend("Debugger.setBreakpointByUrl", {
-                            urlRegex: "^wasm://",
+                            urlRegex: WASM_SCRIPT_URL_REGEX,
                             lineNumber: 0,
                             columnNumber: offset,
                             ...(condition !== undefined ? { condition } : {}),
@@ -1551,11 +1583,33 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
 
         this.sendDapResponse(msg, true, undefined, { breakpoints: results });
 
-        // Store the original message for re-registration when the wasm
-        // script appears (instrumentation breakpoint handler).
+        // Store the latest request per source for re-registration when a
+        // wasm script appears (instrumentation breakpoint handler); older
+        // requests for the source are superseded by it.
         // Skip during re-registration to avoid growing the list infinitely.
         if (!isWasmSource && this.sourceLocationResolver && !this.reRegistering) {
-            this.originalBreakpointMessages.push(msg);
+            const previous = this.originalBreakpointMessages.findIndex(
+                (m) => (m.arguments?.source?.path ?? "") === sourcePath,
+            );
+            if (previous >= 0) this.originalBreakpointMessages.splice(previous, 1);
+            if (breakpointLines.length > 0) this.originalBreakpointMessages.push(msg);
+        }
+    }
+
+    /** Removes the CDP breakpoints a previous `setBreakpoints` set for `sourcePath`. */
+    private async removeSourceBreakpoints(sourcePath: string): Promise<void> {
+        const stale = [...this.breakpoints.entries()]
+            .filter(([, bp]) => (bp.source?.path ?? "") === sourcePath)
+            .map(([cdpId]) => cdpId);
+        for (const cdpId of stale) {
+            this.breakpoints.delete(cdpId);
+            for (const [offset, id] of [...this.wasmBreakpointOffsets.entries()]) {
+                if (id === cdpId) this.wasmBreakpointOffsets.delete(offset);
+            }
+            await this.cdpSend("Debugger.removeBreakpoint", { breakpointId: cdpId }).catch(() => {});
+        }
+        if (stale.length > 0) {
+            this.log.appendLine(`[Hexana CDP] Removed ${stale.length} previous breakpoint(s) for ${sourcePath}`);
         }
     }
 
@@ -1692,10 +1746,11 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
             const scriptId = loc.scriptId as string;
             const info = scriptId ? this.scripts.get(scriptId) : undefined;
             const url = info?.url || "";
+            const isWasmFrame = info?.isWasm ?? false;
             const wasmOffset = loc.columnNumber as number || 0;
             const name = (f.functionName as string) || "<anonymous>";
 
-            if (url.startsWith("wasm://") && this.sourceLocationResolver) {
+            if (isWasmFrame && this.sourceLocationResolver) {
                 // Look up the inlined call chain at this offset (innermost first).
                 const inlinedChain: any[] = Array.from(
                     this.sourceLocationResolver.inlinedFramesAt(wasmOffset) as ArrayLike<any>,
@@ -1772,7 +1827,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
             let columnNumber = (loc.columnNumber as number || 0) + 1;
             const source: any = {};
 
-            if (url.startsWith("wasm://")) {
+            if (isWasmFrame) {
                 let mappedToSource = false;
 
                 if (this.sourceLocationResolver) {
@@ -1831,7 +1886,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                 source: Object.keys(source).length > 0 ? source : undefined,
                 line: lineNumber,
                 column: columnNumber,
-                ...(url.startsWith("wasm://")
+                ...(isWasmFrame
                     ? { instructionPointerReference: "0x" + wasmOffset.toString(16) }
                     : {}),
             });

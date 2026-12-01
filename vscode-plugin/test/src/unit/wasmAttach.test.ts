@@ -312,6 +312,77 @@ describe('wasm debugger attach', function () {
             adapter.disposed = true;
         });
 
+        it('recognizes streaming-compiled modules by scriptLanguage, not only wasm:// URLs', async function () {
+            const {isWasmScript, WASM_SCRIPT_URL_REGEX} = require(path.join(OUT, 'CdpDebugAdapter'));
+            expect(isWasmScript('wasm://wasm/1a2b', undefined)).to.equal(true);
+            expect(isWasmScript('http://127.0.0.1:8765/wasm/lib.wasm', 'WebAssembly')).to.equal(true);
+            expect(isWasmScript('http://127.0.0.1:8765/web/runner.js', 'JavaScript')).to.equal(false);
+            const regex = new RegExp(WASM_SCRIPT_URL_REGEX);
+            expect(['wasm://wasm/1a2b', 'http://x/lib.wasm', 'http://x/lib.wasm?v=2'].every((u) => regex.test(u))).to.equal(true);
+            expect(regex.test('http://x/runner.js')).to.equal(false);
+
+            const {adapter} = connectedAdapter('browser');
+            await adapter.initCdpSession();
+            emit(adapter, 'Debugger.scriptParsed', {scriptId: '4', url: 'http://127.0.0.1:8765/wasm/lib.wasm', scriptLanguage: 'WebAssembly'});
+            expect(adapter.wasmScriptId).to.equal('4');
+            adapter.disposed = true;
+        });
+
+        it('removes the previous breakpoints of a source when its list changes', async function () {
+            const {adapter} = connectedAdapter('browser');
+            const sent: Array<{method: string; params: any}> = [];
+            const send = adapter.ws.send.bind(adapter.ws);
+            adapter.ws.send = (data: string) => { sent.push(JSON.parse(data)); send(data); };
+            adapter.cdpReadyResolve();
+            adapter.breakpoints.set('bp-1', {id: 1, source: {path: '/src/tick.c'}, line: 24});
+            adapter.breakpoints.set('bp-2', {id: 2, source: {path: '/src/other.c'}, line: 3});
+            adapter.wasmBreakpointOffsets.set(109, 'bp-1');
+            const responses: any[] = [];
+            adapter.onDidSendMessage((m: any) => responses.push(m));
+
+            await adapter.handleSetBreakpoints({seq: 1, type: 'request', command: 'setBreakpoints',
+                arguments: {source: {path: '/src/tick.c'}, breakpoints: []}});
+
+            expect(sent.filter((m) => m.method === 'Debugger.removeBreakpoint').map((m) => m.params.breakpointId))
+                .to.deep.equal(['bp-1']);
+            expect([...adapter.breakpoints.keys()]).to.deep.equal(['bp-2']);
+            expect(adapter.wasmBreakpointOffsets.size).to.equal(0);
+            expect(responses.find((m) => m.command === 'setBreakpoints')?.body).to.deep.equal({breakpoints: []});
+            adapter.disposed = true;
+        });
+
+        it('skips a repeat hit only right after Continue, so a breakpoint in recurring code stops again', async function () {
+            const {adapter, ws} = connectedAdapter('browser');
+            const sent: string[] = [];
+            const send = ws.send.bind(ws);
+            adapter.ws.send = (data: string) => { sent.push(JSON.parse(data).method); send(data); };
+            await adapter.initCdpSession();
+            emit(adapter, 'Debugger.scriptParsed', {scriptId: '4', url: 'wasm://wasm/1a2b'});
+            adapter.configurationDone = true;
+            adapter.breakpoints.set('bp-1', {id: 1, source: {path: '/src/tick.c'}, line: 24});
+            const stops: any[] = [];
+            adapter.onDidSendMessage((m: any) => { if (m.event === 'stopped') stops.push(m); });
+            const paused = {reason: 'other', hitBreakpoints: ['bp-1'],
+                callFrames: [{callFrameId: 'f', functionName: 'tick', location: {scriptId: '4', lineNumber: 0, columnNumber: 109}, scopeChain: []}]};
+
+            emit(adapter, 'Debugger.paused', paused);
+            expect(stops).to.have.length(1);
+
+            // Continue, and the same breakpoint fires again at once: a helper burst, skipped.
+            adapter.lastActionWasContinue = true;
+            adapter.lastResumeAt = Date.now();
+            sent.length = 0;
+            emit(adapter, 'Debugger.paused', paused);
+            expect(stops).to.have.length(1);
+            expect(sent).to.include('Debugger.resume');
+
+            // The next tick, a second later: a real stop.
+            adapter.lastResumeAt = Date.now() - 1000;
+            emit(adapter, 'Debugger.paused', paused);
+            expect(stops).to.have.length(2);
+            adapter.disposed = true;
+        });
+
         it('still ends a Node.js session when its context is destroyed', async function () {
             const {adapter, ws} = connectedAdapter('nodejs');
             await adapter.initCdpSession();

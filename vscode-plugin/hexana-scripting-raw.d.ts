@@ -4987,6 +4987,42 @@ interface WasmComponentBinaryProvider extends BinaryProvider {
         sectionSize: number;
       }[];
     };
+    componentIndex: number;
+    section: {
+      contentOffset: number;
+      contentRange: {
+        endExclusive: number;
+        endInclusive: number;
+        first: number;
+        last: number;
+        start: number;
+        step: number;
+      };
+      contentSize: number;
+      name: string;
+      sectionOffset: number;
+      sectionRange: {
+        endExclusive: number;
+        endInclusive: number;
+        first: number;
+        last: number;
+        start: number;
+        step: number;
+      };
+      sectionSize: number;
+    };
+    view: {
+      indices: {
+        endExclusive: number;
+        endInclusive: number;
+        first: number;
+        last: number;
+        start: number;
+        step: number;
+      };
+      lastIndex: number;
+      size: number;
+    };
   }[];
   parseProblems: {
     byteOffset: number;
@@ -17097,6 +17133,42 @@ interface NestedComponentData {
       };
       sectionSize: number;
     }[];
+  };
+  componentIndex: number;
+  section: {
+    contentOffset: number;
+    contentRange: {
+      endExclusive: number;
+      endInclusive: number;
+      first: number;
+      last: number;
+      start: number;
+      step: number;
+    };
+    contentSize: number;
+    name: string;
+    sectionOffset: number;
+    sectionRange: {
+      endExclusive: number;
+      endInclusive: number;
+      first: number;
+      last: number;
+      start: number;
+      step: number;
+    };
+    sectionSize: number;
+  };
+  view: {
+    indices: {
+      endExclusive: number;
+      endInclusive: number;
+      first: number;
+      last: number;
+      start: number;
+      step: number;
+    };
+    lastIndex: number;
+    size: number;
   };
 }
 

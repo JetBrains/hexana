@@ -49,6 +49,13 @@ class CdpClient(private val scope: CoroutineScope) {
         val startColumn: Int,
         val endLine: Int,
         val endColumn: Int,
+        /**
+         * A WebAssembly module rather than JavaScript. V8 names modules
+         * compiled from a buffer `wasm://wasm/<hash>`, but Chrome reports
+         * `WebAssembly.instantiateStreaming` modules under their fetch URL,
+         * so `scriptLanguage` decides ([isWasmScript]).
+         */
+        val isWasm: Boolean = isWasmScript(url, null),
     )
 
     /**
@@ -203,6 +210,7 @@ class CdpClient(private val scope: CoroutineScope) {
                 startColumn = (params["startColumn"] as? Number)?.toInt() ?: 0,
                 endLine = (params["endLine"] as? Number)?.toInt() ?: 0,
                 endColumn = (params["endColumn"] as? Number)?.toInt() ?: 0,
+                isWasm = isWasmScript(params["url"] as? String ?: "", params["scriptLanguage"] as? String),
             )
         }
 
@@ -238,3 +246,18 @@ private fun buildJsonString(block: MutableMap<String, Any?>.() -> Unit): String 
     map.block()
     return com.google.gson.Gson().toJson(map)
 }
+
+/**
+ * Whether a `Debugger.scriptParsed` script is a WebAssembly module: its
+ * `scriptLanguage` says so (Chrome; streaming-compiled modules keep their
+ * `http(s)://…/x.wasm` URL), or V8 named it `wasm://` (Node.js and
+ * buffer-compiled modules, which may omit `scriptLanguage`).
+ */
+internal fun isWasmScript(url: String, scriptLanguage: String?): Boolean =
+    scriptLanguage == "WebAssembly" || url.startsWith("wasm://")
+
+/**
+ * `Debugger.setBreakpointByUrl` `urlRegex` for wasm modules not parsed yet:
+ * `wasm://` names and fetched `.wasm` URLs (streaming compilation).
+ */
+internal const val WASM_SCRIPT_URL_REGEX = """^wasm://|\.wasm([?#].*)?$"""

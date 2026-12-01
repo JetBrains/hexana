@@ -6,14 +6,17 @@ import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.execution.process.ProcessHandler
 import com.intellij.execution.process.ProcessInfo
 import com.intellij.execution.process.ProcessTerminatedListener
+import com.intellij.execution.runners.ExecutionUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.ThrowableComputable
 import com.intellij.openapi.util.UserDataHolder
+import com.intellij.openapi.wm.ToolWindowId
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.execution.ParametersListUtil
@@ -141,7 +144,26 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         }
     }
 
+    /**
+     * The attach dialog reports only [ExecutionException]s (as an error
+     * balloon); any other exception escapes it, leaving the dialog open with
+     * nothing shown. So everything else is wrapped, and a cancelled progress
+     * ends the attach quietly.
+     */
     override fun attachDebugSession(project: Project, attachHost: XAttachHost, processInfo: ProcessInfo) {
+        try {
+            doAttach(project, processInfo)
+        } catch (e: ExecutionException) {
+            throw e
+        } catch (e: ProcessCanceledException) {
+            LOG.info("Attach to ${processInfo.pid} cancelled")
+        } catch (e: Exception) {
+            LOG.warn("Attach to ${processInfo.pid} failed", e)
+            throw ExecutionException(e.message ?: e.javaClass.simpleName, e)
+        }
+    }
+
+    private fun doAttach(project: Project, processInfo: ProcessInfo) {
         val sessionName = "${processInfo.executableDisplayName} (${processInfo.pid})"
         val prepared = runBlockingWork(project, "Attaching to ${processInfo.executableDisplayName}…") {
             prepareStarter(project, processInfo)
@@ -150,7 +172,13 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
             when (prepared) {
                 is Prepared.Ready -> startAttachedDebugSession(project, sessionName, prepared.starter)
                 is Prepared.ChoosePage -> choosePage(project, prepared.pages) { page ->
-                    startAttachedDebugSession(project, "$sessionName: ${page.label}", prepared.starterFor(page))
+                    // Runs after the attach dialog returned, so report failures here.
+                    try {
+                        startAttachedDebugSession(project, "$sessionName: ${page.label}", prepared.starterFor(page))
+                    } catch (e: Exception) {
+                        LOG.warn("Attach to ${processInfo.pid} (${page.url}) failed", e)
+                        ExecutionUtil.handleExecutionError(project, ToolWindowId.DEBUG, "Attach to ${page.label}", e)
+                    }
                 }
             }
         }
