@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import { execFileSync, spawn, ChildProcess } from "child_process";
 import { extensionLib, getRuntimeCommand } from "./WasmRunConfigurations";
 import { getDebugOutputChannel, readWasmBytes, nodeStubWriter } from "./WasmDebugAdapter";
+import { macOsLldbToolCandidates, resolveMacOsLldbTool } from "./macOsLldbPaths";
 
 /**
  * Resolves the `lldb-dap` executable path from settings, environment,
@@ -39,13 +40,8 @@ export function resolveLldbDapPath(): string | null {
     // Check well-known locations
     const candidates: string[] = [];
     if (os.platform() === "darwin") {
-        // Homebrew LLVM installations
-        candidates.push(
-            "/opt/homebrew/opt/llvm/bin/lldb-dap",
-            "/usr/local/opt/llvm/bin/lldb-dap",
-        );
-        // Xcode command-line tools (may not have lldb-dap)
-        candidates.push("/usr/bin/lldb-dap");
+        // Homebrew standalone `lldb`, pre-split Homebrew `llvm`, then Apple's /usr/bin.
+        candidates.push(...macOsLldbToolCandidates("lldb-dap"));
     } else if (!isWindows) {
         // Linux: discover lldb-dap dynamically instead of
         // maintaining a hardcoded version list.
@@ -108,16 +104,7 @@ export function resolveLldbPath(): string | null {
     }
 
     if (os.platform() === "darwin") {
-        const candidates = [
-            "/opt/homebrew/opt/llvm/bin/lldb",
-            "/usr/local/opt/llvm/bin/lldb",
-            "/usr/bin/lldb",
-        ];
-        for (const c of candidates) {
-            if (fs.existsSync(c)) {
-                return c;
-            }
-        }
+        return resolveMacOsLldbTool("lldb", (c) => fs.existsSync(c));
     }
 
     return null;

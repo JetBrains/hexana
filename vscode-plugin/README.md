@@ -132,7 +132,7 @@ A bundled [Model Context Protocol](https://modelcontextprotocol.io/) server that
 - **[wasmtime](https://wasmtime.dev/)** (optional) — needed for running and debugging Wasm modules.
 - **[wasm-tools](https://github.com/bytecodealliance/wasm-tools)** or **[wac](https://github.com/bytecodealliance/wac)** (optional) — used for component composition when running component model binaries with unresolved imports.
 - **Java 21 or later** (optional) — needed for the Hexana MCP server. The server is downloaded on demand; set `hexana.mcp.javaHome` if Java is not available through `JAVA_HOME` or `PATH`.
-- **LLVM 22.1+** (optional) — needed for WASM debugging with wasmtime or WAMR (provides `lldb-dap`).
+- **LLDB 22.1+** (optional) — needed for WASM debugging with wasmtime or WAMR (provides `lldb-dap`). On macOS install it with `brew install lldb`: Homebrew's `llvm` formula no longer includes LLDB, and Apple's Xcode LLDB lacks the Wasm plugin.
 
 ## Links
 

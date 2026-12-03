@@ -20,7 +20,8 @@
     "../src/wasmFeatureCatalog.ts",
     "../src/scriptBinaryRead.ts",
     "../src/httpReplay.ts",
-    "../src/diffTabPairing.ts"
+    "../src/diffTabPairing.ts",
+    "../src/macOsLldbPaths.ts"
   ],
   "exclude": [
     "node_modules",
