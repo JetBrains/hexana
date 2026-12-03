@@ -217,3 +217,4 @@ Append one line per write-back: date, page, what changed.
 - 2026-11-23 — `sources/webcil-fixture-utf8-corruption` — wrapped Webcil fixtures were UTF-8-mangled; regenerated, detection recipe.
 - 2026-12-03 — `sources/extester-disable-telemetry` — ExTester 8.25+ `--disable-telemetry` broke VS Code analytics UI test; preload strips it; Mocha 12 + required overrides.
 - 2026-12-03 — `sources/homebrew-lldb-split` — Homebrew `llvm` dropped LLDB; VS Code extension now looks in `opt/lldb/bin` like IntelliJ already did.
+- 2026-12-03 — `sources/extester-disable-telemetry` — review fix: preload now uses VS Code logging-only mode instead of stripping `--disable-telemetry`; Node engines range.

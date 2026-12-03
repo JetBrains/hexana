@@ -21,7 +21,8 @@ powered by [vscode-extension-tester](https://github.com/redhat-developer/vscode-
 
 ## Prerequisites
 
-1. **Node.js** ≥ 22.12 (required by vscode-extension-tester 8.30 and Mocha 12, which ExTester loads via `require(esm)`).
+1. **Node.js** `^22.23.4 || ^24.22.1 || >=26.12.1`, the range `selenium-webdriver` 4.54 (pulled in by
+   vscode-extension-tester 8.30) accepts; the repository pins Node 22.23.4. It is declared in `engines.node`.
 2. A pre-built extension `.vsix` at `../hexana-wasm-<version>.vsix` (version is read from `package.json`).
    Build it with:
    ```bash
@@ -57,7 +58,9 @@ This will:
 ExTester ≥ 8.25 always launches VS Code with `--disable-telemetry`, which forces
 `vscode.env.isTelemetryEnabled` to `false` and would suppress the analytics the
 fake-PostHog assertions check. `run-tests.ts` therefore starts the ExTester CLI with
-`--require out/extesterPreload.js`, which strips that flag (`src/extesterLaunchArgs.ts`).
+`--require out/extesterPreload.js`, which replaces that flag with VS Code's extension-test logging-only mode
+(`--extensionTestsPath` with a never-settling runner, `src/extesterLaunchArgs.ts`): Hexana still sees telemetry as
+enabled and reports to the local fake PostHog server, while VS Code itself sends no telemetry to Microsoft.
 Running `extest run-tests` directly skips that hook, so the `binary_opened` analytics
 test will fail there.
 

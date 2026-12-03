@@ -1,4 +1,4 @@
 // Loaded with `node --require` before the ExTester CLI; see extesterLaunchArgs.ts for why.
-import { installLaunchArgFilter } from './extesterLaunchArgs';
+import { installLoggingOnlyLaunch } from './extesterLaunchArgs';
 
-installLaunchArgFilter();
+installLoggingOnlyLaunch();

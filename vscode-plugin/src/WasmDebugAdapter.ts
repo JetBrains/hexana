@@ -149,7 +149,7 @@ class WasmDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
         if (!lldbDapPath) {
             vscode.window.showErrorMessage(
                 "Cannot start debug session: `lldb-dap` was not found. " +
-                "Install LLDB 15+ (which includes lldb-dap), or set " +
+                "Install LLDB 22.1+ (which includes lldb-dap and the Wasm plugin), or set " +
                 "'hexana.lldbDapPath' in settings to the lldb-dap executable path. " +
                 LLDB_INSTALL_HINT,
             );
