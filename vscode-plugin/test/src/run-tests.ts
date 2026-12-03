@@ -225,7 +225,9 @@ function runExtest(args: string[], env: NodeJS.ProcessEnv = {}, unsetEnv: string
 
     const extestCli = path.join(testRoot, 'node_modules', 'vscode-extension-tester', 'out', 'cli.js');
     return new Promise((resolve, reject) => {
-        const child = childProcess.spawn(process.execPath, [extestCli, ...args], {
+        // ExTester >= 8.25 launches VS Code with --disable-telemetry, which would silence the analytics under test.
+        const preload = path.join(__dirname, 'extesterPreload.js');
+        const child = childProcess.spawn(process.execPath, ['--require', preload, extestCli, ...args], {
             cwd: testRoot,
             env: childEnv,
             shell: false,

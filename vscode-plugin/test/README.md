@@ -21,7 +21,7 @@ powered by [vscode-extension-tester](https://github.com/redhat-developer/vscode-
 
 ## Prerequisites
 
-1. **Node.js** ≥ 18.
+1. **Node.js** ≥ 22.12 (required by vscode-extension-tester 8.30 and Mocha 12, which ExTester loads via `require(esm)`).
 2. A pre-built extension `.vsix` at `../hexana-wasm-<version>.vsix` (version is read from `package.json`).
    Build it with:
    ```bash
@@ -53,6 +53,13 @@ This will:
 2. Download a compatible VS Code version and ChromeDriver.
 3. Install the Hexana `.vsix` into the test VS Code instance.
 4. Open a `.wasm` fixture file and run the Mocha test suite.
+
+ExTester ≥ 8.25 always launches VS Code with `--disable-telemetry`, which forces
+`vscode.env.isTelemetryEnabled` to `false` and would suppress the analytics the
+fake-PostHog assertions check. `run-tests.ts` therefore starts the ExTester CLI with
+`--require out/extesterPreload.js`, which strips that flag (`src/extesterLaunchArgs.ts`).
+Running `extest run-tests` directly skips that hook, so the `binary_opened` analytics
+test will fail there.
 
 For the faster MCP downloader/provider unit tests:
 
