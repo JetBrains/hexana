@@ -58,6 +58,8 @@ consult-first / write-back rules.
   only), the seams, MSF/DBI/C13 work breakdown, matched `sample.exe`/`sample.pdb` fixture, risks.
 - [[entities/pdb-symbols]] — Windows PDB (`debugInfo/pdb`, MSF) and Portable PDB (CLR metadata + `#Pdb`):
   providers, content-only routing, tabs; PE ↔ PDB matching, companion loading, source lines in disassembly/IL.
+- [[sources/extester-disable-telemetry]] — why ExTester ≥ 8.25 broke the VS Code `binary_opened` analytics UI test
+  (`--disable-telemetry`), the preload that strips it, and which npm overrides are needed under Mocha 12.
 - [[entities/dependency-security-audit]] — where external dependency versions live, how to
   audit them (npm audit + OSV batch API), and the 2026-10-27 audit results.
 - [[entities/ci-env-parameters]] — which `HEXANA_*` env variables each CI script requires instead of hardcoded internal
