@@ -4,6 +4,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import type * as ExtensionLib from "./extension-lib";
 import { CdpDebugAdapter } from "./CdpDebugAdapter";
+import { LLDB_INSTALL_HINT } from "./macOsLldbPaths";
 import {
     LldbDapProxy,
     resolveLldbDapPath,
@@ -150,7 +151,7 @@ class WasmDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
                 "Cannot start debug session: `lldb-dap` was not found. " +
                 "Install LLDB 15+ (which includes lldb-dap), or set " +
                 "'hexana.lldbDapPath' in settings to the lldb-dap executable path. " +
-                "On macOS: `brew install llvm`; on Linux: `apt install lldb`.",
+                LLDB_INSTALL_HINT,
             );
             return undefined;
         }
