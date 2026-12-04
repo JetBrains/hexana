@@ -72,6 +72,7 @@ async function main(): Promise<void> {
                 'run-tests',
                 './out/ui-test/hexana.test.js',
                 './out/ui-test/run-configurations.test.js',
+                './out/ui-test/attach.test.js',
                 './out/ui-test/mcp.test.js',
                 '--code_version',
                 codeVersion,

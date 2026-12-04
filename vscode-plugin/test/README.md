@@ -11,6 +11,9 @@ powered by [vscode-extension-tester](https://github.com/redhat-developer/vscode-
 - Clicking a hex byte updates the selection status bar with offset info.
 - Switching to the Exports tab displays export rows for the `.wasm` module.
 - Clicking an export row highlights the corresponding bytes in the hex view.
+- Attaching to an externally started `node --inspect` process through the
+  "Attach: pick a process" configuration (`fixtures/.vscode/launch.json`)
+  and Hexana's process picker, then disconnecting leaves the process running.
 - Updating the Hexana MCP server from the production downloads index installs
   and launches the native MCP server distribution for the current platform.
 - A failed MCP archive download leaves no partial server directory, no version

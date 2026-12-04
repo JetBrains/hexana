@@ -1,0 +1,12 @@
+{
+    // Used by ui-test/attach.test.ts: attach through Hexana's process picker.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Attach: pick a process",
+            "type": "wasm",
+            "request": "attach",
+            "processId": "${command:hexana.pickWasmProcess}"
+        }
+    ]
+}
