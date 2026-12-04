@@ -39,6 +39,17 @@ all four supported runtimes, so one breakpoint works everywhere.
 - **wasi-sdk** only to rebuild the modules. `build.sh` finds `$WASI_SDK`, Hexana's managed copy,
   `/opt/wasi-sdk` or `~/wasi-sdk`.
 
+### Windows
+
+Run the scripts from **Git Bash** (MSYS2 and Cygwin work too). They pass Windows paths
+(`C:/…`) to the native tools, and `run-chrome.sh` finds Chrome or Edge in their install
+folders and Python through `python3`, `python` or `py -3`. Git Bash's `$$` isn't the Windows
+process id, so the scripts don't print a pid: look for `wasmtime.exe`, `iwasm.exe`, `node.exe`
+or `chrome.exe` / `msedge.exe` in the attach list. `run-node.sh` still prints Node's own pid.
+
+The attach list finds processes started from any shell, including `cmd.exe` and npm scripts,
+which leave the executable as typed (`node --inspect …`).
+
 ## Open the project
 
 Open **this folder** (`examples/wasm-attach`) as the project, not the whole repository, so the

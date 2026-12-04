@@ -42,7 +42,7 @@ import org.jetbrains.hexana.run.startAttachedDebugSession
 import org.jetbrains.hexana.shared.CdpPageTarget
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
 import org.jetbrains.hexana.shared.ListeningEndpoint
-import org.jetbrains.hexana.shared.splitWindowsCommandLine
+import org.jetbrains.hexana.shared.windowsArgumentsAfterExecutable
 import org.jetbrains.hexana.shared.WasmAttachRuntime
 import org.jetbrains.hexana.shared.WasmAttachTarget
 import org.jetbrains.hexana.shared.detectWasmAttachTarget
@@ -98,9 +98,15 @@ class WasmAttachDebuggerProvider : XAttachDebuggerProvider {
 
 internal fun detectWasmAttachTarget(processInfo: ProcessInfo): WasmAttachTarget? {
     val args = exactArguments(processInfo.pid) ?: try {
-        // The platform joins arguments with spaces; Windows keeps the original
-        // quoting, which needs Windows (backslash-literal) tokenizing.
-        if (SystemInfo.isWindows) splitWindowsCommandLine(processInfo.args) else ParametersListUtil.parse(processInfo.args)
+        // Windows: the platform leaves `args` empty unless the command line
+        // starts with the image name, so `node --inspect app.js` typed in
+        // cmd.exe (and every npm script) would go unnoticed. The full command
+        // line is split with Windows (backslash-literal) rules instead.
+        if (SystemInfo.isWindows) {
+            windowsArgumentsAfterExecutable(processInfo.commandLine, processInfo.executableName)
+        } else {
+            ParametersListUtil.parse(processInfo.args)
+        }
     } catch (_: Exception) {
         return null
     }

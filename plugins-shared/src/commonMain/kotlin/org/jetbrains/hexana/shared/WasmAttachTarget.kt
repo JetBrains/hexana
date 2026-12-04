@@ -182,6 +182,30 @@ fun splitWindowsCommandLine(commandLine: String): List<String> {
     return result
 }
 
+/**
+ * The arguments of a Windows process after its executable, from the full
+ * command line and the process's image name (`node.exe`). The executable
+ * token may be the bare name as typed in `cmd.exe` (`node`, how npm scripts
+ * start), a quoted full path, or an unquoted path with spaces
+ * (`C:\Program Files\nodejs\node.exe`, which `CreateProcess` accepts and
+ * which tokenizes into several words). The first word naming the image ends
+ * the executable; when none does, only the first word is dropped.
+ */
+fun windowsArgumentsAfterExecutable(commandLine: String, imageName: String): List<String> {
+    val tokens = splitWindowsCommandLine(commandLine)
+    val image = imageName.substringAfterLast('\\').substringAfterLast('/').lowercase()
+    val imageStem = image.removeSuffix(".exe")
+    if (imageStem.isEmpty()) return tokens.drop(1)
+    val executableEnd = tokens.asSequence().take(MAX_EXECUTABLE_WORDS).indexOfFirst { token ->
+        val base = token.substringAfterLast('\\').substringAfterLast('/').lowercase()
+        base == image || base == imageStem || base.removeSuffix(".exe") == imageStem
+    }
+    return tokens.drop(if (executableEnd >= 0) executableEnd + 1 else 1)
+}
+
+/** Words an unquoted executable path with spaces may span. */
+private const val MAX_EXECUTABLE_WORDS = 8
+
 /** The `host:port` a gdbstub target is reached at; null for CDP targets. */
 val WasmAttachTarget.gdbStubEndpoint: String?
     get() = (this as? WasmAttachTarget.GdbStub)?.let { "${it.host}:${it.port}" }

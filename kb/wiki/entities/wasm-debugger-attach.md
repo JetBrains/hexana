@@ -70,6 +70,15 @@ VS Code. Then:
   listing (IntelliJ: `exactArguments`; VS Code: `detectProcess` → `detectAttachTargetFromArgs`).
 - **Windows** lines keep their quotes but use backslash-literal rules: `splitWindowsCommandLine`
   (`CommandLineToArgvW` semantics). The older `splitOptions` treats `\` as an escape and mangles paths.
+  - **IntelliJ ignores `ProcessInfo.args` on Windows.** The platform's `ProcessListUtil.extractCommandLineArgs`
+    returns `""` unless the first command-line token ends with the image name, so `node --inspect app.js`
+    typed in `cmd.exe` (and every npm script) had no arguments. `windowsArgumentsAfterExecutable(commandLine,
+    imageName)` splits the full line and drops the executable: a bare `node`, a quoted path, or an unquoted
+    path with spaces (several tokens, up to the first one naming the image). Verified 2026-12-04 by
+    decompiling `ProcessListUtil` from IU-262.8665.258.
+  - **VS Code** lists processes with `Get-CimInstance Win32_Process` through the system-directory
+    `powershell.exe`, and sets `[Console]::OutputEncoding` to UTF-8 first. Otherwise piped output is in
+    the OEM code page, and non-ASCII paths (user names) reach Node garbled.
 - **macOS `ps`** joins argv without quoting:
   - VS Code takes the executable path from `ps -o comm` and cuts it off verbatim
     (`detectWasmAttachTargetFromCommandLine(executable = …)`). IntelliJ's `ProcessInfo` already
@@ -131,6 +140,10 @@ The next page's module goes through the usual instrumentation pause, which re-re
 - `.vscode/launch.json` with the attach configurations.
 
 Homebrew's iwasm 2.4.5 has no `-g`, so WAMR needs a `WAMR_BUILD_DEBUG_INTERP=1` build.
+
+On Windows the scripts run in Git Bash. `common.sh` converts paths for native tools (`cygpath -m`)
+and leaves out the pid, since Git Bash's `$$` is not the Windows pid. `run-chrome.sh` finds
+Chrome or Edge and a working Python (`python3` can be the Microsoft Store stub).
 
 ## Bugs the test project surfaced (fixed 2026-12-01)
 

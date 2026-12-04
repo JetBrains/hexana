@@ -7,6 +7,7 @@
 #   ./run-iwasm.sh --spaces      run a copy of the module from a directory with spaces
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./common.sh
 IWASM="${IWASM:-iwasm}"
 
 # iwasm prints its help and exits non-zero without a module; ignore the status.
@@ -19,13 +20,13 @@ fi
 MODULE="$PWD/wasm/app.wasm"
 if [[ "${1:-}" == "--spaces" ]]; then
     shift
-    TMP="${TMPDIR:-/tmp}"
-    DIR="${TMP%/}/hexana wasm attach"
+    DIR="$(temp_dir)/hexana wasm attach"
     mkdir -p "$DIR"
     cp wasm/app.wasm "$DIR/app.wasm"
     MODULE="$DIR/app.wasm"
 fi
 PORT="${1:-1234}"
+MODULE="$(native_path "$MODULE")"
 
-echo "pid $$: iwasm debug server on 127.0.0.1:$PORT, module $MODULE"
+echo "$(pid_hint)iwasm debug server on 127.0.0.1:$PORT, module $MODULE"
 exec "$IWASM" "-g=127.0.0.1:$PORT" "$MODULE"

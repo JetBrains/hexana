@@ -8,18 +8,19 @@
 #   ./run-wasmtime.sh --spaces   run a copy of the module from a directory with spaces
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./common.sh
 WASMTIME="${WASMTIME:-wasmtime}"
 
 MODULE="$PWD/wasm/app.wasm"
 if [[ "${1:-}" == "--spaces" ]]; then
     shift
-    TMP="${TMPDIR:-/tmp}"
-    DIR="${TMP%/}/hexana wasm attach"
+    DIR="$(temp_dir)/hexana wasm attach"
     mkdir -p "$DIR"
     cp wasm/app.wasm "$DIR/app.wasm"
     MODULE="$DIR/app.wasm"
 fi
 PORT="${1:-1234}"
+MODULE="$(native_path "$MODULE")"
 
-echo "pid $$: wasmtime gdbstub on 127.0.0.1:$PORT, module $MODULE"
+echo "$(pid_hint)wasmtime gdbstub on 127.0.0.1:$PORT, module $MODULE"
 exec "$WASMTIME" run -g "127.0.0.1:$PORT" -O opt-level=0 "$MODULE"

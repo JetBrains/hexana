@@ -171,6 +171,34 @@ class WasmAttachTargetTest {
     }
 
     @Test
+    fun windowsArgumentsFollowTheExecutableHoweverItIsWritten() {
+        val expected = listOf("--inspect=9229", "C:\\w\\app.js")
+        // As typed in cmd.exe (and how npm runs scripts): the bare name, no extension.
+        assertEquals(expected, windowsArgumentsAfterExecutable("node  --inspect=9229 C:\\w\\app.js", "node.exe"))
+        assertEquals(expected, windowsArgumentsAfterExecutable("NODE.EXE --inspect=9229 C:\\w\\app.js", "node.exe"))
+        // Quoted full path (PowerShell, Explorer, most launchers).
+        assertEquals(
+            expected,
+            windowsArgumentsAfterExecutable("\"C:\\Program Files\\nodejs\\node.exe\" --inspect=9229 C:\\w\\app.js", "node.exe"),
+        )
+        // Unquoted path with spaces, which CreateProcess accepts.
+        assertEquals(
+            expected,
+            windowsArgumentsAfterExecutable("C:\\Program Files\\nodejs\\node.exe --inspect=9229 C:\\w\\app.js", "node.exe"),
+        )
+        // argv[0] that doesn't name the image: only it is dropped.
+        assertEquals(expected, windowsArgumentsAfterExecutable("launcher --inspect=9229 C:\\w\\app.js", "node.exe"))
+        assertEquals(emptyList(), windowsArgumentsAfterExecutable("", "node.exe"))
+
+        val chrome = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe --remote-debugging-port=9222 " +
+            "\"--user-data-dir=C:\\Users\\me\\AppData\\Local\\Temp\\hexana chrome\""
+        assertEquals(
+            WasmAttachTarget.ChromeDevTools(9222, "C:\\Users\\me\\AppData\\Local\\Temp\\hexana chrome", null),
+            detectWasmAttachTarget("chrome.exe", windowsArgumentsAfterExecutable(chrome, "chrome.exe")),
+        )
+    }
+
+    @Test
     fun parseHostPort() {
         assertEquals("127.0.0.1" to 1234, parseHostPort("1234", defaultHost = "127.0.0.1"))
         assertEquals("::1" to 1234, parseHostPort("[::1]:1234", defaultHost = "127.0.0.1"))

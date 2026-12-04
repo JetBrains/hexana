@@ -38,13 +38,16 @@ const WINDOWS = process.platform === "win32";
 /** Lists local processes with their command lines. */
 export async function listProcesses(): Promise<ListedProcess[]> {
     if (WINDOWS) {
-        const out = await run("powershell.exe", [
+        const out = await run(windowsPowerShell(), [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
+            // Piped output is in the OEM code page by default; paths with
+            // non-ASCII characters (a user name) would reach us garbled.
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
             "Get-CimInstance Win32_Process | ForEach-Object " +
             "{ \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.ExecutablePath)`t$($_.CommandLine)\" }",
-        ]);
+        ], WINDOWS_PROCESS_LIST_TIMEOUT_MS);
         return parseWindowsProcessList(out);
     }
     const listed = parseUnixProcessList(await run("ps", ["-axww", "-o", "pid=,ppid=,args="]));
@@ -55,9 +58,19 @@ export async function listProcesses(): Promise<ListedProcess[]> {
     return listed.map((p) => ({ ...p, executable: executables.get(p.pid) }));
 }
 
-function run(cmd: string, args: string[]): Promise<string> {
+/** PowerShell from the system directory, so a PATH without it (or shadowing it) doesn't matter. */
+function windowsPowerShell(): string {
+    const root = process.env.SystemRoot || process.env.windir;
+    const exe = root ? path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : undefined;
+    return exe && fs.existsSync(exe) ? exe : "powershell.exe";
+}
+
+/** PowerShell's start plus a CIM query over every process can be slow on a busy machine. */
+const WINDOWS_PROCESS_LIST_TIMEOUT_MS = 30_000;
+
+function run(cmd: string, args: string[], timeout = 10_000): Promise<string> {
     return new Promise((resolve, reject) => {
-        execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 10_000 }, (err, stdout) => {
+        execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout }, (err, stdout) => {
             // lsof exits 1 when nothing matches; its (empty) output is still the answer.
             if (err && !stdout) {
                 reject(err);

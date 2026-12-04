@@ -7,6 +7,7 @@
 #   ./run-node.sh 9229 brk       --inspect-brk: wait for the debugger before running
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./common.sh
 NODE="${NODE:-node}"
 PORT="${1:-9229}"
 FLAG="--inspect"
