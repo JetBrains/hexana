@@ -192,6 +192,19 @@ module once per second. Attach, see the session, end it, and check Node is still
   **Disconnect**, not Stop: ExTester's `DebugToolbar.stop()` fails there, so the test uses
   `disconnect()`. Passed locally on macOS on 2026-12-04, in 13 s.
 
+**Attach tests that need the Kotlin/JS bundle run against the installed VSIX.** TeamCity's "VSCode Unit
+Tests" runs only npm steps and never builds `extension-lib.js`, so `extensionLib` is null there. Detection,
+listening-port parsing and DevTools page filtering then find nothing: 7 attach tests failed in #1050,
+2026-12-04. These tests use real sockets and processes (fake DevTools endpoints, the test process as an
+OS-chosen-port target, an IPv6-only listener), so they now live in `vscode-plugin/test/src/vsix/wasmAttach.test.ts`.
+`run-tests.ts` runs that suite with plain Mocha right after `install-vsix`, with
+`HEXANA_INSTALLED_EXTENSION_DIR` naming the installed extension. The suite loads `out/WasmAttach.js` and
+`extension-lib.js` from there, under the unit `vscode-mock`, so it tests the shipped plugin and needs no VS Code
+window. It fails fast without that variable instead of skipping. `test/src/unit/wasmAttach.test.ts` keeps
+the bundle-free cases. Run the suite locally:
+`HEXANA_INSTALLED_EXTENSION_DIR=$PWD/.test-extensions/jetbrains.hexana-wasm-<version> node node_modules/mocha/bin/mocha.js 'out/vsix/**/*.test.js'`
+in `vscode-plugin/test`, after `npm run compile`.
+
 ## Open points
 
 - VS Code attach: see [[entities/vscode-wasm-debugger-attach-plan]].
