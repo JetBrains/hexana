@@ -9,7 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 IWASM="${IWASM:-iwasm}"
 
-if ! "$IWASM" 2>&1 | grep -q -- "-g="; then
+# iwasm prints its help and exits non-zero without a module; ignore the status.
+HELP="$("$IWASM" 2>&1 || true)"
+if [[ "$HELP" != *"-g="* ]]; then
     echo "$IWASM has no -g= option: build WAMR with -DWAMR_BUILD_DEBUG_INTERP=1 and set IWASM" >&2
     exit 1
 fi

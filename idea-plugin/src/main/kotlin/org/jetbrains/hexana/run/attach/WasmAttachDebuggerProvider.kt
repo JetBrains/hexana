@@ -236,6 +236,17 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                 null
             }
         }
+        // Built here, off the EDT: the tab chooser creates its starter on the EDT.
+        val sourceLocationResolver by lazy {
+            wasmBytes?.let { bytes ->
+                try {
+                    CdpSourceLocationResolver.create(bytes)
+                } catch (e: Exception) {
+                    LOG.debug("Failed to create DWARF source location resolver for $wasmPath: ${e.message}")
+                    null
+                }
+            }
+        }
         return when (target) {
             is WasmAttachTarget.GdbStub -> {
                 val endpoint = if (target.needsPortDiscovery) gdbStubEndpoint(processInfo.pid) else target
@@ -256,22 +267,26 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                                 "Another debugger may already be attached."
                         )
                 }
-                Prepared.Ready(cdpStarter(project, wsUrl, WasmEngine.NODE_JS, wasmPath, wasmBytes, dwarfResolver))
+                Prepared.Ready(
+                    cdpStarter(project, wsUrl, WasmEngine.NODE_JS, wasmPath, dwarfResolver, sourceLocationResolver)
+                )
             }
             is WasmAttachTarget.ChromeDevTools -> {
-                val ports = chromeDevToolsPort(target)?.let(::listOf)
-                    ?: listeningEndpoints(processInfo.pid).map { it.port }
-                val pages = ports.firstNotNullOfOrNull { port ->
-                    CdpDebugRunner.listDebuggablePages(port).ifEmpty { null }
+                // A discovered endpoint keeps its host: the browser may listen on ::1 only.
+                val endpoints = chromeDevToolsPort(target)?.let { listOf("127.0.0.1" to it) }
+                    ?: listeningEndpoints(processInfo.pid).map { (host, port) -> host to port }
+                val pages = endpoints.firstNotNullOfOrNull { (host, port) ->
+                    CdpDebugRunner.listDebuggablePages(port, host).ifEmpty { null }
                 } ?: throw ExecutionException(
-                    if (ports.isEmpty()) {
+                    if (endpoints.isEmpty()) {
                         "Cannot find the DevTools port of this browser."
                     } else {
-                        "The browser on DevTools port ${ports.joinToString()} has no page to debug."
+                        "The browser on DevTools port ${endpoints.joinToString { it.second.toString() }} has no page to debug."
                     }
                 )
+                val resolver = sourceLocationResolver
                 val starterFor = { page: CdpPageTarget ->
-                    cdpStarter(project, page.webSocketDebuggerUrl, WasmEngine.BROWSER, wasmPath, wasmBytes, dwarfResolver)
+                    cdpStarter(project, page.webSocketDebuggerUrl, WasmEngine.BROWSER, wasmPath, dwarfResolver, resolver)
                 }
                 // Several tabs: the user picks the one running the module.
                 pages.singleOrNull()?.let { Prepared.Ready(starterFor(it)) } ?: Prepared.ChoosePage(pages, starterFor)
@@ -333,17 +348,9 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         wsUrl: String,
         engine: WasmEngine,
         wasmPath: String?,
-        wasmBytes: ByteArray?,
         dwarfResolver: WasmDwarfVariableResolver?,
+        sourceLocationResolver: CdpSourceLocationResolver?,
     ): XDebugProcessStarter {
-        val sourceLocationResolver = wasmBytes?.let { bytes ->
-            try {
-                CdpSourceLocationResolver.create(bytes)
-            } catch (e: Exception) {
-                LOG.debug("Failed to create DWARF source location resolver for $wasmPath: ${e.message}")
-                null
-            }
-        }
         return object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess {
                 val handler = DetachedTargetProcessHandler().also { it.startNotify() }

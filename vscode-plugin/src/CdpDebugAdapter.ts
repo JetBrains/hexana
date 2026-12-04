@@ -1252,6 +1252,9 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         // breakpoint for each invocation. Only a burst counts: a later
         // call (the next event, timer tick or frame) stops again, or a
         // breakpoint in code that runs repeatedly would stop only once.
+        // The window stays anchored to the user's Continue: refreshing it on
+        // every auto-resume would let hits less than the window apart (a
+        // requestAnimationFrame loop, a fast timer) be skipped forever.
         if (this.lastActionWasContinue && hasOurBp && Date.now() - this.lastResumeAt <= REPEAT_HIT_WINDOW_MS) {
             const currentBpSet = new Set(hitBreakpoints.filter(id => this.breakpoints.has(id)));
             if (
@@ -1259,7 +1262,6 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                 currentBpSet.size === this.lastStoppedBreakpoints.size &&
                 [...currentBpSet].every(id => this.lastStoppedBreakpoints.has(id))
             ) {
-                this.lastResumeAt = Date.now();
                 this.cdpSend("Debugger.resume").catch(() => {});
                 return;
             }

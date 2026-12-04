@@ -27,6 +27,7 @@ SDK="$(find_wasi_sdk)"
 CC="$SDK/bin/clang"
 # Relative DWARF paths (src/tick.c) instead of this machine's checkout path.
 FLAGS=(-g -O0 "-fdebug-prefix-map=$PWD=.")
+mkdir -p wasm
 
 "$CC" --target=wasm32-wasip1 --sysroot="$SDK/share/wasi-sysroot" "${FLAGS[@]}" \
     src/main.c src/tick.c -o wasm/app.wasm

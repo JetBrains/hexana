@@ -80,7 +80,7 @@ VS Code. Then:
 
 ## Browser tab choice
 
-`plugins-shared/.../shared/CdpPageTargets.kt` turns a DevTools `/json` body (kotlinx JSON, lenient)
+`plugins-shared/.../shared/CdpPageTargets.kt` turns a DevTools `/json` body (strict kotlinx JSON; a malformed body yields no tabs)
 into the tabs a chooser offers:
 - only `type == "page"` targets with a `webSocketDebuggerUrl` (a tab already held by DevTools has none);
 - browser-internal pages are dropped (`chrome://`, `devtools://`, `chrome-extension://`, `edge://`,
@@ -90,14 +90,18 @@ into the tabs a chooser offers:
 `matchingPages` filters by URL or title substring.
 
 How each host chooses:
-- **IntelliJ:** `CdpDebugRunner.listDebuggablePages(port)`. With several tabs, `attachDebugSession`
+- **IntelliJ:** `CdpDebugRunner.listDebuggablePages(port, host)`. With several tabs, `attachDebugSession`
   shows a `JBPopupFactory` chooser (title, then the URL greyed, speed search over both). The session is
   named `<process> (<pid>): <tab>`.
-- **VS Code:** `chooseBrowserPage(port, pageUrl)` opens a QuickPick.
+- **VS Code:** `chooseBrowserPage(host, port, pageUrl)` opens a QuickPick.
   - The optional `pageUrl` attach attribute narrows the list first, so one match connects without
     asking. A `pageUrl` that matches nothing errors and lists the open tab URLs.
   - Dismissing the QuickPick ends the attach quietly (`AttachCancelled`).
-  - Port discovery (`discoverEndpoint`) only finds the DevTools port now; the tab choice happens after.
+  - Port discovery (`discoverEndpoint`) only finds the DevTools endpoint now; the tab choice happens after.
+- Both hosts keep a discovered endpoint's host (a browser may listen on `::1` only), and skip a
+  listening port whose `/json` has no debuggable page.
+- IntelliJ builds the `CdpSourceLocationResolver` during background preparation: the chooser callback
+  runs on the EDT.
 
 Verified with headless Chrome: of 7 targets (3 pages, the omnibox `browser_ui`, 3 extension service
 workers), the two non-internal pages were offered in recency order, and `pageUrl` picked one directly.
@@ -142,7 +146,9 @@ Homebrew's iwasm 2.4.5 has no `-g`, so WAMR needs a `WAMR_BUILD_DEBUG_INTERP=1` 
 - **VS Code repeat-hit heuristic:** after Continue, a hit of the same breakpoint set was auto-resumed,
   meant for wasm-bindgen helpers called once per argument. It never reset, so a breakpoint in
   recurring code stopped once per session. It now applies only within `REPEAT_HIT_WINDOW_MS`
-  (100 ms) of the last resume. IntelliJ never had it.
+  (100 ms) of the user's Continue. Auto-resumes don't move the window (fixed 2026-12-04): if they
+  did, hits closer than 100 ms apart, such as a `requestAnimationFrame` loop, would never stop. IntelliJ
+  never had it.
 
 Verified end to end by driving the compiled VS Code adapters with DAP messages:
 - Node: attach, stop with locals, stop again after Continue, detach while the process keeps running.
@@ -156,5 +162,10 @@ Verified end to end by driving the compiled VS Code adapters with DAP messages:
 
 - VS Code attach: see [[entities/vscode-wasm-debugger-attach-plan]].
 - No end-to-end UI test, and no live LLDB connect/detach yet.
+- **Single module per session:** both CDP debuggers assume one wasm module. `findWasmScriptId` takes
+  the first wasm script, and pre-load `urlRegex` breakpoints match every module (`^wasm://` did
+  before streaming support too). On a page with several modules, the same offsets can bind in
+  unrelated modules, and their stops get resolved through the wrong DWARF. Fixing it needs module
+  identity (URL or content hash) in both IntelliJ and VS Code.
 - Stale CDP breakpoint ids from a previous page stay in the id maps. Removing such a breakpoint gets a
   CDP error, which is caught.
