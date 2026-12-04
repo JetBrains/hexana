@@ -356,8 +356,9 @@ export async function discoverEndpoint(config: vscode.DebugConfiguration, pid: n
                 config.wsUrl = url;
                 return;
             }
-        } else if (isTargetList(await fetchDevToolsJson(e.host, e.port, "/json"))) {
-            // Only the port: the tab is chosen by resolveCdpAttachWebSocketUrl.
+        } else if (hasDebuggablePage(await fetchDevToolsJson(e.host, e.port, "/json"))) {
+            // Only the endpoint: the tab is chosen by resolveCdpAttachWebSocketUrl.
+            config.host = e.host;
             config.port = e.port;
             return;
         }
@@ -437,20 +438,21 @@ export async function resolveCdpAttachWebSocketUrl(config: vscode.DebugConfigura
     if (port === 0) {
         throw new Error("the browser's DevTools port is unknown (set `port`, or `userDataDir` for --remote-debugging-port=0)");
     }
-    const page = await chooseBrowserPage(port, config.pageUrl as string | undefined);
+    const host = (config.host as string) || "127.0.0.1";
+    const page = await chooseBrowserPage(host, port, config.pageUrl as string | undefined);
     return page.webSocketDebuggerUrl;
 }
 
 /**
- * The tab to attach to on the browser DevTools `port`: the only debuggable
+ * The tab to attach to on the browser DevTools `host:port`: the only debuggable
  * tab, the only one matching `pageUrl`, or the user's pick from a QuickPick.
  */
-export async function chooseBrowserPage(port: number, pageUrl: string | undefined): Promise<JsCdpPageTarget> {
+export async function chooseBrowserPage(host: string, port: number, pageUrl: string | undefined): Promise<JsCdpPageTarget> {
     const lib = extensionLib;
-    const body = await fetchDevToolsJson("127.0.0.1", port, "/json");
-    if (!lib || body === undefined) throw new Error(`no browser answered on DevTools port ${port}`);
+    const body = await fetchDevToolsJson(host, port, "/json");
+    if (!lib || body === undefined) throw new Error(`no browser answered on DevTools port ${host}:${port}`);
     const all = lib.debuggableCdpPages(body, null);
-    if (all.length === 0) throw new Error(`the browser on DevTools port ${port} has no page to debug`);
+    if (all.length === 0) throw new Error(`the browser on DevTools port ${host}:${port} has no page to debug`);
     const pages = pageUrl ? lib.debuggableCdpPages(body, pageUrl) : all;
     if (pages.length === 0) {
         throw new Error(`no tab matches pageUrl '${pageUrl}'; open tabs: ${all.map((p) => p.url).join(", ")}`);
@@ -468,13 +470,10 @@ export async function chooseBrowserPage(port: number, pageUrl: string | undefine
     return picked.page;
 }
 
-function isTargetList(body: string | undefined): boolean {
-    if (body === undefined) return false;
-    try {
-        return Array.isArray(JSON.parse(body));
-    } catch {
-        return false;
-    }
+/** Whether a `/json` body lists a tab the debugger can attach to (the shared page filter). */
+function hasDebuggablePage(body: string | undefined): boolean {
+    const lib = extensionLib;
+    return body !== undefined && !!lib && lib.debuggableCdpPages(body, null).length > 0;
 }
 
 /** Reads the port from `<userDataDir>/DevToolsActivePort` (its first line). */

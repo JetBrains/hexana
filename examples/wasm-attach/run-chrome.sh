@@ -26,9 +26,25 @@ find_chrome() {
 }
 CHROME_BIN="$(find_chrome)"
 
-python3 -m http.server "$HTTP_PORT" --bind 127.0.0.1 >/dev/null 2>&1 &
+# The server log (stderr) is shown only if it fails to start, e.g. port in use.
+SERVER_LOG="$(mktemp)"
+python3 -m http.server "$HTTP_PORT" --bind 127.0.0.1 >/dev/null 2>"$SERVER_LOG" &
 SERVER=$!
-trap 'kill $SERVER 2>/dev/null || true' EXIT
+trap 'kill $SERVER 2>/dev/null && { wait $SERVER 2>/dev/null || true; }; rm -f "$SERVER_LOG"' EXIT
+
+for _ in $(seq 1 50); do
+    if ! kill -0 "$SERVER" 2>/dev/null; then
+        tail -n 3 "$SERVER_LOG" >&2
+        echo "web server failed to start on 127.0.0.1:$HTTP_PORT (port in use? set HTTP_PORT)" >&2
+        exit 1
+    fi
+    if curl -fsS -o /dev/null "http://127.0.0.1:$HTTP_PORT/web/index.html" 2>/dev/null; then break; fi
+    sleep 0.1
+done
+if ! curl -fsS -o /dev/null "http://127.0.0.1:$HTTP_PORT/web/index.html" 2>/dev/null; then
+    echo "web server on 127.0.0.1:$HTTP_PORT is not serving web/index.html (another service on that port? set HTTP_PORT)" >&2
+    exit 1
+fi
 
 echo "Chrome DevTools port $PORT, profile $PROFILE, pages served from http://127.0.0.1:$HTTP_PORT/web/"
 "$CHROME_BIN" --remote-debugging-port="$PORT" --user-data-dir="$PROFILE" \

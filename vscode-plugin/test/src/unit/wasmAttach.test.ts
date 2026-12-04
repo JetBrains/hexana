@@ -263,6 +263,33 @@ describe('wasm debugger attach', function () {
             expect(config).to.include({host: '127.0.0.1', port});
         });
 
+        it('discovers a browser on the endpoint that has a page, keeping its host', async function () {
+            const {discoverEndpoint, resolveCdpAttachWebSocketUrl} = require(path.join(OUT, 'WasmAttach'));
+            const listen = (host: string, routes: Record<string, unknown>) =>
+                new Promise<{srv: http.Server; port: number} | undefined>((resolve) => {
+                    const srv = http.createServer((req, res) => {
+                        const body = routes[req.url ?? ''];
+                        res.statusCode = body ? 200 : 404;
+                        res.end(body ? JSON.stringify(body) : '');
+                    });
+                    srv.once('error', () => resolve(undefined));
+                    srv.listen(0, host, () => resolve({srv, port: (srv.address() as AddressInfo).port}));
+                });
+            // An endpoint answering with no target, and the browser itself on IPv6 loopback only.
+            const empty = await listen('127.0.0.1', {'/json': []});
+            const browser = await listen('::1', {'/json': [{type: 'page', url: 'http://x/', webSocketDebuggerUrl: 'ws://[::1]/page'}]});
+            try {
+                if (!browser) this.skip();
+                const config: Record<string, unknown> = {runtime: 'browser', port: 0};
+                await discoverEndpoint(config, process.pid);
+                expect(config).to.include({host: '::1', port: browser!.port});
+                expect(await resolveCdpAttachWebSocketUrl(config)).to.equal('ws://[::1]/page');
+            } finally {
+                empty?.srv.close();
+                browser?.srv.close();
+            }
+        });
+
         function serve(routes: Record<string, unknown>): Promise<number> {
             return new Promise((resolve) => {
                 server = http.createServer((req, res) => {
@@ -378,6 +405,39 @@ describe('wasm debugger attach', function () {
 
             // The next tick, a second later: a real stop.
             adapter.lastResumeAt = Date.now() - 1000;
+            emit(adapter, 'Debugger.paused', paused);
+            expect(stops).to.have.length(2);
+            adapter.disposed = true;
+        });
+
+        it('anchors the repeat-hit window to Continue, so hits closer than the window still stop eventually', async function () {
+            const {adapter, ws} = connectedAdapter('browser');
+            const send = ws.send.bind(ws);
+            adapter.ws.send = (data: string) => send(data);
+            await adapter.initCdpSession();
+            emit(adapter, 'Debugger.scriptParsed', {scriptId: '4', url: 'wasm://wasm/1a2b'});
+            adapter.configurationDone = true;
+            adapter.breakpoints.set('bp-1', {id: 1, source: {path: '/src/tick.c'}, line: 24});
+            const stops: any[] = [];
+            adapter.onDidSendMessage((m: any) => { if (m.event === 'stopped') stops.push(m); });
+            const paused = {reason: 'other', hitBreakpoints: ['bp-1'],
+                callFrames: [{callFrameId: 'f', functionName: 'tick', location: {scriptId: '4', lineNumber: 0, columnNumber: 109}, scopeChain: []}]};
+
+            emit(adapter, 'Debugger.paused', paused);
+            expect(stops).to.have.length(1);
+
+            // Continue 90 ms ago; a hit now is still within the window and is skipped.
+            const continuedAt = Date.now() - 90;
+            adapter.lastActionWasContinue = true;
+            adapter.lastResumeAt = continuedAt;
+            emit(adapter, 'Debugger.paused', paused);
+            expect(stops).to.have.length(1);
+            // The auto-resume must not slide the window forward.
+            expect(adapter.lastResumeAt).to.equal(continuedAt);
+
+            // A later hit, past the window measured from Continue: a real stop,
+            // even though it comes right after the auto-resumed one.
+            adapter.lastResumeAt = Date.now() - 200;
             emit(adapter, 'Debugger.paused', paused);
             expect(stops).to.have.length(2);
             adapter.disposed = true;
