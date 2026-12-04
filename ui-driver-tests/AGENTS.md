@@ -18,6 +18,7 @@ step.
 - Open a sample project from `testData/projects/hexana_wasm_project`.
 - Verify that `hello.wasm` can be opened successfully.
 - Run/debug Wasm configurations with Wasmtime and Node.js (core modules, exported functions, component models, DWARF breakpoints).
+- Attach to an externally started `node --inspect` process through **Run | Attach to Process…** and detach on stop.
 - Assert the "Wasm" debugger tab shows the paused function's disassembly and steps one wasm instruction at a time.
 - Exercise Hexana's Compose editor through a hybrid Driver plus plugin-side `@Remote` probe approach.
 - Run a packaged-plugin MCP smoke against the IDE MCP server and Hexana MCP tools.
@@ -27,6 +28,7 @@ Main test entry points:
 - `src/test/kotlin/org/jetbrains/hexana/ui/HexanaWasmProjectDriverTest.kt`
 - `src/test/kotlin/org/jetbrains/hexana/ui/HexanaRunConfigurationDriverTest.kt`
 - `src/test/kotlin/org/jetbrains/hexana/ui/HexanaWasmDebuggerTabDriverTest.kt`
+- `src/test/kotlin/org/jetbrains/hexana/ui/HexanaWasmAttachDriverTest.kt`
 - `src/test/kotlin/org/jetbrains/hexana/ui/HexanaEditorSurfaceSmokeTest.kt`
 - `src/test/kotlin/org/jetbrains/hexana/ui/HexanaSettingsSmokeTest.kt`
 - `src/test/kotlin/org/jetbrains/hexana/ui/HexanaMcpPackagedSmokeTest.kt`
@@ -54,6 +56,11 @@ Support code:
     `startNodeJsDebugPausedAtBreakpoint(...)` / `startWasmtimeDebugPausedAtBreakpoint(...)`,
     `selectWasmDebuggerTab()`, `awaitWasmDebuggerTabState(...)`,
     `stepInWasmDebuggerAndAwaitNewHighlight(...)`, and `stopWasmDebugSession()`;
+  - attach workflows through `HexanaExternalNodeProcess.start(...)`, `HexanaIde.attachToProcess(...)`,
+    `HexanaIde.awaitAttachedWasmSession()`, and `HexanaIde.stopAttachedSession()`. The 2026.2 Attach to Process
+    dialog is driven by keyboard only (pid typed into its search field, then Enter on the default
+    "Attach with Hexana WebAssembly …" button), because Robot mouse clicks in that dialog are lost on macOS.
+    Older IDEs fall back to the list popup and its debugger submenu;
   - packaged MCP workflows through `HexanaIde.withGlobalMcpClient { ... }`.
 - Run/debug migration is complete at the visible test surface. Keep any low-level run/debug setup behind
   `HexanaRunConfigurationUiTestProbe` or a focused helper in `src/test/kotlin/org/jetbrains/hexana/ui/framework/`,
@@ -107,6 +114,7 @@ Do not use this module as the default validation path for normal parser or edito
   - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaWasmProjectDriverTest`
   - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaRunConfigurationDriverTest`
   - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaWasmDebuggerTabDriverTest`
+  - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaWasmAttachDriverTest`
   - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaEditorSurfaceSmokeTest`
   - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaSettingsSmokeTest`
   - `./gradlew :ui-driver-tests:test --tests org.jetbrains.hexana.ui.HexanaMcpPackagedSmokeTest`

@@ -171,6 +171,27 @@ Verified end to end by driving the compiled VS Code adapters with DAP messages:
   - after a navigation it stopped on page 2, where `i` restarts at 0;
   - after the breakpoint was removed there were no more stops.
 
+## UI tests
+
+The smallest portable scenario, in both IDEs: Node.js started by the test with
+`--inspect=127.0.0.1:<free port>` (a fixed port, so no listening-port discovery), running a fixture
+module once per second. Attach, see the session, end it, and check Node is still running.
+- **IntelliJ:** `ui-driver-tests/.../HexanaWasmAttachDriverTest.kt` with `framework/HexanaAttachDsl.kt`.
+  The test invokes `XDebugger.AttachToProcess`. In 2026.2 that opens a **dialog**: a process table
+  (Executable, Process ID, User, Available Debuggers, Command Line), a focused search field, and a
+  default **Attach with <debugger>** option button. Robot mouse clicks in this dialog fail on macOS
+  (idea.log: "Click was unsuccessful … MOUSE_RELEASED event was missing"), on both the table and the
+  button. So the helper types the pid into the search field, checks that the button names
+  `Hexana WebAssembly`, and presses Enter. For IDEs before 2026.2 it falls back to the old list popup
+  and its debugger submenu. The session is confirmed through the packaged probe's
+  `wasmDebuggerTabState` (a `CdpDebugProcess`). Passed locally on macOS against IU-262.8665.258 on
+  2026-12-04, in about 30 s plus IDE startup.
+- **VS Code:** `vscode-plugin/test/src/ui-test/attach.test.ts`. The workspace (`test/fixtures`)
+  has a committed `.vscode/launch.json` with only "Attach: pick a process". The test selects it in
+  Run and Debug, starts it, and picks `(<pid>)` in the QuickPick. Attach sessions show
+  **Disconnect**, not Stop: ExTester's `DebugToolbar.stop()` fails there, so the test uses
+  `disconnect()`. Passed locally on macOS on 2026-12-04, in 13 s.
+
 ## Open points
 
 - VS Code attach: see [[entities/vscode-wasm-debugger-attach-plan]].

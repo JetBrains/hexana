@@ -1,0 +1,207 @@
+package org.jetbrains.hexana.ui.framework
+
+import com.intellij.driver.sdk.invokeAction
+import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitFound
+import com.intellij.driver.sdk.ui.components.elements.JListUiComponent
+import com.intellij.driver.sdk.ui.components.elements.JTableUiComponent
+import com.intellij.driver.sdk.ui.ui
+import com.intellij.tools.ide.util.common.logOutput
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A Node.js process started outside the IDE with `--inspect` on a fixed
+ * loopback port, running [wasmPath] once per second. It is the most portable
+ * attach target: no LLDB and no browser, only Node.js. A fixed port also
+ * avoids the per-OS listening-port discovery.
+ */
+internal class HexanaExternalNodeProcess private constructor(
+    private val process: Process,
+    val port: Int,
+    private val runnerDir: Path,
+) : AutoCloseable {
+    val pid: Long get() = process.pid()
+    val isAlive: Boolean get() = process.isAlive
+
+    override fun close() {
+        process.destroy()
+        if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
+        runnerDir.toFile().deleteRecursively()
+    }
+
+    companion object {
+        fun start(wasmPath: Path): HexanaExternalNodeProcess {
+            val node = HexanaRunConfigurationRuntimePreflight.ensureNodeJs()
+            val runnerDir = Files.createTempDirectory("hexana-attach-node-")
+            val runner = runnerDir.resolve("runner.mjs")
+            // The module path is passed as an argument, so no quoting rules apply.
+            Files.writeString(
+                runner,
+                """
+                import { readFileSync } from "node:fs";
+                const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[2]));
+                const add = instance.exports.add;
+                let i = 0;
+                setInterval(() => {
+                    console.log(`tick ${'$'}{i}: ${'$'}{add ? add(i, 1) : i}`);
+                    i++;
+                }, 1000);
+                console.log("ready");
+                """.trimIndent(),
+            )
+            val port = freeLoopbackPort()
+            val process = ProcessBuilder(node, "--inspect=127.0.0.1:$port", runner.toString(), wasmPath.toString())
+                .redirectErrorStream(true)
+                .redirectOutput(runnerDir.resolve("output.log").toFile())
+                .start()
+            val started = HexanaExternalNodeProcess(process, port, runnerDir)
+            try {
+                started.awaitOutput("ready", 30.seconds)
+            } catch (e: Throwable) {
+                started.close()
+                throw e
+            }
+            logOutput("External Node.js pid ${started.pid}, inspector 127.0.0.1:$port, module $wasmPath")
+            return started
+        }
+
+        private fun freeLoopbackPort(): Int =
+            ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
+    }
+
+    private fun awaitOutput(text: String, timeout: Duration) {
+        val log = runnerDir.resolve("output.log")
+        val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+        while (System.nanoTime() < deadline) {
+            val output = if (Files.exists(log)) Files.readString(log) else ""
+            if (text in output) return
+            check(process.isAlive) { "Node.js exited with ${process.exitValue()} before '$text': $output" }
+            Thread.sleep(200)
+        }
+        error("Node.js printed no '$text' within $timeout: ${Files.readString(log)}")
+    }
+}
+
+/**
+ * Attaches to [pid] through **Run | Attach to Process…**, choosing the
+ * debugger whose name contains [debuggerNamePrefix].
+ *
+ * - IDE 2026.2+ shows a dialog: a process table (with a pid column) and a
+ *   default "Attach with <debugger>" button for the selected row. The helper
+ *   filters the table to [pid] and presses the button, which must name
+ *   Hexana's debugger.
+ * - Earlier IDEs show a list popup with the pid in each row. With several
+ *   debuggers for one process (the bundled JavaScript debugger also offers
+ *   Node.js inspectors) the row opens a submenu of debuggers; with one,
+ *   clicking the row attaches.
+ */
+internal fun HexanaIde.attachToProcess(
+    pid: Long,
+    debuggerNamePrefix: String = "Hexana WebAssembly",
+    timeout: Duration = 1.minutes,
+) {
+    driver.invokeAction("XDebugger.AttachToProcess", now = false)
+    val pidWord = Regex("""(^|\D)$pid(\D|$)""")
+    driver.withContext {
+        val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+        while (System.nanoTime() < deadline) {
+            val table = ui.xx(JTableUiComponent::class.java) { byType(javax.swing.JTable::class.java) }.list()
+                .firstOrNull { table ->
+                    runCatching { table.findRowColumn { it.trim() == "$pid" } }.getOrNull() != null
+                }
+            if (table != null) {
+                attachFromDialog(table, pid, debuggerNamePrefix)
+                return@withContext
+            }
+            val list = ui.xx(JListUiComponent::class.java) { byType(javax.swing.JList::class.java) }.list()
+                .firstOrNull { list -> runCatching { list.items.any(pidWord::containsMatchIn) }.getOrDefault(false) }
+            if (list != null) {
+                attachFromPopup(list, pidWord, debuggerNamePrefix)
+                return@withContext
+            }
+            Thread.sleep(500)
+        }
+        throw AssertionError("Timed out waiting for Attach to Process to list process $pid")
+    }
+}
+
+/**
+ * Keyboard only: Robot mouse clicks in this modal dialog lose their release
+ * event on macOS (the click is logged as unsuccessful and nothing happens).
+ * The search field has focus; typing the pid (digits, independent of the
+ * keyboard layout) leaves the process's row selected, and Enter presses the
+ * default "Attach with <debugger>" button, which must name Hexana's debugger.
+ */
+private fun com.intellij.driver.client.Driver.attachFromDialog(
+    table: JTableUiComponent,
+    pid: Long,
+    debuggerNamePrefix: String,
+) {
+    ui.keyboard { typeText("$pid") }
+    val deadline = System.nanoTime() + 10.seconds.inWholeNanoseconds
+    while (System.nanoTime() < deadline) {
+        val selected = runCatching { table.getSelectedRow() }.getOrDefault(-1)
+        if (selected >= 0 && runCatching { table.findRowColumn { it.trim() == "$pid" }?.first }.getOrNull() == selected) break
+        Thread.sleep(250)
+    }
+    val button = ui.x { contains(byVisibleText("Attach with $debuggerNamePrefix")) }
+    button.waitFound(10.seconds)
+    logOutput("Attach to Process dialog: pressing '${button.getAllTexts().joinToString(" ") { it.text }}' for $pid")
+    ui.keyboard { enter() }
+}
+
+private fun com.intellij.driver.client.Driver.attachFromPopup(
+    processes: JListUiComponent,
+    pidWord: Regex,
+    debuggerNamePrefix: String,
+) {
+    val items = processes.items
+    logOutput("Attach to Process items: $items")
+    processes.clickItemAtIndex(items.indexOfFirst(pidWord::containsMatchIn))
+    val debuggers = try {
+        awaitList("a debugger submenu", 5.seconds) { list -> list.any { debuggerNamePrefix in it } }
+    } catch (_: AssertionError) {
+        null
+    }
+    if (debuggers != null) {
+        logOutput("Debuggers: ${debuggers.items}")
+        debuggers.clickItemAtIndex(debuggers.items.indexOfFirst { debuggerNamePrefix in it })
+    }
+}
+
+/** Waits until an attached Hexana CDP session runs, failing with the last state otherwise. */
+internal fun HexanaIde.awaitAttachedWasmSession(timeout: Duration = 1.minutes): HexanaWasmDebuggerTabState {
+    val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+    var last: HexanaWasmDebuggerTabState? = null
+    while (System.nanoTime() < deadline) {
+        last = driver.wasmDebuggerTabState()
+        if (last.sessionActive) return last
+        Thread.sleep(500)
+    }
+    throw AssertionError("No Hexana debug session started after attaching; last state: $last")
+}
+
+/** Stops the current debug session the way the toolbar's Stop does. */
+internal fun HexanaIde.stopAttachedSession() {
+    driver.stopWasmDebugSession()
+}
+
+private fun com.intellij.driver.client.Driver.awaitList(
+    description: String,
+    timeout: Duration,
+    predicate: (List<String>) -> Boolean,
+): JListUiComponent {
+    val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+    while (System.nanoTime() < deadline) {
+        val match = ui.xx(JListUiComponent::class.java) { byType(javax.swing.JList::class.java) }.list()
+            .firstOrNull { list -> runCatching { predicate(list.items) }.getOrDefault(false) }
+        if (match != null) return match
+        Thread.sleep(500)
+    }
+    throw AssertionError("Timed out waiting for $description")
+}
