@@ -56,6 +56,10 @@ This will:
 1. Compile the TypeScript test sources.
 2. Download a compatible VS Code version and ChromeDriver.
 3. Install the Hexana `.vsix` into the test VS Code instance.
+   Right after that, the Mocha suites in `src/vsix/` run against the installed extension (its `out/` modules
+   and Kotlin/JS `extension-lib.js`) under a mocked `vscode`, without a VS Code window. They cover what the
+   TypeScript-only unit run can't load: attach endpoint resolution (process detection, listening-port
+   discovery, DevTools tab choice).
 4. Open a `.wasm` fixture file and run the Mocha test suite.
 
 ExTester ≥ 8.25 always launches VS Code with `--disable-telemetry`, which forces

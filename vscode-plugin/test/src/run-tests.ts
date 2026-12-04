@@ -56,6 +56,7 @@ async function main(): Promise<void> {
         verifyDownloadedVsCodeVersion(codeVersion);
         await runExtest(['get-chromedriver', '--code_version', codeVersion]);
         await runExtest(['install-vsix', '--extensions_dir', extensionsDir, '-f', vsixPath]);
+        await runInstalledExtensionTests(installedExtensionDir(extensionsDir));
 
         const mainSettingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hexana-vscode-main-settings-'));
         try {
@@ -216,6 +217,50 @@ function verifyDownloadedVsCodeVersion(requestedVersion: string): void {
     assertDownloadedVsCodeVersion(requestedVersion, actualVersion);
     console.log(`Downloaded VS Code product metadata: ${metadataPath}`);
     console.log(`Downloaded VS Code version: ${actualVersion}`);
+}
+
+/** The installed Hexana extension folder (`<publisher>.<name>-<version>`) in [extensionsDir]. */
+function installedExtensionDir(extensionsDir: string): string {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
+        name: string;
+        version: string;
+        publisher: string;
+    };
+    const dir = path.join(extensionsDir, `${pkg.publisher}.${pkg.name}-${pkg.version}`.toLowerCase());
+    if (!fs.existsSync(path.join(dir, 'package.json'))) {
+        throw new Error(`The installed extension is missing at ${dir}`);
+    }
+    return dir;
+}
+
+/**
+ * Mocha suites in `out/vsix` that load the installed extension's modules and
+ * Kotlin/JS library (`extension-lib.js`) under a mocked `vscode`. They need
+ * the shipped plugin, which the TypeScript-only unit run does not build, but
+ * not a VS Code window.
+ */
+function runInstalledExtensionTests(extensionDir: string): Promise<void> {
+    const mocha = path.join(testRoot, 'node_modules', 'mocha', 'bin', 'mocha.js');
+    return new Promise((resolve, reject) => {
+        const child = childProcess.spawn(process.execPath, [mocha, 'out/vsix/**/*.test.js'], {
+            cwd: testRoot,
+            env: {
+                ...process.env,
+                HEXANA_INSTALLED_EXTENSION_DIR: extensionDir,
+                HEXANA_VSCODE_TEST_RUN: 'VSCode UI Tests (installed extension)',
+            },
+            shell: false,
+            stdio: 'inherit',
+        });
+        child.on('error', reject);
+        child.on('exit', (code, signal) => {
+            if (code === 0) {
+                resolve();
+            } else {
+                reject(new Error(`installed-extension tests failed with ${signal ? `signal ${signal}` : `exit code ${code ?? 1}`}`));
+            }
+        });
+    });
 }
 
 function runExtest(args: string[], env: NodeJS.ProcessEnv = {}, unsetEnv: string[] = []): Promise<void> {
