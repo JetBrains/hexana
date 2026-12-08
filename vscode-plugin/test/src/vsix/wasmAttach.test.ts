@@ -63,12 +63,12 @@ describe('wasm debugger attach (installed extension)', function () {
             const target = detectProcess({
                 pid: -1,
                 ppid: 1,
-                commandLine: '/Users/me/my tools/iwasm -g=127.0.0.1:1234 /Users/me/my wasm/app.wasm',
-                executable: '/Users/me/my tools/iwasm',
+                commandLine: '/opt/me/my tools/iwasm -g=127.0.0.1:1234 /opt/me/my wasm/app.wasm',
+                executable: '/opt/me/my tools/iwasm',
             });
             if (target === null && process.platform === 'win32') this.skip(); // Windows tokenizing of a Unix line
             expect(target).to.include({runtime: 'wamr', port: 1234, wasmPath: 'wasm/app.wasm'});
-            expect(target.wasmPathCandidates).to.deep.equal(['/Users/me/my wasm/app.wasm', 'wasm/app.wasm']);
+            expect(target.wasmPathCandidates).to.deep.equal(['/opt/me/my wasm/app.wasm', 'wasm/app.wasm']);
         });
     });
 

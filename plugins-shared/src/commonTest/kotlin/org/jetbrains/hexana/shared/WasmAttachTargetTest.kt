@@ -119,11 +119,11 @@ class WasmAttachTargetTest {
 
     @Test
     fun splitModulePathsAreRejoinedLongestFirst() {
-        // What macOS `ps` prints for `iwasm -g=127.0.0.1:1234 "/Users/me/my wasm/app.wasm"`.
-        val target = detectWasmAttachTargetFromCommandLine("iwasm -g=127.0.0.1:1234 /Users/me/my wasm/app.wasm")
+        // What macOS `ps` prints for `iwasm -g=127.0.0.1:1234 "/opt/me/my wasm/app.wasm"`.
+        val target = detectWasmAttachTargetFromCommandLine("iwasm -g=127.0.0.1:1234 /opt/me/my wasm/app.wasm")
         assertEquals("wasm/app.wasm", target!!.wasmPath)
         assertEquals(
-            listOf("/Users/me/my wasm/app.wasm", "wasm/app.wasm"),
+            listOf("/opt/me/my wasm/app.wasm", "wasm/app.wasm"),
             target.wasmPathCandidates,
         )
         // Options and their values are never part of a path.
@@ -136,7 +136,7 @@ class WasmAttachTargetTest {
 
     @Test
     fun knownExecutableWithSpacesIsCutOffVerbatim() {
-        val exe = "/Users/me/my tools/wasmtime"
+        val exe = "/opt/me/my tools/wasmtime"
         val target = detectWasmAttachTargetFromCommandLine("$exe run -g 127.0.0.1:1234 app.wasm", executable = exe)
         assertEquals(WasmAttachTarget.GdbStub(WasmAttachRuntime.WASMTIME, "127.0.0.1", 1234, "app.wasm"), target)
         // Without it the first word is taken as the executable and nothing is recognized.
