@@ -219,18 +219,42 @@ function verifyDownloadedVsCodeVersion(requestedVersion: string): void {
     console.log(`Downloaded VS Code version: ${actualVersion}`);
 }
 
-/** The installed Hexana extension folder (`<publisher>.<name>-<version>`) in [extensionsDir]. */
+/**
+ * The installed Hexana extension folder (`<publisher>.<name>-<version>`) in [extensionsDir].
+ *
+ * The version is taken from the installed folder, not from the source `package.json`: CI stamps the VSIX with a
+ * build version (e.g. `0.14.0-dev-1140`) that differs from the checked-in one.
+ */
 function installedExtensionDir(extensionsDir: string): string {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
         name: string;
-        version: string;
         publisher: string;
     };
-    const dir = path.join(extensionsDir, `${pkg.publisher}.${pkg.name}-${pkg.version}`.toLowerCase());
-    if (!fs.existsSync(path.join(dir, 'package.json'))) {
-        throw new Error(`The installed extension is missing at ${dir}`);
+    const extensionId = `${pkg.publisher}.${pkg.name}`.toLowerCase();
+    const candidates = fs.existsSync(extensionsDir)
+        ? fs
+              .readdirSync(extensionsDir, { withFileTypes: true })
+              .filter(entry => entry.isDirectory() && entry.name.toLowerCase().startsWith(`${extensionId}-`))
+              .map(entry => path.join(extensionsDir, entry.name))
+              .filter(dir => {
+                  const manifestPath = path.join(dir, 'package.json');
+                  if (!fs.existsSync(manifestPath)) {
+                      return false;
+                  }
+                  const installed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+                      name?: string;
+                      publisher?: string;
+                  };
+                  return `${installed.publisher}.${installed.name}`.toLowerCase() === extensionId;
+              })
+        : [];
+    if (candidates.length === 0) {
+        throw new Error(`The installed extension ${extensionId} is missing in ${extensionsDir}`);
     }
-    return dir;
+    // A reused extensions dir may still hold older versions; the one just installed is the newest.
+    return candidates.reduce((newest, dir) =>
+        fs.statSync(dir).mtimeMs > fs.statSync(newest).mtimeMs ? dir : newest,
+    );
 }
 
 /**
