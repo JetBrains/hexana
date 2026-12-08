@@ -81,8 +81,8 @@ describe('wasm debugger attach', function () {
             const {parseUnixProcessList, parseUnixCommList} = require(path.join(OUT, 'WasmAttach'));
             expect(parseUnixProcessList('  42     1 wasmtime run -g 127.0.0.1:1234 app.wasm\n   7   0 \n  x junk\n'))
                 .to.deep.equal([{pid: 42, ppid: 1, commandLine: 'wasmtime run -g 127.0.0.1:1234 app.wasm'}]);
-            expect([...parseUnixCommList('  42 /Users/me/my tools/wasmtime\n').entries()])
-                .to.deep.equal([[42, '/Users/me/my tools/wasmtime']]);
+            expect([...parseUnixCommList('  42 /opt/me/my tools/wasmtime\n').entries()])
+                .to.deep.equal([[42, '/opt/me/my tools/wasmtime']]);
         });
 
         it('parses PowerShell Win32_Process rows', function () {
