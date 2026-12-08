@@ -43,3 +43,17 @@ Two independent checks, both scanning the tree (not history):
 Changing the guard: patterns and allowlist are edited in the private repository (no Hexana change). Bump gitleaks in
 both the private `gitleaks.py` and the workflow, with the new release checksum. Never copy the private patterns into
 this repository; the guard fails any file that contains them.
+
+## Committed Wasm fixtures with DWARF
+
+The internal guard scans binaries too (it reports `user-path … (binary)`), so DWARF paths count; the GitHub guard
+skips binaries (`grep -I`) but checks every tracked text file, docs included. When building a
+committed module with wasi-sdk:
+
+- Map the project **and** the SDK folder: `-fdebug-prefix-map=$PWD=. -fdebug-prefix-map=$SDK=wasi-sdk`. Sysroot
+  headers otherwise put the local install path (e.g. under `~/Library/Application Support`) into the DWARF.
+- wasi-sdk's prebuilt compiler-rt builtins (`multi3.c`, `udivti3.c`, …) carry the macOS home path of the CI runner
+  that built wasi-sdk. They are linked by `printf` (long double) and by `sleep()`/`clock_nanosleep` (128-bit time
+  math). Avoid both in fixture code, e.g. `write()` and `__wasi_poll_oneoff` (see `examples/wasm-attach/src/main.c`).
+- Check with `strings -a -n 4 <file>.wasm`, looking for home-directory prefixes. Don't spell those prefixes out
+  in a tracked text file such as this page: the GitHub guard flags them there too.

@@ -35,9 +35,11 @@ CC="$SDK/bin/clang"
 SYSROOT="$(native_path "$SDK/share/wasi-sysroot")"
 # Relative DWARF paths (src/tick.c) instead of this machine's checkout path.
 # Windows clang records C:\x\y, so the Windows forms of the path are mapped too.
-FLAGS=(-g -O0 "-fdebug-prefix-map=$PWD=.")
+# The sysroot headers are mapped too, so the SDK's install path stays out as well.
+FLAGS=(-g -O0 "-fdebug-prefix-map=$PWD=." "-fdebug-prefix-map=$SDK=wasi-sdk")
 if [[ $IS_WINDOWS == 1 ]]; then
     FLAGS+=("-fdebug-prefix-map=$(cygpath -m "$PWD")=." "-fdebug-prefix-map=$(cygpath -w "$PWD")=.")
+    FLAGS+=("-fdebug-prefix-map=$(cygpath -m "$SDK")=wasi-sdk" "-fdebug-prefix-map=$(cygpath -w "$SDK")=wasi-sdk")
 fi
 mkdir -p wasm
 
