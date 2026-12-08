@@ -228,3 +228,4 @@ Append one line per write-back: date, page, what changed.
 - 2026-12-04 — `entities/wasm-debugger-attach` — Windows: IntelliJ splits the full command line (platform leaves args empty for `cmd.exe`-typed commands), VS Code PowerShell listing in UTF-8, Git Bash support in the example scripts.
 - 2026-12-04 — `entities/wasm-debugger-attach` — UI tests for attach (IntelliJ Driver + VS Code ExTester, Node.js inspector).
 - 2026-12-04 — `entities/wasm-debugger-attach` — bundle-dependent VS Code attach tests moved to the installed-VSIX suite run by run-tests.ts.
+- 2026-12-08 — `entities/leak-guard` — committed DWARF fixtures: map the SDK path too; avoid printf/sleep so compiler-rt's runner paths aren't linked.
