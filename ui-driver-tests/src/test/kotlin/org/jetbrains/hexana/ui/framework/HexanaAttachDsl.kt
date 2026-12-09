@@ -1,7 +1,7 @@
 package org.jetbrains.hexana.ui.framework
 
+import com.intellij.driver.client.Remote
 import com.intellij.driver.sdk.invokeAction
-import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitFound
 import com.intellij.driver.sdk.ui.components.elements.JListUiComponent
 import com.intellij.driver.sdk.ui.components.elements.JTableUiComponent
 import com.intellij.driver.sdk.ui.ui
@@ -131,28 +131,56 @@ internal fun HexanaIde.attachToProcess(
 }
 
 /**
- * Keyboard only: Robot mouse clicks in this modal dialog lose their release
- * event on macOS (the click is logged as unsuccessful and nothing happens).
- * The search field has focus; typing the pid (digits, independent of the
- * keyboard layout) leaves the process's row selected, and Enter presses the
- * default "Attach with <debugger>" button, which must name Hexana's debugger.
+ * Keyboard and remote calls only: Robot mouse clicks in this modal dialog
+ * lose their release event on macOS (the click is logged as unsuccessful and
+ * nothing happens).
+ *
+ * Typing the pid (digits, independent of the keyboard layout) into the
+ * focused search field filters the table to the process's row. The search
+ * field isn't always focused yet, and the dialog refreshes its process list,
+ * which can reset the selection, so the helper re-selects the row through
+ * Swing until both hold: the row is selected and the default
+ * "Attach with <debugger>" button names Hexana's debugger. Only then does
+ * Enter press that button.
  */
 private fun com.intellij.driver.client.Driver.attachFromDialog(
     table: JTableUiComponent,
     pid: Long,
     debuggerNamePrefix: String,
+    timeout: Duration = 30.seconds,
 ) {
     ui.keyboard { typeText("$pid") }
-    val deadline = System.nanoTime() + 10.seconds.inWholeNanoseconds
+    val buttonText = "Attach with $debuggerNamePrefix"
+    val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+    var selectedValue: String? = null
+    var attachButtons: List<String> = emptyList()
     while (System.nanoTime() < deadline) {
+        val pidRow = runCatching { table.findRowColumn { it.trim() == "$pid" }?.first }.getOrNull()
         val selected = runCatching { table.getSelectedRow() }.getOrDefault(-1)
-        if (selected >= 0 && runCatching { table.findRowColumn { it.trim() == "$pid" }?.first }.getOrNull() == selected) break
+        selectedValue = runCatching { table.selectionValue() }.getOrNull()
+        if (pidRow != null && pidRow != selected) {
+            logOutput("Attach to Process dialog: selecting row $pidRow for $pid (selected: $selected)")
+            runCatching { cast(table.component, AttachProcessTable::class).setRowSelectionInterval(pidRow, pidRow) }
+        } else if (pidRow != null) {
+            attachButtons = ui.xx { contains(byVisibleText("Attach with")) }.list()
+                .map { button -> runCatching { button.getAllTexts().joinToString(" ") { it.text } }.getOrDefault("") }
+            if (attachButtons.any { buttonText in it }) {
+                logOutput("Attach to Process dialog: pressing '$buttonText' for $pid")
+                ui.keyboard { enter() }
+                return
+            }
+        }
         Thread.sleep(250)
     }
-    val button = ui.x { contains(byVisibleText("Attach with $debuggerNamePrefix")) }
-    button.waitFound(10.seconds)
-    logOutput("Attach to Process dialog: pressing '${button.getAllTexts().joinToString(" ") { it.text }}' for $pid")
-    ui.keyboard { enter() }
+    throw AssertionError(
+        "Attach to Process dialog never offered '$buttonText' for process $pid within $timeout; " +
+            "selected row: $selectedValue, attach buttons: $attachButtons",
+    )
+}
+
+@Remote("javax.swing.JTable")
+private interface AttachProcessTable {
+    fun setRowSelectionInterval(index0: Int, index1: Int)
 }
 
 private fun com.intellij.driver.client.Driver.attachFromPopup(
