@@ -665,10 +665,12 @@ class ElfCorpusObservationsTest {
             // Idempotence: drop a previously appended disassemblyInstructions block
             // (it is always the last top-level key) so reruns replace, not duplicate.
             val keyIdx = existingRaw.indexOf("\"disassemblyInstructions\"")
-            val existing = if (keyIdx >= 0) {
-                existingRaw.substring(0, existingRaw.lastIndexOf(',', keyIdx)) + "\n}"
-            } else {
-                existingRaw
+            val separatorIdx = existingRaw.lastIndexOf(',', keyIdx)
+            val existing = when {
+                keyIdx < 0 -> existingRaw
+                // The block is the only key (the file was written by this test alone).
+                separatorIdx < 0 -> "{\n}"
+                else -> existingRaw.substring(0, separatorIdx) + "\n}"
             }
             existing.dropLast(1).trimEnd().let { body ->
                 val separator = if (body.endsWith("{")) "\n" else ",\n"

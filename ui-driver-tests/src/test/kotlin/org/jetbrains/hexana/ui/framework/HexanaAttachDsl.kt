@@ -109,24 +109,39 @@ internal fun HexanaIde.attachToProcess(
     val pidWord = Regex("""(^|\D)$pid(\D|$)""")
     driver.withContext {
         val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+        // What the last poll saw, for the timeout message: the lookups below swallow
+        // remote-call failures, so without this a timeout says nothing about the cause.
+        var lastSeen = "nothing polled yet"
+        var lastError: Throwable? = null
         while (System.nanoTime() < deadline) {
-            val table = ui.xx(JTableUiComponent::class.java) { byType(javax.swing.JTable::class.java) }.list()
-                .firstOrNull { table ->
-                    runCatching { table.findRowColumn { it.trim() == "$pid" } }.getOrNull() != null
-                }
+            val tables = ui.xx(JTableUiComponent::class.java) { byType(javax.swing.JTable::class.java) }.list()
+            val tableNumbers = mutableListOf<List<String>>()
+            val table = tables.firstOrNull { table ->
+                runCatching {
+                    val cells = table.content().values.flatMap { it.values }.map(String::trim)
+                    tableNumbers += cells.filter { cell -> cell.isNotEmpty() && cell.all(Char::isDigit) }.take(40)
+                    cells.count { it == "$pid" } == 1
+                }.onFailure { lastError = it }.getOrDefault(false)
+            }
             if (table != null) {
                 attachFromDialog(table, pid, debuggerNamePrefix)
                 return@withContext
             }
-            val list = ui.xx(JListUiComponent::class.java) { byType(javax.swing.JList::class.java) }.list()
-                .firstOrNull { list -> runCatching { list.items.any(pidWord::containsMatchIn) }.getOrDefault(false) }
+            val lists = ui.xx(JListUiComponent::class.java) { byType(javax.swing.JList::class.java) }.list()
+            val list = lists.firstOrNull { list ->
+                runCatching { list.items.any(pidWord::containsMatchIn) }.onFailure { lastError = it }.getOrDefault(false)
+            }
             if (list != null) {
                 attachFromPopup(list, pidWord, debuggerNamePrefix)
                 return@withContext
             }
+            lastSeen = "${tables.size} table(s) with numeric cells $tableNumbers, ${lists.size} list(s)"
             Thread.sleep(500)
         }
-        throw AssertionError("Timed out waiting for Attach to Process to list process $pid")
+        throw AssertionError(
+            "Timed out waiting for Attach to Process to list process $pid; last poll saw $lastSeen",
+            lastError,
+        )
     }
 }
 
