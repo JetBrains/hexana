@@ -1,0 +1,27 @@
+# IDE 271.5169 fails Driver clicks it cannot confirm (2026-12-14)
+
+**Symptom.** UI Driver Tests on IU-271.5169 (all OSes) fail `ElfCorpusObservationsTest.observeDisassemblyInstructions`
+("Expected 3 complete drill results, got 0 … InvocationTargetException") and
+`HexanaWasmAttachDriverTest.attachesToNodeJsInspectorAndDetachesOnStop` ("Timed out waiting for Attach to Process to
+list process …"). The last green run was on IU-271.1866. Both tests pass locally on IU-262.8665.258 and IU-271.3293
+with the same plugin, so the break is in the IDE between 271.3293 and 271.5169, not in the Hexana attach merge.
+
+**Cause (ELF test).** intellij-community `0e400eb79b` (2026-12-09, AT-5355, "fail a driver click that the robot cannot
+confirm") makes `SmoothRobot.doClick` verify each click with `ClickObservation` and throw when unconfirmed. The drill's
+`field.click()` on the Compose search placeholder node (`ComposeSemanticsNodeWrapper`, bounds 0×0, `window=none`) is
+reported as "No matching press reached the IDE event queue … Last event of each type: none": no press/release reached
+the IDE at all. Earlier IDEs only warned, and the drill does not assert navigation, so a lost click went unnoticed.
+The check is IDE-side and can be turned off with `-Ddriver.robot.fail.on.unconfirmed.click=false`.
+`UiComponent.setFocus()` on that Compose node is not an alternative: it fails with "Error on remote driver call".
+
+**Attach test.** Unresolved as of this note. Its loop swallows remote-call failures, so `attachToProcess` now reports
+the tables it saw, their numeric cells and the last exception on timeout. The 271.5169 dialog (Swing, List/Tree view,
+search field) still lists the node process; `7df30780dd` (2026-11-19) only reorders rows by search match and is
+already in 271.3293.
+
+**Running UI tests locally.** Robot input goes to the real desktop. A local run while someone works on the machine
+loses keystrokes (seen: Attach dialog search left empty, Enter lost) and can type into other apps. The
+`HEXANA_CAPTURE_IDE_HOME` hook expects a directory that holds a single `.app` plus `jbr/bin/java`; never modify files
+inside a signed `.app` (Gatekeeper then reports it as damaged and caches that verdict for the path).
+
+Related: [[entities/wasm-debugger-attach]], [[entities/ui-driver-remote-classloaders]].
