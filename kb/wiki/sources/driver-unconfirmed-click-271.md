@@ -14,7 +14,11 @@ the IDE at all. Earlier IDEs only warned, and the drill does not assert navigati
 The check is IDE-side and can be turned off with `-Ddriver.robot.fail.on.unconfirmed.click=false`.
 `UiComponent.setFocus()` on that Compose node is not an alternative: it fails with "Error on remote driver call".
 
-**Attach test.** Unresolved as of this note. Its loop swallows remote-call failures, so `attachToProcess` now reports
+**Fix (ELF test).** The search drill is best-effort: an unconfirmed click is recorded as
+`ui drill (non-fatal): …` in the result's `errors` (and the JSON), and the screenshot is still taken. The test
+still requires the probe data and a screenshot for every target. Revisit if AT-5355 learns to confirm Compose clicks.
+
+**Attach test.** Passed in the next CI run (safe merge #532) with the diagnostics commit, so likely flaky; unresolved. Its loop swallows remote-call failures, so `attachToProcess` now reports
 the tables it saw, their numeric cells and the last exception on timeout. The 271.5169 dialog (Swing, List/Tree view,
 search field) still lists the node process; `7df30780dd` (2026-11-19) only reorders rows by search match and is
 already in 271.3293.

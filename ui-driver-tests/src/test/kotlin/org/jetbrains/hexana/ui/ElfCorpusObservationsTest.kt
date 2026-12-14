@@ -416,25 +416,35 @@ class ElfCorpusObservationsTest {
                     // works on IU-263; verified 2026-08-27, TC build 1043623577 + local A/B).
                     // On such IDEs skip the drill: the probe capture above already verified the
                     // instructions, and the screenshot below shows the folded function list.
+                    // The drill is best-effort for the same reason: IDE 271.5169+ fails a Robot click it
+                    // cannot confirm, and the click on the Compose search field never reaches the IDE on
+                    // the CI agents (kb/wiki/sources/driver-unconfirmed-click-271.md). A failed drill is
+                    // recorded in the JSON and the screenshot is still taken.
                     if (context.ide.isMajorBuildVersionAtLeast(261)) {
                         val resultIndex = probeEntries.entryValue("resultIndex")?.toIntOrNull() ?: -1
                         check(resultIndex >= 0) { "Probe found no search match for '${target.query}'" }
-                        uiQueryUsed = target.query
-                        // Paste instead of typing: Robot key injection is keyboard-layout dependent
-                        // (a Cyrillic layout turns "memcpy" into garbage); Cmd+V, arrows, Enter are not.
-                        // Arrow down to the probe-reported result index, mirroring the panel's
-                        // range-ordered contains-match list, then Enter unfolds and navigates.
-                        setClipboardText(target.query)
-                        driver.withContext {
-                            val field = ui.x { byText(SEARCH_PLACEHOLDER) }.waitFound(90.seconds)
-                            field.click()
-                            ui.keyboard { hotKey(menuShortcutModifier, java.awt.event.KeyEvent.VK_V) }
-                            Thread.sleep(1_500)
-                            ui.keyboard { repeat(resultIndex) { down() } }
-                            ui.keyboard { enter() }
+                        runCatching {
+                            uiQueryUsed = target.query
+                            // Paste instead of typing: Robot key injection is keyboard-layout dependent
+                            // (a Cyrillic layout turns "memcpy" into garbage); Cmd+V, arrows, Enter are not.
+                            // Arrow down to the probe-reported result index, mirroring the panel's
+                            // range-ordered contains-match list, then Enter unfolds and navigates.
+                            setClipboardText(target.query)
+                            driver.withContext {
+                                val field = ui.x { byText(SEARCH_PLACEHOLDER) }.waitFound(90.seconds)
+                                field.click()
+                                ui.keyboard { hotKey(menuShortcutModifier, java.awt.event.KeyEvent.VK_V) }
+                                Thread.sleep(1_500)
+                                ui.keyboard { repeat(resultIndex) { down() } }
+                                ui.keyboard { enter() }
+                            }
+                            // Give the AsyncFunctionBody decode + row composition time to land.
+                            Thread.sleep(6_000)
+                        }.onFailure {
+                            uiQueryUsed = null
+                            errors += "ui drill (non-fatal): ${it.cause?.message ?: it.message}"
+                            logOutput("[${target.prefix}] UI search drill failed, screenshot shows the folded list: $it")
                         }
-                        // Give the AsyncFunctionBody decode + row composition time to land.
-                        Thread.sleep(6_000)
                     }
                     quitSystemSettingsQuietly()
                     val name = "${target.prefix}-disasm-instructions"
