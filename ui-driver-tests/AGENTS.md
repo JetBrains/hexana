@@ -60,6 +60,8 @@ Support code:
     `HexanaIde.awaitAttachedWasmSession()`, and `HexanaIde.stopAttachedSession()`. The 2026.2 Attach to Process
     dialog is driven by keyboard only (pid typed into its search field, then Enter on the default
     "Attach with Hexana WebAssembly …" button), because Robot mouse clicks in that dialog are lost on macOS.
+    When the process has several debuggers (CLion) and the default button names another one, the helper runs
+    Hexana's entry from the button's `JBOptionButton` options through a remote call instead of opening the dropdown.
     Older IDEs fall back to the list popup and its debugger submenu;
   - packaged MCP workflows through `HexanaIde.withGlobalMcpClient { ... }`.
 - Run/debug migration is complete at the visible test surface. Keep any low-level run/debug setup behind
