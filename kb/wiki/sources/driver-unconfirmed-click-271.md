@@ -24,6 +24,10 @@ active app) and the Hexana What's New page in the editor. `Driver.invokeAction(i
 `ActionManager.tryToExecute` take the data context from the focus owner; with no focus owner there is no project, and
 Attach to Process silently does nothing. `attachToProcess` now invokes the action with the IDE frame as its component,
 brings the frame to front (best-effort), and re-invokes when neither dialog nor popup appears within 15 s.
+In CLion the process has several debuggers and the default "Attach with …" button may name a native one;
+`attachFromDialog` then runs Hexana's `AttachDebuggerAction` from `JBOptionButton.getOptions()` on the EDT (it attaches
+and closes the dialog). Driver's Invoker resolves methods on the `@Remote` class (`javax.swing.Action`) with
+`setAccessible(true)`, so the dialog's private inner action classes are callable.
 
 **Running UI tests locally.** Robot input goes to the real desktop. A local run while someone works on the machine
 loses keystrokes (seen: Attach dialog search left empty, Enter lost) and can type into other apps. The

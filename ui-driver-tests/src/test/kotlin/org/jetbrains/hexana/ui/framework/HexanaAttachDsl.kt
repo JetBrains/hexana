@@ -1,6 +1,7 @@
 package org.jetbrains.hexana.ui.framework
 
 import com.intellij.driver.client.Remote
+import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.invokeAction
 import com.intellij.driver.sdk.ui.components.common.ideFrame
 import com.intellij.driver.sdk.ui.components.elements.JListUiComponent
@@ -194,6 +195,7 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
     val deadline = System.nanoTime() + timeout.inWholeNanoseconds
     var selectedValue: String? = null
     var attachButtons: List<String> = emptyList()
+    var attachOptionNames: List<String> = emptyList()
     while (System.nanoTime() < deadline) {
         val pidRow = runCatching { table.findRowColumn { it.trim() == "$pid" }?.first }.getOrNull()
         val selected = runCatching { table.getSelectedRow() }.getOrDefault(-1)
@@ -209,13 +211,48 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
                 ui.keyboard { enter() }
                 return
             }
+            // Several debuggers for the process (CLion: the native ones too): the default button names
+            // another one, and Hexana's is in the button's dropdown.
+            val options = attachOptions()
+            attachOptionNames = options.map { it.first }
+            val option = options.firstOrNull { (name, _) -> debuggerNamePrefix in name }
+            if (option != null) {
+                logOutput("Attach to Process dialog: choosing '${option.first}' from the attach button options for $pid")
+                withContext(OnDispatcher.EDT) { option.second.actionPerformed(null) }
+                return
+            }
         }
         Thread.sleep(250)
     }
     throw AssertionError(
         "Attach to Process dialog never offered '$buttonText' for process $pid within $timeout; " +
-            "selected row: $selectedValue, attach buttons: $attachButtons",
+            "selected row: $selectedValue, attach buttons: $attachButtons, button options: $attachOptionNames",
     )
+}
+
+/**
+ * The debuggers in the dropdown of the dialog's attach button (a `JBOptionButton`) with their actions.
+ * Running an option attaches with that debugger and closes the dialog, like choosing it in the dropdown,
+ * without a Robot click: those are lost in this dialog on macOS. Empty with a single debugger.
+ */
+private fun com.intellij.driver.client.Driver.attachOptions(): List<Pair<String, SwingActionRef>> =
+    ui.xx { byClass("JBOptionButton") }.list().flatMap { button ->
+        runCatching {
+            cast(button.component, OptionButtonRef::class).getOptions().orEmpty().map { action ->
+                (action.getValue(javax.swing.Action.NAME).orEmpty()) to action
+            }
+        }.getOrDefault(emptyList())
+    }
+
+@Remote("com.intellij.ui.components.JBOptionButton", plugin = "org.jetbrains.hexana")
+private interface OptionButtonRef {
+    fun getOptions(): Array<SwingActionRef>?
+}
+
+@Remote("javax.swing.Action")
+private interface SwingActionRef {
+    fun getValue(key: String): String?
+    fun actionPerformed(e: java.awt.event.ActionEvent?)
 }
 
 @Remote("javax.swing.JTable")
