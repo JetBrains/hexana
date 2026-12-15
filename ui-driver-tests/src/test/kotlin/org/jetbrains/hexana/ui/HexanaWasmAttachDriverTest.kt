@@ -32,7 +32,7 @@ class HexanaWasmAttachDriverTest {
             .toAbsolutePath().normalize()
         HexanaExternalNodeProcess.start(wasm).use { node ->
             hexanaIde(testName = "hexana-wasm-attach-nodejs") {
-                attachToProcess(node.pid)
+                attachToProcess(node.pid, inspectorPort = node.port)
                 try {
                     val session = awaitAttachedWasmSession()
                     logOutput("Attached to Node.js ${node.pid}: $session")

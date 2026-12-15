@@ -62,6 +62,9 @@ Support code:
     "Attach with Hexana WebAssembly …" button), because Robot mouse clicks in that dialog are lost on macOS.
     When the process has several debuggers (CLion) and the default button names another one, the helper runs
     Hexana's entry from the button's `JBOptionButton` options through a remote call instead of opening the dropdown.
+    `HexanaWasmAttachDriverTest` passes the inspector port: the dialog row is matched (and the search filtered) by
+    `127.0.0.1:<port>` in the command line, because a `node` wrapper on PATH can make the started pid differ from
+    the listening process's pid.
     Older IDEs fall back to the list popup and its debugger submenu;
   - packaged MCP workflows through `HexanaIde.withGlobalMcpClient { ... }`.
 - Run/debug migration is complete at the visible test surface. Keep any low-level run/debug setup behind

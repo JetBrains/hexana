@@ -101,12 +101,19 @@ internal class HexanaExternalNodeProcess private constructor(
  *   debuggers for one process (the bundled JavaScript debugger also offers
  *   Node.js inspectors) the row opens a submenu of debuggers; with one,
  *   clicking the row attaches.
+ *
+ * With [inspectorPort], the dialog row is also found by `127.0.0.1:<port>` in
+ * its command line. The pid of the started process is not always the pid of
+ * the process that listens: a launcher wrapper on PATH (`node.cmd`, a shell
+ * shim) starts the real runtime as its child.
  */
 internal fun HexanaIde.attachToProcess(
     pid: Long,
     debuggerNamePrefix: String = "Hexana WebAssembly",
     timeout: Duration = 1.minutes,
+    inspectorPort: Int? = null,
 ) {
+    val target = AttachTarget(pid, inspectorPort)
     invokeAttachToProcess()
     val pidWord = Regex("""(^|\D)$pid(\D|$)""")
     driver.withContext {
@@ -121,13 +128,14 @@ internal fun HexanaIde.attachToProcess(
             val tableNumbers = mutableListOf<List<String>>()
             val table = tables.firstOrNull { table ->
                 runCatching {
-                    val cells = table.content().values.flatMap { it.values }.map(String::trim)
-                    tableNumbers += cells.filter { cell -> cell.isNotEmpty() && cell.all(Char::isDigit) }.take(40)
-                    cells.count { it == "$pid" } == 1
+                    val content = table.content()
+                    tableNumbers += content.values.flatMap { it.values }.map(String::trim)
+                        .filter { cell -> cell.isNotEmpty() && cell.all(Char::isDigit) }.take(40)
+                    target.rowIn(content) != null
                 }.onFailure { lastError = it }.getOrDefault(false)
             }
             if (table != null) {
-                attachFromDialog(table, pid, debuggerNamePrefix)
+                attachFromDialog(table, target, debuggerNamePrefix)
                 return@withContext
             }
             val lists = ui.xx(JListUiComponent::class.java) { byType(javax.swing.JList::class.java) }.list()
@@ -148,13 +156,39 @@ internal fun HexanaIde.attachToProcess(
             Thread.sleep(500)
         }
         throw AssertionError(
-            "Timed out waiting for Attach to Process to list process $pid; last poll saw $lastSeen",
+            "Timed out waiting for Attach to Process to list $target; last poll saw $lastSeen",
             lastError,
         )
     }
 }
 
 private val ATTACH_DIALOG_WAIT = 15.seconds
+
+/** The process to attach to: its [pid], or the command line that names its inspector [port]. */
+private class AttachTarget(val pid: Long, val port: Int?) {
+    private val inspectorAddress = port?.let { "127.0.0.1:$it" }
+
+    /**
+     * The row of the process in `content[row][column]`. The command line naming the inspector wins, because
+     * only the listening process has Hexana's debugger; a listed wrapper names it too, and the pid breaks
+     * that tie. Without such a row, the row with the pid.
+     */
+    fun rowIn(content: Map<Int, Map<Int, String>>): Int? {
+        val pidRows = rowsWith(content) { it.trim() == "$pid" }
+        val inspectorRows = inspectorAddress?.let { address -> rowsWith(content) { address in it } }.orEmpty()
+        return inspectorRows.singleOrNull()
+            ?: inspectorRows.intersect(pidRows).singleOrNull()
+            ?: pidRows.singleOrNull()
+    }
+
+    /** Digits to type into the dialog search, which matches the pid column and the command line text. */
+    fun searchText(): String = port?.toString() ?: "$pid"
+
+    private fun rowsWith(content: Map<Int, Map<Int, String>>, match: (String) -> Boolean): Set<Int> =
+        content.filterValues { row -> row.values.any(match) }.keys
+
+    override fun toString(): String = "process $pid" + (inspectorAddress?.let { " (inspector $it)" } ?: "")
+}
 
 /**
  * Invokes **Run | Attach to Process…** with the IDE frame as its data context.
@@ -186,28 +220,30 @@ private fun HexanaIde.invokeAttachToProcess() {
  */
 private fun com.intellij.driver.client.Driver.attachFromDialog(
     table: JTableUiComponent,
-    pid: Long,
+    target: AttachTarget,
     debuggerNamePrefix: String,
     timeout: Duration = 30.seconds,
 ) {
-    ui.keyboard { typeText("$pid") }
+    val searchText = target.searchText()
+    logOutput("Attach to Process dialog: filtering by '$searchText' for $target")
+    ui.keyboard { typeText(searchText) }
     val buttonText = "Attach with $debuggerNamePrefix"
     val deadline = System.nanoTime() + timeout.inWholeNanoseconds
     var selectedValue: String? = null
     var attachButtons: List<String> = emptyList()
     var attachOptionNames: List<String> = emptyList()
     while (System.nanoTime() < deadline) {
-        val pidRow = runCatching { table.findRowColumn { it.trim() == "$pid" }?.first }.getOrNull()
+        val pidRow = runCatching { target.rowIn(table.content()) }.getOrNull()
         val selected = runCatching { table.getSelectedRow() }.getOrDefault(-1)
         selectedValue = runCatching { table.selectionValue() }.getOrNull()
         if (pidRow != null && pidRow != selected) {
-            logOutput("Attach to Process dialog: selecting row $pidRow for $pid (selected: $selected)")
+            logOutput("Attach to Process dialog: selecting row $pidRow for $target (selected: $selected)")
             runCatching { cast(table.component, AttachProcessTable::class).setRowSelectionInterval(pidRow, pidRow) }
         } else if (pidRow != null) {
             attachButtons = ui.xx { contains(byVisibleText("Attach with")) }.list()
                 .map { button -> runCatching { button.getAllTexts().joinToString(" ") { it.text } }.getOrDefault("") }
             if (attachButtons.any { buttonText in it }) {
-                logOutput("Attach to Process dialog: pressing '$buttonText' for $pid")
+                logOutput("Attach to Process dialog: pressing '$buttonText' for $target")
                 ui.keyboard { enter() }
                 return
             }
@@ -217,7 +253,7 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
             attachOptionNames = options.map { it.first }
             val option = options.firstOrNull { (name, _) -> debuggerNamePrefix in name }
             if (option != null) {
-                logOutput("Attach to Process dialog: choosing '${option.first}' from the attach button options for $pid")
+                logOutput("Attach to Process dialog: choosing '${option.first}' from the attach button options for $target")
                 withContext(OnDispatcher.EDT) { option.second.actionPerformed(null) }
                 return
             }
@@ -225,7 +261,7 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
         Thread.sleep(250)
     }
     throw AssertionError(
-        "Attach to Process dialog never offered '$buttonText' for process $pid within $timeout; " +
+        "Attach to Process dialog never offered '$buttonText' for $target within $timeout; " +
             "selected row: $selectedValue, attach buttons: $attachButtons, button options: $attachOptionNames",
     )
 }
