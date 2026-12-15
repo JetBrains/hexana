@@ -2,6 +2,7 @@ package org.jetbrains.hexana.ui.framework
 
 import com.intellij.driver.client.Remote
 import com.intellij.driver.sdk.invokeAction
+import com.intellij.driver.sdk.ui.components.common.ideFrame
 import com.intellij.driver.sdk.ui.components.elements.JListUiComponent
 import com.intellij.driver.sdk.ui.components.elements.JTableUiComponent
 import com.intellij.driver.sdk.ui.ui
@@ -105,10 +106,11 @@ internal fun HexanaIde.attachToProcess(
     debuggerNamePrefix: String = "Hexana WebAssembly",
     timeout: Duration = 1.minutes,
 ) {
-    driver.invokeAction("XDebugger.AttachToProcess", now = false)
+    invokeAttachToProcess()
     val pidWord = Regex("""(^|\D)$pid(\D|$)""")
     driver.withContext {
         val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+        var nextInvocation = System.nanoTime() + ATTACH_DIALOG_WAIT.inWholeNanoseconds
         // What the last poll saw, for the timeout message: the lookups below swallow
         // remote-call failures, so without this a timeout says nothing about the cause.
         var lastSeen = "nothing polled yet"
@@ -136,6 +138,12 @@ internal fun HexanaIde.attachToProcess(
                 return@withContext
             }
             lastSeen = "${tables.size} table(s) with numeric cells $tableNumbers, ${lists.size} list(s)"
+            // Neither the dialog nor the popup showed up: the invocation was lost (see invokeAttachToProcess).
+            if (tables.isEmpty() && lists.isEmpty() && System.nanoTime() > nextInvocation) {
+                logOutput("Attach to Process showed nothing within $ATTACH_DIALOG_WAIT; invoking it again")
+                invokeAttachToProcess()
+                nextInvocation = System.nanoTime() + ATTACH_DIALOG_WAIT.inWholeNanoseconds
+            }
             Thread.sleep(500)
         }
         throw AssertionError(
@@ -143,6 +151,23 @@ internal fun HexanaIde.attachToProcess(
             lastError,
         )
     }
+}
+
+private val ATTACH_DIALOG_WAIT = 15.seconds
+
+/**
+ * Invokes **Run | Attach to Process…** with the IDE frame as its data context.
+ *
+ * Without a component, the action takes its context from the focus owner. When the IDE is not
+ * the active application (seen on the macOS CI agents: Finder in the menu bar, the Hexana
+ * What's New page in the editor), there is none, the context has no project, and the action
+ * silently does nothing. The frame is also brought to front, best-effort, because the dialog
+ * is then driven by keyboard.
+ */
+private fun HexanaIde.invokeAttachToProcess() {
+    val frame = driver.ideFrame()
+    runCatching { frame.toFront() }.onFailure { logOutput("Could not bring the IDE frame to front: $it") }
+    driver.invokeAction("XDebugger.AttachToProcess", now = false, component = frame.component)
 }
 
 /**

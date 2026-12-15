@@ -18,10 +18,12 @@ The check is IDE-side and can be turned off with `-Ddriver.robot.fail.on.unconfi
 `ui drill (non-fatal): …` in the result's `errors` (and the JSON), and the screenshot is still taken. The test
 still requires the probe data and a screenshot for every target. Revisit if AT-5355 learns to confirm Compose clicks.
 
-**Attach test.** Passed in the next CI run (safe merge #532) with the diagnostics commit, so likely flaky; unresolved. Its loop swallows remote-call failures, so `attachToProcess` now reports
-the tables it saw, their numeric cells and the last exception on timeout. The 271.5169 dialog (Swing, List/Tree view,
-search field) still lists the node process; `7df30780dd` (2026-11-19) only reorders rows by search match and is
-already in 271.3293.
+**Attach test.** Intermittent on some configurations (IU-271.5287, macOS): the diagnostics showed
+"0 table(s) …, 0 list(s)", so the dialog never opened. The screenshot had Finder in the menu bar (the IDE was not the
+active app) and the Hexana What's New page in the editor. `Driver.invokeAction(id, component = null)` lets
+`ActionManager.tryToExecute` take the data context from the focus owner; with no focus owner there is no project, and
+Attach to Process silently does nothing. `attachToProcess` now invokes the action with the IDE frame as its component,
+brings the frame to front (best-effort), and re-invokes when neither dialog nor popup appears within 15 s.
 
 **Running UI tests locally.** Robot input goes to the real desktop. A local run while someone works on the machine
 loses keystrokes (seen: Attach dialog search left empty, Enter lost) and can type into other apps. The
