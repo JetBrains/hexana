@@ -31,7 +31,11 @@ and closes the dialog). Driver's Invoker resolves methods on the `@Remote` class
 On Windows (IU-271.x) the dialog listed and selected `node` with Hexana's button, but the search stayed empty: the
 helper never matched the row by the started pid. Suspected cause: a `node` launcher wrapper from the agent's PATH
 (not in this repo), whose child is the listening process. The helper now matches the row by `127.0.0.1:<port>` in the
-command line (pid only breaks ties) and types the port into the search.
+command line (pid only breaks ties).
+On a macOS agent (IU-271.5426) the row was found and selected, but the dialog stayed open with an empty search: Finder
+was the active app, so the typed filter and Enter were lost. The helper no longer types into the dialog at all; it
+presses the attach button with a remote `AbstractButton.doClick()` on the EDT. Rule: in modal dialogs on CI, drive Swing
+state through remote calls, not Robot keys or clicks.
 
 **Running UI tests locally.** Robot input goes to the real desktop. A local run while someone works on the machine
 loses keystrokes (seen: Attach dialog search left empty, Enter lost) and can type into other apps. The
