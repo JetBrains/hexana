@@ -181,9 +181,6 @@ private class AttachTarget(val pid: Long, val port: Int?) {
             ?: pidRows.singleOrNull()
     }
 
-    /** Digits to type into the dialog search, which matches the pid column and the command line text. */
-    fun searchText(): String = port?.toString() ?: "$pid"
-
     private fun rowsWith(content: Map<Int, Map<Int, String>>, match: (String) -> Boolean): Set<Int> =
         content.filterValues { row -> row.values.any(match) }.keys
 
@@ -206,17 +203,17 @@ private fun HexanaIde.invokeAttachToProcess() {
 }
 
 /**
- * Keyboard and remote calls only: Robot mouse clicks in this modal dialog
- * lose their release event on macOS (the click is logged as unsuccessful and
- * nothing happens).
+ * Remote Swing calls only, no Robot input: mouse clicks in this modal dialog
+ * lose their release event on macOS, and keystrokes go to whichever
+ * application is active, which on the macOS CI agents is not always the IDE
+ * (Finder in the menu bar: the search stayed empty and Enter was lost).
  *
- * Typing the pid (digits, independent of the keyboard layout) into the
- * focused search field filters the table to the process's row. The search
- * field isn't always focused yet, and the dialog refreshes its process list,
- * which can reset the selection, so the helper re-selects the row through
- * Swing until both hold: the row is selected and the default
- * "Attach with <debugger>" button names Hexana's debugger. Only then does
- * Enter press that button.
+ * The dialog refreshes its process list, which can reset the selection, so
+ * the helper re-selects the row through Swing until both hold: the row is
+ * selected and the default "Attach with <debugger>" button names Hexana's
+ * debugger. Then it presses that button with `doClick()` on the EDT. When
+ * another debugger is the default, it runs Hexana's entry of the button's
+ * dropdown instead.
  */
 private fun com.intellij.driver.client.Driver.attachFromDialog(
     table: JTableUiComponent,
@@ -224,9 +221,6 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
     debuggerNamePrefix: String,
     timeout: Duration = 30.seconds,
 ) {
-    val searchText = target.searchText()
-    logOutput("Attach to Process dialog: filtering by '$searchText' for $target")
-    ui.keyboard { typeText(searchText) }
     val buttonText = "Attach with $debuggerNamePrefix"
     val deadline = System.nanoTime() + timeout.inWholeNanoseconds
     var selectedValue: String? = null
@@ -242,9 +236,10 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
         } else if (pidRow != null) {
             attachButtons = ui.xx { contains(byVisibleText("Attach with")) }.list()
                 .map { button -> runCatching { button.getAllTexts().joinToString(" ") { it.text } }.getOrDefault("") }
-            if (attachButtons.any { buttonText in it }) {
+            val button = if (attachButtons.any { buttonText in it }) attachButton(buttonText) else null
+            if (button != null) {
                 logOutput("Attach to Process dialog: pressing '$buttonText' for $target")
-                ui.keyboard { enter() }
+                withContext(OnDispatcher.EDT) { button.doClick() }
                 return
             }
             // Several debuggers for the process (CLion: the native ones too): the default button names
@@ -264,6 +259,18 @@ private fun com.intellij.driver.client.Driver.attachFromDialog(
         "Attach to Process dialog never offered '$buttonText' for $target within $timeout; " +
             "selected row: $selectedValue, attach buttons: $attachButtons, button options: $attachOptionNames",
     )
+}
+
+/** The dialog's attach button whose text contains [text]: the default button for the selected process. */
+private fun com.intellij.driver.client.Driver.attachButton(text: String): AbstractButtonRef? =
+    ui.xx { byType(javax.swing.JButton::class.java) }.list()
+        .mapNotNull { runCatching { cast(it.component, AbstractButtonRef::class) }.getOrNull() }
+        .firstOrNull { button -> runCatching { text in button.getText().orEmpty() }.getOrDefault(false) }
+
+@Remote("javax.swing.AbstractButton")
+private interface AbstractButtonRef {
+    fun getText(): String?
+    fun doClick()
 }
 
 /**

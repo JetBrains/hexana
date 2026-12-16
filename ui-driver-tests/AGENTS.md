@@ -58,8 +58,9 @@ Support code:
     `stepInWasmDebuggerAndAwaitNewHighlight(...)`, and `stopWasmDebugSession()`;
   - attach workflows through `HexanaExternalNodeProcess.start(...)`, `HexanaIde.attachToProcess(...)`,
     `HexanaIde.awaitAttachedWasmSession()`, and `HexanaIde.stopAttachedSession()`. The 2026.2 Attach to Process
-    dialog is driven by keyboard only (pid typed into its search field, then Enter on the default
-    "Attach with Hexana WebAssembly …" button), because Robot mouse clicks in that dialog are lost on macOS.
+    dialog is driven by remote Swing calls only (row selected with `setRowSelectionInterval`, the default
+    "Attach with Hexana WebAssembly …" button pressed with `doClick()` on the EDT): Robot mouse clicks in that
+    dialog are lost on macOS, and keystrokes are lost when the IDE is not the active app on the macOS agents.
     When the process has several debuggers (CLion) and the default button names another one, the helper runs
     Hexana's entry from the button's `JBOptionButton` options through a remote call instead of opening the dropdown.
     `HexanaWasmAttachDriverTest` passes the inspector port: the dialog row is matched (and the search filtered) by
