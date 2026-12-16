@@ -230,3 +230,4 @@ Append one line per write-back: date, page, what changed.
 - 2026-12-04 — `entities/wasm-debugger-attach` — bundle-dependent VS Code attach tests moved to the installed-VSIX suite run by run-tests.ts.
 - 2026-12-08 — `entities/leak-guard` — committed DWARF fixtures: map the SDK path too; avoid printf/sleep so compiler-rt's runner paths aren't linked.
 - 2026-12-14 — `sources/driver-unconfirmed-click-271` — UI test failures on IU-271.5169: Driver click confirmation (AT-5355), attach diagnostics.
+- 2026-12-16 — `sources/extester-debugview-old-vscode` — VS Code 1.102 attach UI test: avoid ExTester DebugView dropdown, use the command palette.

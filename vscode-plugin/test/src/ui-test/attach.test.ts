@@ -3,7 +3,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { ChildProcess, spawn } from 'child_process';
-import { ActivityBar, DebugToolbar, DebugView, InputBox, VSBrowser, WebDriver } from 'vscode-extension-tester';
+import { DebugToolbar, InputBox, VSBrowser, WebDriver, Workbench } from 'vscode-extension-tester';
 import { expect } from 'chai';
 import { closeAllEditorsQuietly, dismissBlockingModal } from './test-utils';
 
@@ -62,27 +62,31 @@ describe('Hexana Wasm attach – Node.js inspector', function () {
         const pid = node!.pid!;
         await dismissBlockingModal(driver);
 
-        const debugView = (await new ActivityBar().getViewControl('Run and Debug'))!;
-        const view = (await debugView.openView()) as DebugView;
-        // The view re-renders while it loads launch.json; retry on stale elements.
+        // "Debug: Select and Start Debugging" instead of the Run and Debug view's dropdown: the dropdown's
+        // markup changes between VS Code versions, and ExTester only drives the current one (on 1.102 the
+        // option rows are never found). The command's quick pick is the same on every supported version.
+        // launch.json may still be loading, so retry until the configuration is offered.
         await driver.wait(async () => {
-            try {
-                await view.selectLaunchConfiguration(CONFIGURATION);
+            const configs = await openQuickPick('Debug: Select and Start Debugging');
+            const config = await findPick(configs, label => label === CONFIGURATION);
+            if (config) {
+                await config.select();
                 return true;
-            } catch {
-                return false;
             }
-        }, 30_000, `Launch configuration '${CONFIGURATION}' could not be selected`);
-        await view.start();
+            await configs.cancel();
+            return false;
+        }, 60_000, `Launch configuration '${CONFIGURATION}' was not offered`);
 
         // The picker lists only processes with a debug endpoint, labelled `<executable> (<pid>)`.
-        const input = await InputBox.create(30_000);
-        await input.setText(String(pid));
+        // Wait for it by its content: the configuration quick pick above may still be closing.
         const item = await driver.wait(async () => {
-            for (const pick of await input.getQuickPicks()) {
-                if ((await pick.getLabel()).includes(`(${pid})`)) return pick;
+            try {
+                const input = await InputBox.create(5_000);
+                if ((await input.getText()) !== String(pid)) await input.setText(String(pid));
+                return await findPick(input, label => label.includes(`(${pid})`));
+            } catch {
+                return undefined;
             }
-            return undefined;
         }, 30_000, `The process picker did not offer Node.js ${pid}`);
         await item!.select();
 
@@ -104,6 +108,24 @@ describe('Hexana Wasm attach – Node.js inspector', function () {
         expect(node!.signalCode).to.equal(null);
     });
 });
+
+/** Runs [command] from the command palette and returns the quick pick it opens. */
+async function openQuickPick(command: string): Promise<InputBox> {
+    await new Workbench().executeCommand(command);
+    return InputBox.create(10_000);
+}
+
+/** The first quick pick item of [input] whose label matches; stale rows of a re-rendering list are skipped. */
+async function findPick(input: InputBox, matches: (label: string) => boolean) {
+    for (const pick of await input.getQuickPicks()) {
+        try {
+            if (matches(await pick.getLabel())) return pick;
+        } catch {
+            // The row was re-rendered.
+        }
+    }
+    return undefined;
+}
 
 /** Starts `node --inspect=127.0.0.1:<free port>` running [wasm] once per second; resolves once it prints "ready". */
 async function startNodeWithInspector(wasm: string): Promise<{ node: ChildProcess; runnerDir: string }> {

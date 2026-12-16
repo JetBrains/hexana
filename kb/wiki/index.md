@@ -66,6 +66,8 @@ consult-first / write-back rules.
   lookup order in the IntelliJ and VS Code plugins, and the symptom when it is missing.
 - [[sources/driver-unconfirmed-click-271]] — IDE 271.5169 Driver fails unconfirmed Robot clicks; why the ELF corpus
   drill and the attach UI test broke after IU-271.1866, and local UI-test run pitfalls.
+- [[sources/extester-debugview-old-vscode]] — ExTester 8.30 cannot select a Run and Debug configuration on VS Code
+  1.102 (outside its 1.146–1.148 support); start configurations via "Debug: Select and Start Debugging" instead.
 - [[sources/extester-disable-telemetry]] — why ExTester ≥ 8.25 broke the VS Code `binary_opened` analytics UI test
   (`--disable-telemetry`), the preload that strips it, and which npm overrides are needed under Mocha 12.
 - [[entities/dependency-security-audit]] — where external dependency versions live, how to
