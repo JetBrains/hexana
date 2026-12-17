@@ -631,21 +631,9 @@ describe('Hexana Run Configurations – Exports Panel', function () {
                         const variablesSection = await debugView.getVariablesSection();
                         await driver.sleep(1000);
 
-                        const topItems = await variablesSection.getVisibleItems();
-
-                        // First, try to expand each top-level item (scope
-                        // headers like "Locals") so that the actual
-                        // variables become visible underneath.
-                        for (const item of topItems) {
-                            try {
-                                if (await item.isExpandable() && !(await item.isExpanded())) {
-                                    await item.expand();
-                                    await driver.sleep(500);
-                                }
-                            } catch {
-                                // not expandable or already expanded
-                            }
-                        }
+                        // Expand "Locals" so that the actual variables become
+                        // visible underneath (see showLocals).
+                        await showLocals(debugView, variablesSection, driver);
 
                         // Re-fetch after expanding
                         const allItems = await variablesSection.getVisibleItems();
@@ -829,12 +817,7 @@ describe('Hexana Run Configurations – Exports Panel', function () {
             await driver.wait(async () => {
                 try {
                     const variablesSection = await debugView.getVariablesSection();
-                    const topItems = await variablesSection.getVisibleItems();
-                    for (const item of topItems) {
-                        if (await item.isExpandable() && !(await item.isExpanded())) {
-                            await item.expand();
-                        }
-                    }
+                    await showLocals(debugView, variablesSection, driver);
 
                     const values: Record<string, string> = {};
                     for (const item of await variablesSection.getVisibleItems()) {
@@ -1089,18 +1072,9 @@ describe('Hexana Run Configurations – Exports Panel', function () {
                         const variablesSection = await debugView.getVariablesSection();
                         await driver.sleep(1000);
 
-                        const topItems = await variablesSection.getVisibleItems();
-
-                        for (const item of topItems) {
-                            try {
-                                if (await item.isExpandable() && !(await item.isExpanded())) {
-                                    await item.expand();
-                                    await driver.sleep(500);
-                                }
-                            } catch {
-                                // not expandable or already expanded
-                            }
-                        }
+                        // Expand "Locals" so that the actual variables become
+                        // visible underneath (see showLocals).
+                        await showLocals(debugView, variablesSection, driver);
 
                         const allItems = await variablesSection.getVisibleItems();
 
@@ -1204,3 +1178,53 @@ describe('Hexana Run Configurations – Exports Panel', function () {
         });
     });
 });
+
+/**
+ * Makes the variables of the "Locals" scope visible in the Variables section.
+ *
+ * The tree is virtualized: only rows that fit in the section are rendered, so only those are found. On a small
+ * window (the macOS agents: about 1024×675) an expanded "wasm-expression-stack" scope above "Locals" pushes the
+ * locals out of view. So the Watch and Call Stack sections are collapsed to give Variables more height, and, when
+ * there is a "Locals" scope, the other top-level scopes are collapsed and "Locals" is expanded. Without "Locals",
+ * every top-level scope is expanded, as before.
+ */
+async function showLocals(
+    debugView: DebugView,
+    variablesSection: Awaited<ReturnType<DebugView['getVariablesSection']>>,
+    driver: WebDriver,
+): Promise<void> {
+    for (const section of [() => debugView.getWatchSection(), () => debugView.getCallStackSection()]) {
+        try {
+            await (await section()).collapse();
+        } catch {
+            // already collapsed or not present
+        }
+    }
+    const items = await variablesSection.getVisibleItems();
+    const scopes: { label: string; item: (typeof items)[number] }[] = [];
+    for (const item of items) {
+        try {
+            if ((await item.getAttribute('aria-level')) === '1') {
+                scopes.push({ label: (await item.getLabel()).trim(), item });
+            }
+        } catch {
+            // the row was re-rendered
+        }
+    }
+    const hasLocals = scopes.some(scope => scope.label === 'Locals');
+    for (const { label, item } of scopes) {
+        try {
+            const expand = !hasLocals || label === 'Locals';
+            if (!(await item.isExpandable())) continue;
+            if (expand && !(await item.isExpanded())) {
+                await item.expand();
+                await driver.sleep(500);
+            } else if (!expand && (await item.isExpanded())) {
+                await item.collapse();
+                await driver.sleep(500);
+            }
+        } catch {
+            // not expandable, or the row was re-rendered
+        }
+    }
+}

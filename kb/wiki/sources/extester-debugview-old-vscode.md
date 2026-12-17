@@ -15,3 +15,12 @@ command-palette + `InputBox` flows over view-specific ExTester page objects for 
 matrix.
 
 Related: [[sources/extester-disable-telemetry]], [[entities/wasm-debugger-attach]].
+
+## Variables section on small windows (2026-12-17)
+
+The DWARF breakpoint tests in `run-configurations.test.ts` failed on every macOS matrix version with "Expected
+variable 'b' to be visible. Found: wasm-expression-stack, stack, 0, 1, Locals, a". The VS Code window on the macOS
+agents is about 1024×675; the Variables tree is virtualized and renders only rows that fit, and the expanded
+`wasm-expression-stack` scope (listed before `Locals`) pushed `b` out of view. `showLocals()` in that file collapses
+the Watch and Call Stack sections and every top-level scope except `Locals`, then expands `Locals`. Rule: tests that
+read a virtualized tree via `getVisibleItems()` must make the rows they need visible first.
