@@ -25,6 +25,7 @@ All agents — the main session and every subagent it dispatches — MUST treat 
 - If you touch `mcp/tools-generator/`, also read `mcp/tools-generator/AGENTS.md`.
 - If you touch `mcp/vscode-server/`, also read `mcp/vscode-server/AGENTS.md`.
 - If you touch `mcp/packaging/`, also read `mcp/packaging/AGENTS.md`.
+- If you touch `language-server/`, also read `language-server/AGENTS.md`.
 - If you touch `wasmParser/`, also read `wasmParser/AGENTS.md`.
 - If you touch `plugins-shared/`, also read `plugins-shared/AGENTS.md`.
 - If you touch `ui-driver-tests/`, also read `ui-driver-tests/AGENTS.md`.
@@ -47,6 +48,8 @@ All agents — the main session and every subagent it dispatches — MUST treat 
 - `mcp/vscode-server/`: thin VS Code-facing MCP server distribution that launches the standalone runtime as a separate
   process for the VS Code extension.
 - `mcp/packaging/`: thin wrapper layouts that point at the standalone runtime from `mcp/server/`.
+- `language-server/`: JVM (Java 22+) Hexana language server: LSP base protocol over stdio
+  plus `hexana/*` requests; maps the opened file and serves bytes, structure and table tabs from the shared providers.
 - `cli/packaging/`: owns the public CLI downloads release bundle, immutable per-version ledger, and releases index
   from already verified native CLI ZIP artifacts; it does not build or mutate CLI application layouts.
 - `wasmParser/`: Kotlin Multiplatform parser for core Wasm and component-model binaries.
@@ -299,6 +302,8 @@ Docker build instructions for the Rust modules already exist in `wasm-modules/RE
 - `cli/packaging/` changes: run `verifyCliReleasePackaging`; it runs the validator tests and fake-storage publisher
   self-test through the TeamCity CLI verification lane.
 - `mcp/server/` changes: run `:mcp:server:build` and the narrowest affected `mcp/core` or plugin MCP coverage.
+- `language-server/` changes: run `:language-server:test`; when the wire model in `plugins-shared` (`shared/remote`) changes, also
+  run `:plugins-shared:jvmTest`.
 - `mcp/packaging/` changes: run `:mcp:assembleMcpPackaging` and smoke-test the affected packaged launcher under
   `mcp/build/packaging/*/bin/hexana-mcp version`.
 - MCP downloads publication script changes: run `bash -n mcp/packaging/publish-downloads-release-bundle.sh` and
