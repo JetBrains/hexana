@@ -73,6 +73,15 @@ data class VscodeMessage(
     val tabName: String = "",
     /** `select-table-row`: the top-level descriptor row to select. */
     val rowIndex: Int = -1,
+    /** The `remote-*` and `load-remote` messages of a document served by the language server. */
+    val remote: RemoteHostEvent? = null,
+    /**
+     * `load-wasm`: why the file opened in the built-in viewer although the language server setting is on, or
+     * `null` (the setting is off, or the file was never eligible).
+     */
+    val languageServerFallback: String? = null,
+    /** `load-wasm`: the host wants `editor-timing` messages for this editor; `false` when the key is missing. */
+    val editorTiming: Boolean = false,
 )
 
 /**
@@ -88,6 +97,11 @@ private val vscodeApi: dynamic by lazy {
 fun postMessageToHost(type: String) {
     val msg = js("{}")
     msg.type = type
+    vscodeApi.postMessage(msg)
+}
+
+/** Posts an already built message object to the extension host. */
+internal fun postRawMessageToHost(msg: dynamic) {
     vscodeApi.postMessage(msg)
 }
 
@@ -940,6 +954,8 @@ internal fun decodeVscodeMessage(type: String, data: dynamic): VscodeMessage =
                 fileAssociationKey = (data.fileAssociationKey as? String) ?: "",
                 providerScripts = decodeProviderScripts(data.providerScripts),
                 providerScriptsUntrusted = (data.providerScriptsUntrusted as? Boolean) ?: false,
+                languageServerFallback = data.languageServerFallback?.reason as? String,
+                editorTiming = (data.editorTiming as? Boolean) ?: false,
             )
         }
         "provider-scripts-loaded" -> {
@@ -956,6 +972,9 @@ internal fun decodeVscodeMessage(type: String, data: dynamic): VscodeMessage =
                 rowIndex = (data.rowIndex as? Number)?.toInt() ?: -1,
             )
         }
+        "remote-status", "load-remote", "remote-response", "remote-document-changed",
+        "remote-server-stopped", "remote-open-failed",
+        -> decodeRemoteMessage(type, data)
         "update-setting" -> {
             VscodeMessage(
                 type = type,
