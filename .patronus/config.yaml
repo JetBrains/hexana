@@ -140,6 +140,7 @@ checks:
   - "/gradlew.bat"
   - "/hexanaDocument/**"
   - "/karma.config.d/**"
+  - "/language-server/**"
   - "/license/**"
   - "/parsing/arrow/**"
   - "/parsing/arsc/**"
