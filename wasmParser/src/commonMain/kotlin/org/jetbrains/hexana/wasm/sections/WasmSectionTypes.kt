@@ -236,8 +236,8 @@ object StandardTypesParser {
                 WasmOpenI64Limits(min, shared, pageSizeLog2)
             }
         } else {
-            val min = consumeUnsignedInt()
-            val max = if (hasMax) consumeUnsignedInt() else null
+            val min = consumeUnsignedUInt().toLong()
+            val max = if (hasMax) consumeUnsignedUInt().toLong() else null
             val pageSizeLog2 = if (hasPageSz) consumeUnsignedInt() else null
             if (hasMax) {
                 WasmFixedI32Limits(min, max!!, shared, pageSizeLog2)

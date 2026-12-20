@@ -1507,7 +1507,7 @@ class WasmParserTests {
             val memory = buffer.scan()
             assertEquals(1, memory.size)
             assertIs<WasmOpenI32Limits>(memory[0].limits)
-            assertEquals(memory[0].limits.min, 1)
+            assertEquals(memory[0].limits.min, 1L)
         }
     }
 

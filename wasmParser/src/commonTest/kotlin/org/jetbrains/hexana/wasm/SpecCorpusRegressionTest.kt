@@ -311,7 +311,7 @@ class SpecCorpusRegressionTest {
         // Pre-fix: error("unknown limits type") thrown here.
         val lim = with(buf) { limits() }
         assertIs<WasmOpenI32Limits>(lim)
-        assertEquals(1, lim.min)
+        assertEquals(1L, lim.min)
         // page-size-log2 is consumed and not modeled — no assertion needed for it
     }
 
@@ -321,8 +321,8 @@ class SpecCorpusRegressionTest {
         val buf = bytes.toCommonByteBuffer()
         val lim = with(buf) { limits() }
         assertIs<WasmFixedI32Limits>(lim)
-        assertEquals(1, lim.min)
-        assertEquals(16, lim.max)
+        assertEquals(1L, lim.min)
+        assertEquals(16L, lim.max)
     }
 
     @Test

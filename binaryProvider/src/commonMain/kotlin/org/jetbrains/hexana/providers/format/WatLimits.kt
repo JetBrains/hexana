@@ -21,7 +21,7 @@ fun watLimitsText(limits: WasmLimits<*>): String = buildString {
 /** The page size `1 shl [pageSizeLog2]` in the `0x` hex spelling `wasm-tools print` uses. */
 internal fun watPageSizeText(pageSizeLog2: Int): String = "0x" + (1L shl pageSizeLog2).toString(16)
 
-/** A limits bound as an unsigned decimal; i64 bounds are raw u64 bits. */
+/** A limits bound as an unsigned decimal; i64 bounds are raw u64 bits, i32 bounds are u32 values held in a Long. */
 internal fun unsignedLimitText(value: Any?): String = when (value) {
     is Long -> value.toULong().toString()
     else -> value.toString()
