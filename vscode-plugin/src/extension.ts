@@ -3,7 +3,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { registerWasmDebugAdapter } from "./WasmDebugAdapter";
 import { registerWasmDebugView } from "./WasmDebugView";
-import { WasmEditorProvider, hasFileAssociation } from "./WasmEditorProvider";
+import { WasmEditorProvider, hasFileAssociation, stopLanguageServer } from "./WasmEditorProvider";
 import type * as ExtensionLib from "./extension-lib";
 import { registerHexanaMcpServerCommands } from "./mcpServerDownloader";
 import { initWasiSdkManager, registerWasiSdkCommands } from "./wasiSdkManager";
@@ -102,10 +102,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     reopenWasmBinaryTabs();
 }
 
-export function deactivate(): void {
+export function deactivate(): Promise<void> {
     if (extensionLib) {
         extensionLib.shutdownAnalytics();
     }
+    return stopLanguageServer();
 }
 
 function checkLocation(): Promise<boolean> {

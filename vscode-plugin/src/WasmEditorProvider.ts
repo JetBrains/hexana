@@ -26,6 +26,8 @@ import {
     sendHttpReplay,
     writeHttpRequestFile,
 } from "./httpReplay";
+import { isLanguageServerEligible } from "./languageServer/eligibility";
+import { createLanguageServerWiring, languageServerEnabled, LanguageServerWiring } from "./languageServer/languageServerWiring";
 
 /**
  * In-memory store for nested module byte arrays.
@@ -36,6 +38,16 @@ import {
  * so it can serve the data without touching the file system.
  */
 const inMemoryModules = new Map<string, { data: Uint8Array; fileName: string }>();
+
+/** The language server of the registered provider, stopped by `deactivate`. */
+let activeLanguageServer: LanguageServerWiring | undefined;
+
+/** Stops the Hexana language server, if one runs; `deactivate` awaits it so the server can release its mappings. */
+export async function stopLanguageServer(): Promise<void> {
+    const wiring = activeLanguageServer;
+    activeLanguageServer = undefined;
+    await wiring?.router.dispose();
+}
 
 /** A top-level row of a table tab, for a `select-table-row` message to a webview. */
 interface TableRowSelection {
@@ -855,6 +867,15 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
      */
     private readonly openWebviews = new Map<vscode.WebviewPanel, vscode.Uri>();
 
+    /** The opt-in Hexana language server of this window: controller and per-editor router. */
+    private readonly languageServer: LanguageServerWiring;
+
+    /** Per editor: posts the built-in `load-wasm` (the `ready` path), for the language server router. */
+    private readonly builtinLoaders = new Map<vscode.WebviewPanel, (fallback?: { reason: string }) => Promise<void>>();
+
+    /** The `Hexana` output channel for `editor-timing` lines (language server on only), created on the first one. */
+    private timingChannel: vscode.OutputChannel | undefined;
+
     /** Webviews that have been sent their binary, and so can act on a `select-table-row`. */
     private readonly loadedWebviews = new WeakSet<vscode.WebviewPanel>();
 
@@ -897,6 +918,31 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
         // Registered once, rather than per rebuild, so repeated folder changes do not pile up
         // dead disposables in the extension context.
         context.subscriptions.push({ dispose: () => this.disposeRuntimeTargetsWatchers() });
+
+        this.languageServer = createLanguageServerWiring(
+            context,
+            async (panel, fallback) => {
+                await this.builtinLoaders.get(panel as vscode.WebviewPanel)?.(fallback);
+            },
+            (fileName, prefix, fileSize) => extensionLib?.captureBinaryOpenedOfSize(
+                fileName,
+                new Int8Array(prefix.buffer, prefix.byteOffset, prefix.byteLength),
+                fileSize,
+            ),
+        );
+        activeLanguageServer = this.languageServer;
+    }
+
+    /**
+     * A timing line the webview asks for (first painted hex page, first resolved table tab), with the host's
+     * timestamp, so time to first content can be measured on both open paths.
+     */
+    private logTiming(message: { event?: unknown; fileName?: unknown; epochMs?: unknown }): void {
+        if (!this.timingChannel) this.timingChannel = vscode.window.createOutputChannel("Hexana");
+        const at = typeof message.epochMs === "number" ? new Date(message.epochMs).toISOString() : "unknown";
+        this.timingChannel.appendLine(
+            `${at} editor-timing ${String(message.event)} ${String(message.fileName)} (host ${new Date().toISOString()})`,
+        );
     }
 
     /** Re-arms one `.hexana/runtimes.json` watcher per current workspace folder. */
@@ -1030,6 +1076,13 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
             return new WasmDocument(uri, d, entryName);
         }
 
+        if (isLanguageServerEligible({ enabled: languageServerEnabled(), uri })) {
+            const deferred = new WasmDocument(uri, new Uint8Array(0));
+            deferred.headDeferred = true;
+            deferred.languageServerCandidate = true;
+            return deferred;
+        }
+
         // Only the head of a file larger than `hexana.maxLoadedFileSizeMB` is read; the
         // webview then shows a read-only partial view and says so.
         let head;
@@ -1055,6 +1108,31 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
         return new WasmDocument(uri, data, displayName, partial ? head.fileSize : undefined);
     }
 
+    /**
+     * Reads the head of a document whose read [openCustomDocument] deferred for the language server, when the
+     * editor takes the built-in path after all. Only local, uncompressed files are deferred. Posts `load-expired`
+     * and returns false when the file cannot be read.
+     */
+    private async loadDeferredHead(document: WasmDocument, webviewPanel: vscode.WebviewPanel): Promise<boolean> {
+        if (!document.headDeferred) return true;
+        try {
+            const head = await readHead(document.uri, maxLoadedBytes());
+            const partial = isPartial(head.data.byteLength, head.fileSize);
+            document.data = head.data;
+            document.partialFileSize = partial ? head.fileSize : undefined;
+            document.headDeferred = false;
+            extensionLib?.captureBinaryOpenedOfSize(
+                path.basename(document.uri.fsPath),
+                new Int8Array(head.data.buffer, head.data.byteOffset, head.data.byteLength),
+                head.fileSize,
+            );
+            return true;
+        } catch (err) {
+            void webviewPanel.webview.postMessage({ type: "load-expired", message: fileReadFailureReason(err) });
+            return false;
+        }
+    }
+
     async resolveCustomEditor(
         document: WasmDocument,
         webviewPanel: vscode.WebviewPanel,
@@ -1075,10 +1153,21 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
         webviewPanel.onDidDispose(() => {
             this.openWebviews.delete(webviewPanel);
             this.dropOrphanedTableRowSelection(document.uri.toString());
+            this.builtinLoaders.delete(webviewPanel);
+            void this.languageServer.router.closeEditor(webviewPanel);
         });
 
         // Once the webview signals it is ready, send the binary payload.
-        webviewPanel.webview.onDidReceiveMessage(async (message) => {
+        const onMessage = async (message: any): Promise<void> => {
+            // Server-mode editors: the byte, search and remote messages go to the language server session.
+            if (await this.languageServer.router.handleMessage(webviewPanel, message)) {
+                return;
+            }
+            if (message.type === "editor-timing") {
+                // No `Hexana` channel exists with the language server off, so none is created then.
+                if (languageServerEnabled()) this.logTiming(message);
+                return;
+            }
             if (message.type === "ready" && document.loadError) {
                 webviewPanel.webview.postMessage({ type: "load-expired", message: document.loadError });
                 return;
@@ -1184,6 +1273,16 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
                     return;
                 }
 
+                // A local file with the language server on: the router serves it through the server, or calls back
+                // here (`languageServerBuiltin`) for the built-in path, with the reason it was not used.
+                const builtinRequest = message as { languageServerBuiltin?: boolean; languageServerFallback?: { reason: string } };
+                if (document.languageServerCandidate && !builtinRequest.languageServerBuiltin) {
+                    await this.languageServer.router.openEditor(webviewPanel, document.uri, path.basename(document.uri.fsPath));
+                    return;
+                }
+                if (!(await this.loadDeferredHead(document, webviewPanel))) {
+                    return;
+                }
                 const payload = toWebviewBytes(document.data);
                 const loadMsg: Record<string, unknown> = {
                     type: "load-wasm",
@@ -1214,6 +1313,14 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
                 if (!parentFileName && document.uri.scheme === "file" &&
                     document.uri.fsPath.toLowerCase().endsWith(".apk") && detectAndroidSdk()) {
                     loadMsg.canRunApk = true;
+                }
+                // Set only with the language server on, for a file it could have served (the badge and its reason).
+                if (builtinRequest.languageServerFallback) {
+                    loadMsg.languageServerFallback = builtinRequest.languageServerFallback;
+                }
+                // The webview reports its load timing to the log only with the language server on.
+                if (languageServerEnabled()) {
+                    loadMsg.editorTiming = true;
                 }
                 webviewPanel.webview.postMessage(loadMsg);
                 this.markLoaded(document, webviewPanel);
@@ -1340,7 +1447,11 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
             } else if (message.type === "script-tab-removed") {
                 this.removeScriptTabFromState(document, message.scriptPath as string);
             }
-        });
+        };
+        // The router's way back to the built-in path for this editor: the `ready` handling above, with the reason.
+        this.builtinLoaders.set(webviewPanel, (fallback) =>
+            onMessage({ type: "ready", languageServerBuiltin: true, languageServerFallback: fallback }));
+        webviewPanel.webview.onDidReceiveMessage(onMessage);
 
         // Push setting changes to the webview in real time. Disposed with the panel: posting to a
         // closed webview throws, and every closed editor would otherwise leave a listener behind.
@@ -2761,15 +2872,24 @@ class WasmDocument implements vscode.CustomDocument {
     /** Optional display name override (used for nested modules). */
     public readonly displayName?: string;
 
+    /**
+     * True while [data] has not been read because the file may open through the Hexana language server,
+     * which reads the file itself. The head is read only if the editor ends up on the built-in path.
+     */
+    public headDeferred = false;
+
+    /** Opened with the language server on, for a file it can serve; each editor of it asks the router. */
+    public languageServerCandidate = false;
+
     constructor(
         public readonly uri: vscode.Uri,
-        public readonly data: Uint8Array,
+        public data: Uint8Array,
         displayName?: string,
         /**
          * Size on disk when [data] is only the head of the file (larger than
          * `hexana.maxLoadedFileSizeMB`); `undefined` when [data] is the whole file.
          */
-        public readonly partialFileSize?: number,
+        public partialFileSize?: number,
         /** Why the file could not be loaded at all; shown in place of the editor. */
         public readonly loadError?: string,
     ) {

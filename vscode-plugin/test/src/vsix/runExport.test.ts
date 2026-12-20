@@ -101,7 +101,7 @@ describe('run export next to an unreadable file (installed extension)', function
 
         await run('run');
 
-        expect(vscode.warnings).to.deep.equal([SKIPPED_FILES_WARNING]);
+        expect(warningTexts()).to.deep.equal([SKIPPED_FILES_WARNING]);
         expect(vscode.errors).to.deep.equal([]);
         expect(composeCalls).to.deep.equal([]);
         expect(startedText()).to.contain('c.wasm');
@@ -112,7 +112,7 @@ describe('run export next to an unreadable file (installed extension)', function
 
         await run('debug');
 
-        expect(vscode.warnings).to.deep.equal([SKIPPED_FILES_WARNING]);
+        expect(warningTexts()).to.deep.equal([SKIPPED_FILES_WARNING]);
         expect(vscode.errors).to.deep.equal([]);
         expect(vscode.terminals).to.deep.equal([]);
         expect(vscode.debugConfigurations).to.have.length(1);
@@ -140,7 +140,7 @@ describe('run export next to an unreadable file (installed extension)', function
 
         await run('run');
 
-        expect(vscode.warnings).to.deep.equal([
+        expect(warningTexts()).to.deep.equal([
             'Could not compose the component with wasm-tools: ' +
             'failed to connect instance `root` to definition component `mismatch.wasm`. Running the original file.',
         ]);
@@ -158,7 +158,7 @@ describe('run export next to an unreadable file (installed extension)', function
 
             await run('run', LINKS);
 
-            expectShownWithoutLinks(vscode.warnings, skippedFilesWarning(SHOWN_LINKS));
+            expectShownWithoutLinks(warningTexts(), skippedFilesWarning(SHOWN_LINKS));
         });
 
         it('in the output of the tool does not become a link', async function () {
@@ -168,7 +168,7 @@ describe('run export next to an unreadable file (installed extension)', function
             await run('run');
 
             expectShownWithoutLinks(
-                vscode.warnings,
+                warningTexts(),
                 'Could not compose the component with wasm-tools: [a] (command:x.y) and [b] (https://e.example). ' +
                 'Running the original file.',
             );
@@ -230,6 +230,10 @@ describe('run export next to an unreadable file (installed extension)', function
         } finally {
             Object.assign(console, originalConsole);
         }
+    }
+
+    function warningTexts(): string[] {
+        return vscode.warnings.map((warning) => warning.message);
     }
 
     function startedText(): string {
