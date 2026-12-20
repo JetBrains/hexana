@@ -373,4 +373,19 @@ class SizeProfilerProposalCoverageTest {
         assertEquals(OpcodeCategory.Arithmetic, classifyOpcode(I64.Sub))
         assertEquals(OpcodeCategory.Arithmetic, classifyOpcode(I64.Mul))
     }
+
+    // ========================================================================
+    // Wide arithmetic (proposal)
+    //
+    // 0xFC 19..22. Offset-carrying classes, not singletons, so the classifier
+    // must match them with `is` rather than by instance equality.
+    // ========================================================================
+
+    @Test
+    fun `wide arithmetic ops classify as Arithmetic`() {
+        assertEquals(OpcodeCategory.Arithmetic, classifyOpcode(I64.Add128(10)))
+        assertEquals(OpcodeCategory.Arithmetic, classifyOpcode(I64.Sub128(12)))
+        assertEquals(OpcodeCategory.Arithmetic, classifyOpcode(I64.MulWideS(14)))
+        assertEquals(OpcodeCategory.Arithmetic, classifyOpcode(I64.MulWideU(16)))
+    }
 }

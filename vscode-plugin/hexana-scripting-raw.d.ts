@@ -3431,7 +3431,7 @@ interface WasmBinaryProvider extends BinaryProvider {
     };
     typeCount: number;
   };
-  usedProposals: "SignExtensionOps" | "NonTrappingFloatToInt" | "MultiValue" | "ReferenceTypes" | "BulkMemoryOperations" | "SIMD" | "MutableGlobals" | "TailCall" | "TypedFunctionReferences" | "GarbageCollection" | "MultipleMemories" | "RelaxedSIMD" | "ExceptionHandling" | "Memory64" | "Threads" | "ExtendedConst" | "LegacyExceptionHandling" | "BranchHinting" | "JsStringBuiltins" | "ExtendedNameSection" | "CustomDescriptors" | "CustomPageSizes"[];
+  usedProposals: "SignExtensionOps" | "NonTrappingFloatToInt" | "MultiValue" | "ReferenceTypes" | "BulkMemoryOperations" | "SIMD" | "MutableGlobals" | "TailCall" | "TypedFunctionReferences" | "GarbageCollection" | "MultipleMemories" | "RelaxedSIMD" | "ExceptionHandling" | "Memory64" | "Threads" | "ExtendedConst" | "LegacyExceptionHandling" | "BranchHinting" | "JsStringBuiltins" | "ExtendedNameSection" | "CustomDescriptors" | "CustomPageSizes" | "WideArithmetic"[];
   wasmModule?: {
     codeSection?: {
       contentOffset: number;

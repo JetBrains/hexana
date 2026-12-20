@@ -271,4 +271,13 @@ class EditableRowsTest {
         opNotEditable(OpCodes.Memory.Size(value = 0u))
         opNotEditable(OpCodes.Memory.Grow(value = 0u))
     }
+
+    @Test
+    fun wide_arithmetic_rows_are_read_only() {
+        // The row encoder has no 0xFC path for the wide-arithmetic proposal ops.
+        opNotEditable(I64.Add128(offset = 4))
+        opNotEditable(I64.Sub128(offset = 4))
+        opNotEditable(I64.MulWideS(offset = 4))
+        opNotEditable(I64.MulWideU(offset = 4))
+    }
 }

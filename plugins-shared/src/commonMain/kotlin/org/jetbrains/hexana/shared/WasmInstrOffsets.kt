@@ -35,6 +35,8 @@ object WasmInstrOffsets {
      * Byte length of an opcode that carries no recorded offset, or null when
      * the offset is already recorded on the opcode itself (value-carrying classes) or
      * cannot be known (prefixed singletons -- SIMD/atomics/GC).
+     * A multi-byte prefixed op must either carry its offset (like the wide-arithmetic
+     * `I64.Add128` family) or be poisoned here with -1; otherwise it is assumed 1 byte.
      */
     fun singletonByteLen(op: OpCode): Int? {
         val recorded = (op as? OpCodeWithOffset)?.offset?.takeIf { it > 0 }

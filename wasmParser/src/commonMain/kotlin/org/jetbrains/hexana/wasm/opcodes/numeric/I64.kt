@@ -182,4 +182,35 @@ open class I64 {
     object TruncSatF64U : OpCodeWithValue<Unit>(Unit) {
         const val code: UInt = 0x07u
     }
+
+    // Wide-arithmetic proposal (FC 19..22). Classes, not objects: the instructions are at least two bytes long, so
+    // they carry their offset and downstream offset reconstruction does not treat them as 1-byte singletons.
+
+    /** `i64.add128` (wide-arithmetic proposal, `0xFC 19`): `[i64 i64 i64 i64] -> [i64 i64]`. */
+    class Add128(offset: Int = 0) : OpCodeWithValue<Unit>(Unit, offset) {
+        companion object {
+            const val code: UInt = 0x13u
+        }
+    }
+
+    /** `i64.sub128` (wide-arithmetic proposal, `0xFC 20`): `[i64 i64 i64 i64] -> [i64 i64]`. */
+    class Sub128(offset: Int = 0) : OpCodeWithValue<Unit>(Unit, offset) {
+        companion object {
+            const val code: UInt = 0x14u
+        }
+    }
+
+    /** `i64.mul_wide_s` (wide-arithmetic proposal, `0xFC 21`): `[i64 i64] -> [i64 i64]`. */
+    class MulWideS(offset: Int = 0) : OpCodeWithValue<Unit>(Unit, offset) {
+        companion object {
+            const val code: UInt = 0x15u
+        }
+    }
+
+    /** `i64.mul_wide_u` (wide-arithmetic proposal, `0xFC 22`): `[i64 i64] -> [i64 i64]`. */
+    class MulWideU(offset: Int = 0) : OpCodeWithValue<Unit>(Unit, offset) {
+        companion object {
+            const val code: UInt = 0x16u
+        }
+    }
 }

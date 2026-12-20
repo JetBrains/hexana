@@ -1,12 +1,14 @@
 package org.jetbrains.hexana.wasm.analysis
 
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.hexana.tests.resourceAsByteBuffer
 import org.jetbrains.hexana.tests.watStringToBuffer
 import org.jetbrains.hexana.wasm.WasmModule
 import org.jetbrains.hexana.wasm.WasmParseSuccess
 import org.jetbrains.hexana.wasm.WasmParser
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -854,5 +856,42 @@ class WasmProposalDetectorTest {
             )
         """.trimIndent())
         assertFalse(WasmProposal.CustomDescriptors in proposals)
+    }
+
+    // ========================================================================
+    // Wide arithmetic (proposal). Fixtures are prebuilt by wasm-tools: the
+    // test-time wat2wasm backends for JS/wasmJs may not know the proposal.
+    // ========================================================================
+
+    private suspend fun detectProposalsInResource(resourcePath: String): Set<WasmProposal> {
+        val buffer = resourceAsByteBuffer(resourcePath)
+        val module = (WasmParser().parse(buffer.duplicate()) as WasmParseSuccess).wasmModule as WasmModule
+        return WasmProposalDetector.detect(module, buffer.duplicate())
+    }
+
+    @Test
+    fun `wide arithmetic detected`() = runTest {
+        val proposals = detectProposalsInResource("snippets/wide_arithmetic.wasm")
+        assertContains(proposals, WasmProposal.WideArithmetic)
+    }
+
+    @Test
+    fun `wide arithmetic not detected without the ops`() = runTest {
+        val proposals = detectProposalsInResource("snippets/wide_arithmetic_absent.wasm")
+        assertFalse(WasmProposal.WideArithmetic in proposals, "got: $proposals")
+    }
+
+    @Test
+    fun `wide arithmetic detected inside nested block`() = runTest {
+        val proposals = detectProposalsInResource("snippets/wide_arithmetic_nested.wasm")
+        assertContains(proposals, WasmProposal.WideArithmetic)
+    }
+
+    @Test
+    fun `WideArithmetic enum entry`() {
+        val entry = WasmProposal.WideArithmetic
+        assertEquals("wideArithmetic", entry.featureId)
+        assertEquals("proposal", entry.specVersion)
+        assertEquals("Wide arithmetic", entry.displayName)
     }
 }

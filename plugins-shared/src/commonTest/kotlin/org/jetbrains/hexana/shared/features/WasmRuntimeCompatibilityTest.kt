@@ -420,6 +420,36 @@ class WasmRuntimeCompatibilityTest {
         assertFalse(result.hasNoData)
     }
 
+    // --- wide arithmetic against the bundled features.json snapshot ---
+
+    /**
+     * The bundled snapshot records wide arithmetic as flag-gated in Chrome, landed in Wasmer 7.1 and
+     * absent from Wasm3. The row must resolve those cells, not fall back to "unknown".
+     */
+    @Test
+    fun `compatibility row for wide arithmetic`() {
+        val subject = WasmRuntimeCompatibility(
+            WasmFeatureCatalog.bundled,
+            RuntimeTargets(listOf(RuntimeTarget("Chrome"), RuntimeTarget("Wasmer", "7.0"), RuntimeTarget("Wasm3"))),
+        )
+        val result = subject.evaluate(WasmProposal.WideArithmetic)
+        assertTrue(assertNotNull(result.docUrl).contains("wide-arithmetic"), "doc url: ${result.docUrl}")
+        assertEquals("4", result.phase)
+
+        val byRuntime = result.statuses.associateBy { it.runtime }
+        val chrome = assertNotNull(byRuntime["Chrome"])
+        assertEquals(FeatureSupport.FlagRequired, chrome.support)
+        assertTrue(assertNotNull(chrome.note).contains("wide-arithmetic"), "chrome note: ${chrome.note}")
+
+        val wasmer = assertNotNull(byRuntime["Wasmer"])
+        assertEquals(FeatureSupport.Unsupported, wasmer.support)
+        assertEquals("7.1", wasmer.sinceVersion)
+
+        assertEquals(FeatureSupport.Unsupported, assertNotNull(byRuntime["Wasm3"]).support)
+        assertTrue(result.hasWarning)
+        assertTrue(subject.hasAnyWarning(listOf(WasmProposal.WideArithmetic)))
+    }
+
     private fun single(target: RuntimeTarget, proposal: WasmProposal): ProposalRuntimeStatus =
         compatibility(target).evaluate(proposal).statuses.single()
 }
