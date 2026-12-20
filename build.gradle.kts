@@ -284,6 +284,7 @@ val teamcityCoreTestTaskPaths = listOf(
 val teamcityVscodePluginTestTaskPaths = listOf(
     ":vscode-plugin:extension-lib:allTests",
     ":vscode-plugin:webview:allTests",
+    ":language-server:test",
 )
 
 val teamcityWebappTestTaskPaths = listOf(
@@ -365,6 +366,7 @@ val teamcityCiTestTaskOrder = listOf(
     ":plugins-shared:verifyBundledWasmFeaturesUpToDate",
     ":vscode-plugin:extension-lib:allTests",
     ":vscode-plugin:webview:allTests",
+    ":language-server:test",
     ":wasmParser:allTests",
     ":idea-plugin:test",
     ":mcp:core:build",
@@ -615,6 +617,7 @@ tasks.register("verifyTeamcityVscodePluginTestsCoverage") {
         val requiredTaskPaths = listOf(
             ":vscode-plugin:extension-lib:allTests",
             ":vscode-plugin:webview:allTests",
+            ":language-server:test",
         )
         verifyExactTaskPaths(
             "teamcityVscodePluginTests inventory",

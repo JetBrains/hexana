@@ -135,10 +135,11 @@ internal object TabProbeFixtures {
  * are a superset of the names `tableTabs` returns, and the advertised grouped names a superset of the names
  * `groupedTabs` returns, for the same provider and context. Over-advertising is allowed. Under-advertising loses the
  * tab on every host that resolves tabs only by name (IntelliJ), so it is allowed only as a known gap listed in
- * [KNOWN_GAPS].
+ * [KNOWN_GAPS]; the language server still shows such a tab through its remainder placeholder.
  *
  * Order consistency: for the names both lists contain, the probe lists them in `tableTabs` order (and the grouped
- * probe in `groupedTabs` order), so the probe order agrees with the in-process tab order.
+ * probe in `groupedTabs` order). The language server orders a remainder tab by the probe index of the advertised
+ * name before it, which matches the in-process order only under this rule.
  */
 class TabProbeCompletenessTest {
     private class Violation(val fixture: String, val provider: String, val kind: String, val missing: Set<String>) {
