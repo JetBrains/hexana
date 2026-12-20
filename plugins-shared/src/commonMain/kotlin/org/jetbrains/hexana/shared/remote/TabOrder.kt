@@ -18,7 +18,7 @@ class TabOrderKey(val priority: TabPriority, val providerIndex: Int, val indexIn
  */
 class OrderedTabs<T>(val normal: List<T>, val low: List<T>)
 
-/** The one ordering rule for table tabs, used by the language server. */
+/** The one ordering rule for table tabs, shared by `HexanaPanel`, the language server and the remote webview. */
 fun <T> orderTableTabs(entries: List<T>, key: (T) -> TabOrderKey): OrderedTabs<T> {
     // sortedWith is stable, so entries with equal keys keep their input order.
     val sorted = entries.sortedWith(
