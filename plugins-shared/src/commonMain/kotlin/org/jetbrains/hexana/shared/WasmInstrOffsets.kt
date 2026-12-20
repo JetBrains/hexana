@@ -3,7 +3,10 @@ package org.jetbrains.hexana.shared
 import org.jetbrains.hexana.wasm.opcodes.AtomicOpCode
 import org.jetbrains.hexana.wasm.opcodes.OpCode
 import org.jetbrains.hexana.wasm.opcodes.OpCodeWithOffset
+import org.jetbrains.hexana.wasm.opcodes.OpCodes
 import org.jetbrains.hexana.wasm.opcodes.VectorOpCode
+import org.jetbrains.hexana.wasm.opcodes.numeric.I32
+import org.jetbrains.hexana.wasm.opcodes.numeric.I64
 
 /**
  * One entry in a linearised instruction sequence used for backward offset deduction.
@@ -36,14 +39,27 @@ object WasmInstrOffsets {
      * the offset is already recorded on the opcode itself (value-carrying classes) or
      * cannot be known (prefixed singletons -- SIMD/atomics/GC).
      * A multi-byte prefixed op must either carry its offset (like the wide-arithmetic
-     * `I64.Add128` family) or be poisoned here with -1; otherwise it is assumed 1 byte.
+     * `I64.Add128` family), be poisoned here with -1, or be listed in
+     * [TWO_BYTE_PREFIXED_SINGLETONS]; otherwise it is assumed 1 byte.
      */
     fun singletonByteLen(op: OpCode): Int? {
         val recorded = (op as? OpCodeWithOffset)?.offset?.takeIf { it > 0 }
         if (recorded != null) return null
         if (op is VectorOpCode || op is AtomicOpCode) return -1 // poison: multi-byte, length unknown
+        if (op in TWO_BYTE_PREFIXED_SINGLETONS) return 2
         return 1
     }
+
+    /**
+     * Offset-less singletons encoded as a prefix byte (`0xFC` or `0xFB`) plus a one-byte
+     * LEB128 sub-opcode. A padded (non-minimal) sub-opcode is not supported.
+     */
+    private val TWO_BYTE_PREFIXED_SINGLETONS: Set<OpCode> = setOf(
+        I32.TruncSatF32S, I32.TruncSatF32U, I32.TruncSatF64S, I32.TruncSatF64U,
+        I64.TruncSatF32S, I64.TruncSatF32U, I64.TruncSatF64S, I64.TruncSatF64U,
+        OpCodes.GC.ArrayLength, OpCodes.GC.AnyConvertExtern, OpCodes.GC.ExternConvertAny,
+        OpCodes.GC.RefI31, OpCodes.GC.I31GetS, OpCodes.GC.I31GetU,
+    )
 
     /**
      * Backward pass assigning offsets to singletons; returns false when the result is

@@ -174,13 +174,7 @@ data class MemoryRecord(
 
 class Limits<T>(private val internal: WasmLimits<T>) {
     val addressType: String
-        get() {
-            when (internal.min) {
-                is Int -> return "i32"
-                is Long -> return "i64"
-                else -> throw IllegalStateException("Unknown address type")
-            }
-        }
+        get() = if (internal.is64) "i64" else "i32"
     val min: T
         get() = internal.min
     val max: T?

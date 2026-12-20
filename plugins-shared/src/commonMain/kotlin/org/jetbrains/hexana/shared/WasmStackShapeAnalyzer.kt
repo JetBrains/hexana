@@ -14,6 +14,8 @@ import org.jetbrains.hexana.wasm.opcodes.numeric.F32
 import org.jetbrains.hexana.wasm.opcodes.numeric.F64
 import org.jetbrains.hexana.wasm.opcodes.numeric.I32
 import org.jetbrains.hexana.wasm.opcodes.numeric.I64
+import org.jetbrains.hexana.wasm.opcodes.table.Element
+import org.jetbrains.hexana.wasm.opcodes.table.Table
 import org.jetbrains.hexana.wasm.sections.CodeEntryOffset
 import org.jetbrains.hexana.wasm.sections.StandardTypesParser
 import org.jetbrains.hexana.wasm.sections.WasmF32Type
@@ -25,6 +27,7 @@ import org.jetbrains.hexana.wasm.sections.WasmMemType
 import org.jetbrains.hexana.wasm.sections.WasmRecursiveTypeRecord
 import org.jetbrains.hexana.wasm.sections.WasmRefType
 import org.jetbrains.hexana.wasm.sections.WasmSectionFunctionTypeRecord
+import org.jetbrains.hexana.wasm.sections.WasmTableExternalType
 import org.jetbrains.hexana.wasm.sections.WasmTypeIndexExternalType
 import org.jetbrains.hexana.wasm.sections.WasmValueType
 import org.jetbrains.hexana.wasm.sections.WasmVecType
@@ -70,9 +73,10 @@ sealed class WasmStackShapeResult {
  * zero-operand opcodes are shared singletons without one, so offsets for
  * singletons are deduced backwards (each plain singleton is one byte) from
  * the next offset-bearing instruction, anchored at the function's closing
- * `end`. Modules using SIMD/atomic/GC singletons in the queried function make
- * the reconstruction bail rather than risk misaligned offsets, as does any
- * unsupported opcode ([WasmStackShapeResult.Unavailable] with the reason).
+ * `end`. SIMD and atomic singletons in the queried function poison offset
+ * deduction, so the reconstruction bails rather than risk misaligned offsets.
+ * GC instructions and any other unsupported opcode also make it bail
+ * ([WasmStackShapeResult.Unavailable] with the reason).
  */
 class WasmStackShapeAnalyzer private constructor(
     private val buffer: CommonByteBuffer,
@@ -84,6 +88,8 @@ class WasmStackShapeAnalyzer private constructor(
     private val funcNames: Map<Int, String>?,
     /** Per memory index (imports first, then definitions): true when the memory's address type is i64. */
     private val memory64: List<Boolean>,
+    /** Per table index (imports first, then definitions): true when the table's address type is i64. */
+    private val table64: List<Boolean>,
 ) {
 
     companion object {
@@ -112,6 +118,10 @@ class WasmStackShapeAnalyzer private constructor(
                 val importedMemory64 = imports.mapNotNull { (it.type as? WasmMemType)?.limits?.is64 }
                 val definedMemory64 = module.memorySection?.let { s -> with(s) { buf.duplicate().scan() } }.orEmpty()
                     .map { it.limits.is64 }
+                // Table index space: imported tables, then defined ones.
+                val importedTable64 = imports.mapNotNull { (it.type as? WasmTableExternalType)?.limits?.is64 }
+                val definedTable64 = module.tableSection?.let { s -> with(s) { buf.duplicate().scanTable() } }.orEmpty()
+                    .map { it.tableType.limits.is64 }
 
                 val defined = module.functionSection?.let { s -> with(s) { buf.duplicate().parseFunctions() } }.orEmpty()
                 val definedGlobals = module.globalSection?.let { s -> with(s) { buf.duplicate().scan() } }.orEmpty().map { it.type }
@@ -129,6 +139,7 @@ class WasmStackShapeAnalyzer private constructor(
                     globalTypes = importedGlobals + definedGlobals,
                     funcNames = names,
                     memory64 = importedMemory64 + definedMemory64,
+                    table64 = importedTable64 + definedTable64,
                 )
             } catch (_: Exception) {
                 null
@@ -442,6 +453,46 @@ class WasmStackShapeAnalyzer private constructor(
                 interp.pop()
                 applySignature(funcTypes.getOrNull(op.value0.toInt()), "return_call_indirect $at", at, interp, tail = true)
             }
+            is OpCodes.Memory.Copy, is OpCodes.Memory.Fill, is OpCodes.Memory.Init,
+            is Table.Fill, is Table.Copy, is Table.Init -> {
+                interp.pop(); interp.pop(); interp.pop()
+            }
+            is OpCodes.Memory.Data.Drop, is Element.Drop -> {}
+            is Table.Get -> {
+                interp.pop()
+                interp.push(Slot(ValKind.REF, "table.get $at"))
+            }
+            is Table.Set -> {
+                interp.pop(); interp.pop()
+            }
+            // table64: table.size / table.grow use the addressed table's address type (unknown index: i32).
+            is Table.Size -> interp.push(Slot(tableAddressKind(op.value), "table.size $at"))
+            is Table.Grow -> {
+                interp.pop(); interp.pop()
+                interp.push(Slot(tableAddressKind(op.value), "table.grow $at"))
+            }
+            is OpCodes.Ref.Null -> interp.push(Slot(ValKind.REF, "ref.null $at"))
+            is OpCodes.Ref.Func -> interp.push(Slot(ValKind.REF, "ref.func $at"))
+            OpCodes.Ref.IsNull -> {
+                interp.pop()
+                interp.push(Slot(ValKind.I32, "ref.is_null $at"))
+            }
+            OpCodes.Ref.Eq -> {
+                interp.pop(); interp.pop()
+                interp.push(Slot(ValKind.I32, "ref.eq $at"))
+            }
+            // The non-null reference stays on the stack as the same value, provenance kept.
+            OpCodes.Ref.AsNonNull, is OpCodes.Flow.BrOnNull -> interp.push(interp.pop())
+            is OpCodes.Flow.BrOnNonNull -> interp.pop()
+            is OpCodes.Flow.CallRef -> {
+                interp.pop() // function reference
+                applySignature(funcTypes.getOrNull(op.value.toInt()), "call_ref $at", at, interp, tail = false)
+            }
+            is OpCodes.Flow.ReturnCallRef -> {
+                interp.pop()
+                applySignature(funcTypes.getOrNull(op.value.toInt()), "return_call_ref $at", at, interp, tail = true)
+            }
+            is OpCodes.Flow.Trow, OpCodes.Flow.ThrowRef -> interp.ctrl.last().unreachable = true
             is OpCodes.Flow.Br -> interp.ctrl.last().unreachable = true
             is OpCodes.Flow.BrIf -> interp.pop()
             is OpCodes.Flow.BrTable -> {
@@ -491,6 +542,9 @@ class WasmStackShapeAnalyzer private constructor(
 
     private fun memoryAddressKind(memIdx: UInt): ValKind =
         if (memory64.getOrNull(memIdx.toInt()) == true) ValKind.I64 else ValKind.I32
+
+    private fun tableAddressKind(tableIdx: UInt): ValKind =
+        if (table64.getOrNull(tableIdx.toInt()) == true) ValKind.I64 else ValKind.I32
 
     private fun applyCall(funcIdx: Int, at: String, interp: Interp, tail: Boolean) {
         val name = funcNames?.get(funcIdx) ?: "func $funcIdx"
@@ -556,14 +610,6 @@ class WasmStackShapeAnalyzer private constructor(
             }
             kind != ValKind.UNKNOWN && name.startsWith("store") -> {
                 interp.pop(); interp.pop()
-            }
-            mnemonic == "memory.copy" || mnemonic == "memory.fill" || mnemonic == "memory.init" -> {
-                interp.pop(); interp.pop(); interp.pop()
-            }
-            mnemonic == "data.drop" || mnemonic == "elem.drop" -> {}
-            mnemonic == "ref.null" || mnemonic == "ref.func" -> result(ValKind.REF)
-            mnemonic == "ref.is_null" -> {
-                interp.pop(); result(ValKind.I32)
             }
             else -> throw UnsupportedBody("unsupported instruction '$mnemonic' $at")
         }

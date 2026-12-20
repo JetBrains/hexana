@@ -146,7 +146,7 @@ class ComponentTypeGraphQueryTest {
     @Test
     fun `maps all core external forms limits values references heaps and exports`() {
         val limits = listOf(
-            WasmOpenI32Limits(-1, true, 10), WasmFixedI32Limits(1, 2),
+            WasmOpenI32Limits(0xFFFF_FFFFL, true, 10), WasmFixedI32Limits(1, 2),
             WasmOpenI64Limits(Long.MAX_VALUE, true), WasmFixedI64Limits(3, 4, false, 12),
         )
         val heapTypes = listOf<WasmHeapType>(
@@ -272,7 +272,7 @@ class ComponentTypeGraphQueryTest {
     @Test
     fun `unsigned limits and page sizes retain high bits as JSON numbers`() {
         val graph = componentTypeGraph(listOf(ComponentInstanceType(listOf(WasmComponentCoreModuleType(listOf(
-            ComponentCoreModuleImportDeclaration(WasmImportRecord(0, 1, "p", "m32", WasmMemType(WasmFixedI32Limits(-1, Int.MAX_VALUE, pageSizeLog2 = Int.MIN_VALUE)))),
+            ComponentCoreModuleImportDeclaration(WasmImportRecord(0, 1, "p", "m32", WasmMemType(WasmFixedI32Limits(0xFFFF_FFFFL, Int.MAX_VALUE.toLong(), pageSizeLog2 = Int.MIN_VALUE)))),
             ComponentCoreModuleImportDeclaration(WasmImportRecord(1, 1, "p", "m64", WasmMemType(WasmFixedI64Limits(Long.MIN_VALUE, -1L, pageSizeLog2 = Int.MIN_VALUE)))),
         ))))))
         val limits = graph.nodes.filter { it.kind.name == "WASM_LIMITS" }.map { it.attributes }

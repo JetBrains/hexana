@@ -1,8 +1,13 @@
 package org.jetbrains.hexana.shared
 
+import org.jetbrains.hexana.wasm.opcodes.OpCodes
+import org.jetbrains.hexana.wasm.opcodes.VectorOpCode
+import org.jetbrains.hexana.wasm.opcodes.numeric.I32
+import org.jetbrains.hexana.wasm.opcodes.numeric.I64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -95,5 +100,42 @@ class WasmInstrOffsetsTest {
 
         val ok = WasmInstrOffsets.deduceOffsets(flat, entryEnd)
         assertFalse(ok, "deduceOffsets must return false for non-increasing offsets")
+    }
+
+    /**
+     * The saturating truncations (`0xFC 0x00..0x07`) and six GC instructions
+     * (`0xFB 0x0F`, `0xFB 0x1A..0x1E`) are offset-less singletons encoded as a
+     * prefix byte plus a one-byte sub-opcode, so each is two bytes long.
+     */
+    @Test
+    fun `multi-byte singletons are two bytes`() {
+        val twoByte = listOf(
+            "i32.trunc_sat_f32_s" to I32.TruncSatF32S,
+            "i32.trunc_sat_f32_u" to I32.TruncSatF32U,
+            "i32.trunc_sat_f64_s" to I32.TruncSatF64S,
+            "i32.trunc_sat_f64_u" to I32.TruncSatF64U,
+            "i64.trunc_sat_f32_s" to I64.TruncSatF32S,
+            "i64.trunc_sat_f32_u" to I64.TruncSatF32U,
+            "i64.trunc_sat_f64_s" to I64.TruncSatF64S,
+            "i64.trunc_sat_f64_u" to I64.TruncSatF64U,
+            "array.len" to OpCodes.GC.ArrayLength,
+            "any.convert_extern" to OpCodes.GC.AnyConvertExtern,
+            "extern.convert_any" to OpCodes.GC.ExternConvertAny,
+            "ref.i31" to OpCodes.GC.RefI31,
+            "i31.get_s" to OpCodes.GC.I31GetS,
+            "i31.get_u" to OpCodes.GC.I31GetU,
+        )
+        val wrong = twoByte.filter { (_, op) -> WasmInstrOffsets.singletonByteLen(op) != 2 }
+            .map { (name, op) -> "$name=${WasmInstrOffsets.singletonByteLen(op)}" }
+        assertEquals(emptyList(), wrong, "two-byte singletons with a wrong length")
+    }
+
+    @Test
+    fun `one-byte singletons, poisoned prefixes and recorded offsets keep their lengths`() {
+        assertEquals(1, WasmInstrOffsets.singletonByteLen(I32.Add), "i32.add")
+        assertEquals(1, WasmInstrOffsets.singletonByteLen(OpCodes.Ref.IsNull), "ref.is_null")
+        assertEquals(1, WasmInstrOffsets.singletonByteLen(OpCodes.ParametricInstructions.Nop), "nop")
+        assertEquals(-1, WasmInstrOffsets.singletonByteLen(object : VectorOpCode {}), "SIMD poisons offsets")
+        assertNull(WasmInstrOffsets.singletonByteLen(OpCodes.Flow.CallRef(0u, 0x20)), "recorded offset wins")
     }
 }

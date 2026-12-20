@@ -134,15 +134,15 @@ sealed class WasmLimits<T>(val kind: Byte, val min: T, val max: T?, val pageSize
 }
 
 /**
- * [min, infinite)
+ * [min, infinite) for a 32-bit address type. [min] is a u32 value held in a Long (0..4294967295).
  */
-class WasmOpenI32Limits(min: Int, val shared: Boolean = false, pageSizeLog2: Int? = null):
-    WasmLimits<Int>(0, min, null, pageSizeLog2)
+class WasmOpenI32Limits(min: Long, val shared: Boolean = false, pageSizeLog2: Int? = null):
+    WasmLimits<Long>(0, min, null, pageSizeLog2)
 /**
- * [min, max]
+ * [min, max] for a 32-bit address type. Both bounds are u32 values held in a Long (0..4294967295).
  */
-class WasmFixedI32Limits(min: Int, max: Int, val shared:Boolean = false, pageSizeLog2: Int? = null):
-    WasmLimits<Int>(1, min, max, pageSizeLog2) {
+class WasmFixedI32Limits(min: Long, max: Long, val shared:Boolean = false, pageSizeLog2: Int? = null):
+    WasmLimits<Long>(1, min, max, pageSizeLog2) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         val b = other as? WasmFixedI32Limits ?: return false
