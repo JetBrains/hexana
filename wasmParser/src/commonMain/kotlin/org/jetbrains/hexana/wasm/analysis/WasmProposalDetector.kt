@@ -19,7 +19,7 @@ import org.jetbrains.hexana.wasm.sections.*
  * - **Type records** in the types section (struct/array/rec types → GC, multi-value returns).
  * - **Opcodes** in code bodies (sign-extension, saturating truncation, tail call, typed function
  *   references, GC instructions, exception handling, SIMD, relaxed SIMD, atomics, bulk memory,
- *   reference types).
+ *   reference types, wide arithmetic).
  * - **Memory limits** (i64-indexed → memory64, shared flag → threads).
  * - **Import records** (mutable globals, tag imports, memory imports with i64/shared limits).
  * - **Section presence** (tag/exception section → exception handling, data count section → bulk memory).
@@ -374,6 +374,10 @@ object WasmProposalDetector {
             is I32.TruncSatF32S, is I32.TruncSatF32U, is I32.TruncSatF64S, is I32.TruncSatF64U,
             is I64.TruncSatF32S, is I64.TruncSatF32U, is I64.TruncSatF64S, is I64.TruncSatF64U ->
                 result.add(WasmProposal.NonTrappingFloatToInt)
+
+            // --- Wide arithmetic ---
+            is I64.Add128, is I64.Sub128, is I64.MulWideS, is I64.MulWideU ->
+                result.add(WasmProposal.WideArithmetic)
 
             // --- Tail call ---
             is OpCodes.Flow.ReturnCall, is OpCodes.Flow.ReturnCallIndirect ->

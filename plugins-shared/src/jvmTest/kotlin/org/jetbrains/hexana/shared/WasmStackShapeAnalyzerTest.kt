@@ -141,4 +141,48 @@ class WasmStackShapeAnalyzerTest {
     @Test fun `rust increment before add`() {
         assertEquals(listOf("local 2", "const 1"), provenances(memvarsAnalyzer().stackAt(0x150)))
     }
+
+    // ── wide arithmetic: [i64 x4] -> [lo hi] and [i64 x2] -> [lo hi], hi on top ──
+    //
+    // Offsets: see WideArithmeticFixture (wasmParser snippets/wide_arithmetic.wat).
+
+    private fun wideAnalyzer(): WasmStackShapeAnalyzer =
+        assertNotNull(WasmStackShapeAnalyzer.create(WideArithmeticFixture.BYTES.toCommonByteBuffer()), "fixture must index")
+
+    private fun assertWidePair(mnemonic: String, low: WasmSymbolicStackSlot, high: WasmSymbolicStackSlot) {
+        assertEquals(listOf("i64", "i64"), listOf(low.type, high.type))
+        assertTrue(low.provenance.startsWith(mnemonic) && low.provenance.endsWith("(low)"), "low: ${low.provenance}")
+        assertTrue(high.provenance.startsWith(mnemonic) && high.provenance.endsWith("(high)"), "high: ${high.provenance}")
+    }
+
+    @Test fun `stack before add128 holds its four operands`() {
+        val slots = okSlots(wideAnalyzer().stackAt(WideArithmeticFixture.ADD128_AT))
+        assertEquals(listOf("local 0", "local 1", "local 1", "local 0"), slots.map { it.provenance })
+        assertEquals(List(4) { "i64" }, slots.map { it.type })
+    }
+
+    @Test fun `stack shape after add128 is low then high`() {
+        // depth 4 - 4 + 2
+        val slots = okSlots(wideAnalyzer().stackAt(WideArithmeticFixture.ADD_AFTER_ADD128_AT))
+        assertEquals(2, slots.size, "slots: $slots")
+        assertWidePair("i64.add128", slots[0], slots[1])
+    }
+
+    @Test fun `stack shape after sub128 and mul_wide_s`() {
+        val beforeMul = okSlots(wideAnalyzer().stackAt(WideArithmeticFixture.MUL_WIDE_S_AT))
+        assertEquals(2, beforeMul.size, "slots: $beforeMul")
+        assertWidePair("i64.sub128", beforeMul[0], beforeMul[1])
+
+        // depth 2 - 2 + 2
+        val afterMul = okSlots(wideAnalyzer().stackAt(WideArithmeticFixture.MUL_WIDE_U_AT))
+        assertEquals(2, afterMul.size, "slots: $afterMul")
+        assertWidePair("i64.mul_wide_s", afterMul[0], afterMul[1])
+    }
+
+    @Test fun `stack after mul_wide_u and the const that follows it`() {
+        val slots = okSlots(wideAnalyzer().stackAt(WideArithmeticFixture.ADD_AFTER_CONST_AT))
+        assertEquals(3, slots.size, "slots: $slots")
+        assertWidePair("i64.mul_wide_u", slots[0], slots[1])
+        assertEquals("const 42", slots[2].provenance)
+    }
 }

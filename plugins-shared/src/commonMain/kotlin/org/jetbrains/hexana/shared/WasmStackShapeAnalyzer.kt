@@ -457,8 +457,21 @@ class WasmStackShapeAnalyzer private constructor(
                 interp.pop()
                 interp.push(Slot(kindOf(op.value.firstOrNull()), "select $at"))
             }
+            is I64.Add128, is I64.Sub128 -> applyWide(op, popCount = 4, at, interp)
+            is I64.MulWideS, is I64.MulWideU -> applyWide(op, popCount = 2, at, interp)
             else -> stepByMnemonic(op, at, interp)
         }
+    }
+
+    /**
+     * Wide-arithmetic ops pop [popCount] i64 operands and push two i64 results, low half
+     * first, so the high half ends on top of the stack.
+     */
+    private fun applyWide(op: OpCode, popCount: Int, at: String, interp: Interp) {
+        val mnemonic = watFor(op, trivialSymbols)
+        repeat(popCount) { interp.pop() }
+        interp.push(Slot(ValKind.I64, "$mnemonic $at (low)"))
+        interp.push(Slot(ValKind.I64, "$mnemonic $at (high)"))
     }
 
     private fun applyCall(funcIdx: Int, at: String, interp: Interp, tail: Boolean) {

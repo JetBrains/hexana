@@ -77,6 +77,12 @@ fun watFor(op: OpCode, symbols: WatSymbolNames? = null): String {
         // -- Numeric: i64 ---------------------------------------------------
         is I64.Const -> "i64.const ${op.value}"
 
+        // -- Wide arithmetic (proposal; offset-carrying classes, not in NUMERIC_MNEMONICS) --
+        is I64.Add128 -> "i64.add128"
+        is I64.Sub128 -> "i64.sub128"
+        is I64.MulWideS -> "i64.mul_wide_s"
+        is I64.MulWideU -> "i64.mul_wide_u"
+
         // -- Numeric: f32 / f64 (constants format with a decimal point) -----
         is F32.Const -> "f32.const ${formatFloat(op.value)}"
         is F64.Const -> "f64.const ${formatDouble(op.value)}"

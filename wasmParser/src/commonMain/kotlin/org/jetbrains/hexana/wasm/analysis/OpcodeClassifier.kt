@@ -212,6 +212,8 @@ fun classifyOpcode(opcode: OpCode): OpcodeCategory = when (opcode) {
     I64.TruncSatF32U -> OpcodeCategory.Arithmetic
     I64.TruncSatF64S -> OpcodeCategory.Arithmetic
     I64.TruncSatF64U -> OpcodeCategory.Arithmetic
+    // Wide-arithmetic proposal: offset-carrying classes, so match by type.
+    is I64.Add128, is I64.Sub128, is I64.MulWideS, is I64.MulWideU -> OpcodeCategory.Arithmetic
 
     // --- Arithmetic: remaining F32 opcodes ---
     is F32.Const -> OpcodeCategory.Arithmetic

@@ -19,7 +19,7 @@ package org.jetbrains.hexana.wasm.analysis
  * inventory in `FinishedProposalsInstructionTest`):
  * - `compactImportSection`, `typeImports`, `sharedEverythingThreads` — their encodings hit
  *   the `error("unknown ...")` paths in the import and type parsers.
- * - `stackSwitching`, `wideArithmetic`, `halfPrecision`, `stringref` — need opcode families
+ * - `stackSwitching`, `halfPrecision`, `stringref` — need opcode families
  *   the parser does not decode yet.
  * - `bigInt`, `jspi`, `esmIntegration`, `customAnnotationSyntaxInTheTextFormat` — JS-API or
  *   text-format only, with no binary encoding at all.
@@ -108,4 +108,7 @@ enum class WasmProposal(
 
     /** Custom page sizes: a memory whose limits carry an explicit page-size-log2 field. */
     CustomPageSizes("Custom page sizes", "proposal", "customPageSizes"),
+
+    /** Wide arithmetic: i64.add128, i64.sub128, i64.mul_wide_s, i64.mul_wide_u (`0xFC 19..22`). */
+    WideArithmetic("Wide arithmetic", "proposal", "wideArithmetic"),
 }

@@ -8,6 +8,7 @@ import org.jetbrains.hexana.wasm.opcodes.numeric.I64
 import org.jetbrains.hexana.wasm.sections.WasmI32Type
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * Smoke-tests that [watFor] produces correct WAT mnemonics for representative
@@ -92,5 +93,13 @@ class WatMnemonicsTest {
             code = emptyList(),
         )
         assertEquals("try_table (catch 0 1) (catch_all 2)", watFor(op))
+    }
+
+    /** Wide-arithmetic proposal (`0xFC 19..22`): offset-carrying classes, rendered with the spec names. */
+    @Test
+    fun watForRendersWideArithmeticSpecNames() {
+        val rendered = listOf(I64.Add128(5), I64.Sub128(7), I64.MulWideS(9), I64.MulWideU(11)).map { watFor(it) }
+        assertEquals(listOf("i64.add128", "i64.sub128", "i64.mul_wide_s", "i64.mul_wide_u"), rendered)
+        assertFalse(rendered.any { "(;" in it }, "placeholder rendering: $rendered")
     }
 }

@@ -45,6 +45,10 @@ fun CommonByteBuffer.consumeFCBasedOpCode(offset: Int, code: UInt): OpCode {
         Table.Size.code -> Table.Size(getULEB128().toUInt(), offset)
         Table.Fill.code -> Table.Fill(getULEB128().toUInt(), offset)
         Element.Drop.code -> Element.Drop(getULEB128().toUInt(), offset)
+        I64.Add128.code -> I64.Add128(offset)
+        I64.Sub128.code -> I64.Sub128(offset)
+        I64.MulWideS.code -> I64.MulWideS(offset)
+        I64.MulWideU.code -> I64.MulWideU(offset)
         else -> throw UnsupportedOpsException(code, offset)
     }
 }
