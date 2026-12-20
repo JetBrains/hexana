@@ -64,6 +64,19 @@ fun BinaryEditorApp() {
     var createdProviderId by remember { mutableStateOf<String?>(null) }
     // Row the host asked to select, e.g. for "Reveal in DEX" from an APK's editor.
     var tableRowSelection by remember { mutableStateOf<TableRowSelectionRequest?>(null) }
+    // Set with the setting on, when this file opened in the built-in viewer instead of the language server.
+    var languageServerFallback by remember { mutableStateOf<String?>(null) }
+    // Whether the host asked for `editor-timing` messages from the built-in viewer.
+    var builtInEditorTiming by remember { mutableStateOf(false) }
+
+    // A document served by the Hexana language server: the host sends `remote-*` messages instead of the bytes.
+    // `load-wasm` (the user chose the built-in viewer) switches back to the in-memory path in place.
+    var remoteMode by remember { mutableStateOf(false) }
+    var remoteLoadGeneration by remember { mutableStateOf(0) }
+    val remoteScope = rememberCoroutineScope()
+    val remoteState = remember { RemoteEditorState(remoteScope, post = ::postMessageToHost) }
+    val remoteRequests = remember { RemoteRequestTracker(post = ::postRemoteRequestToHost) }
+    val remoteClient = remember { VscodeRemoteClient(remoteRequests) }
 
     // Global arrow-key handler for panel-table rows.  VSCode webviews
     // intercept keydown events before they reach focused DOM elements, so
@@ -85,8 +98,35 @@ fun BinaryEditorApp() {
         val host = LocalHost.current
 
         VscodeMessageListener { message ->
+            val remote = message.remote
+            if (remote != null) {
+                when (remote) {
+                    is RemoteHostEvent.Response -> remoteRequests.onResponse(remote)
+                    else -> {
+                        remoteMode = true
+                        when (remote) {
+                            is RemoteHostEvent.Loaded -> remoteLoadGeneration++
+                            // The old document's answers will never come; its views are replaced.
+                            is RemoteHostEvent.DocumentChanged ->
+                                remoteRequests.failAll("fileChanged", "the file changed on disk")
+                            is RemoteHostEvent.ServerStopped ->
+                                remoteRequests.failAll("serverStopped", "the Hexana language server stopped")
+                            else -> Unit
+                        }
+                        remoteState.onEvent(remote)
+                    }
+                }
+                return@VscodeMessageListener
+            }
             when (message.type) {
                 "load-wasm" -> {
+                    if (remoteMode) {
+                        remoteMode = false
+                        remoteRequests.failAll("closed", "the editor switched to the built-in viewer")
+                        remoteState.onBuiltInLoaded()
+                    }
+                    languageServerFallback = message.languageServerFallback
+                    builtInEditorTiming = message.editorTiming
                     fileName = message.fileName
                     filePath = message.filePath
                     wasmBytes = message.data
@@ -225,6 +265,17 @@ fun BinaryEditorApp() {
                     }
                 }
             }
+        }
+
+        if (remoteMode) {
+            RemoteEditorScreen(
+                state = remoteState,
+                client = remoteClient,
+                loadGeneration = remoteLoadGeneration,
+                onFirstContentShown = { postEditorTimingToHost("first-content", fileNameOf(remoteState)) },
+                onFirstTableShown = { postEditorTimingToHost("first-table", fileNameOf(remoteState)) },
+            )
+            return@CompositionLocalProvider
         }
 
         if (expiredMessage != null) {
@@ -468,6 +519,15 @@ fun BinaryEditorApp() {
                 scriptStructureRanges = shown.bindings.ranges,
                 openFileAssociationsRequest = openFileAssociationsRequest,
                 tableRowSelection = tableRowSelection,
+                modeBadge = languageServerFallback?.let { reason -> ToolbarModeBadge("Built-in viewer", reason, muted = true) },
+                // The tabs of this path are built in the same composition as the first hex rows, so both
+                // measurement points are the same moment.
+                onFirstContentShown = {
+                    if (builtInEditorTiming) {
+                        postEditorTimingToHost("first-content", fileName)
+                        postEditorTimingToHost("first-table", fileName)
+                    }
+                },
             )
         }
     }
@@ -483,6 +543,9 @@ private class ShownEditor(
     val failure: String?,
     val bindings: BrowserProviderBindings,
 )
+
+/** The file a remote document's editor shows, for the timing messages. */
+private fun fileNameOf(state: RemoteEditorState): String = (state.screen as? RemoteScreen.Live)?.fileName ?: ""
 
 /** The entries of [directory], or null when the host cannot list it. */
 private suspend fun listDirectoryOrNull(host: Host, directory: String): List<HostDirectoryEntry>? = try {

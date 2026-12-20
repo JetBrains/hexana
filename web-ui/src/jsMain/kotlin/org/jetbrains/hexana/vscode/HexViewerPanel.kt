@@ -4,6 +4,7 @@ import org.jetbrains.hexana.shared.RowSelectionData
 import androidx.compose.runtime.*
 import kotlinx.browser.document
 import kotlinx.browser.window
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.web.attributes.InputType
 import org.jetbrains.compose.web.css.*
 import org.jetbrains.compose.web.dom.*
@@ -435,6 +436,10 @@ fun HexViewerPanel(
     structureRanges: List<StructureRange> = emptyList(),
     onTabChangeRequest: ((String) -> Unit)? = null,
     onSearchFile: ((pattern: ByteArray, from: Long, reverse: Boolean) -> Promise<Long>)? = null,
+    /** The offset whose row is scrolled to the top when the view first shows, e.g. the place kept across a reopen. */
+    initialTopOffset: Long = 0L,
+    /** Called with the offset of the top row whenever it changes; `null` reports nothing. */
+    onTopOffsetChange: ((Long) -> Unit)? = null,
 ) {
     val totalBytes = bytes.size
     val totalRows = (totalBytes + BYTES_PER_ROW - 1) / BYTES_PER_ROW
@@ -517,6 +522,16 @@ fun HexViewerPanel(
         val matchStart = hexSearchState.currentMatchStart
         if (matchStart < 0) return@LaunchedEffect
         scroller.ensureRowVisible(matchStart / BYTES_PER_ROW)
+    }
+
+    LaunchedEffect(Unit) {
+        if (initialTopOffset <= 0) return@LaunchedEffect
+        // One frame later, so the scroll container is mounted and sized.
+        delay(16)
+        scroller.scrollToRow(initialTopOffset / BYTES_PER_ROW)
+    }
+    if (onTopOffsetChange != null) {
+        LaunchedEffect(scroller.topRow) { onTopOffsetChange(scroller.topRow * BYTES_PER_ROW) }
     }
 
     // Selections made elsewhere (tables, tabs) scroll their first byte into view.

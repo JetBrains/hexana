@@ -110,6 +110,8 @@ fun EditorToolbar(
     editingDisabledNotice: String? = null,
     /** What the tabs cover of the [fileSize]-byte file; marks the size with what was parsed when it is a prefix. */
     parseCoverage: ParseCoverage? = null,
+    /** Which path opened the file (`Language server`, `Built-in viewer`), shown before "Editing disabled". */
+    modeBadge: ToolbarModeBadge? = null,
 ) {
     val isSubmodule = parentFileName != null || isSubmoduleFileName(fileName)
 
@@ -338,6 +340,10 @@ fun EditorToolbar(
                 ),
                 choice = parserChoice,
             )
+
+            if (modeBadge != null) {
+                ModeBadge(modeBadge)
+            }
 
             if (editingDisabledNotice != null) {
                 EditingDisabledBadge(editingDisabledNotice)
@@ -704,6 +710,32 @@ private fun EditingDisabledBadge(notice: String) {
     }) {
         Span({ style { property("margin-right", "4px") } }) { Text("\u26A0") }
         Text("Editing disabled")
+    }
+}
+
+/**
+ * A toolbar badge naming the path that opened the file, with [tooltip] saying why. [muted] dims it, for the
+ * built-in viewer shown although the language server is enabled.
+ */
+class ToolbarModeBadge(val text: String, val tooltip: String, val muted: Boolean = false)
+
+/** [badge] in the shape of the "Editing disabled" badge, in neutral badge colours. */
+@Composable
+private fun ModeBadge(badge: ToolbarModeBadge) {
+    Span({
+        classes("hexana-mode-badge")
+        attr("title", badge.tooltip)
+        style {
+            property("padding", "2px 8px")
+            property("border-radius", "4px")
+            property("font-size", "11px")
+            property("white-space", "nowrap")
+            property("background", "var(--vscode-badge-background, #4D4D4D)")
+            property("color", "var(--vscode-badge-foreground, #FFFFFF)")
+            if (badge.muted) property("opacity", "0.7")
+        }
+    }) {
+        Text(badge.text)
     }
 }
 

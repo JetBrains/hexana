@@ -714,7 +714,7 @@ private fun hex(value: Int): String = value.toString(16).padStart(2, '0').upperc
 private fun offsetText(offset: Long): String = offset.toString(16).padStart(8, '0').uppercase()
 
 /** `1234567` → `1,234,567`, without `String.format`, which JS lacks. */
-private fun formatCount(value: Long): String = value.toString().reversed().chunked(3).joinToString(",").reversed()
+internal fun formatCount(value: Long): String = value.toString().reversed().chunked(3).joinToString(",").reversed()
 
 private const val SPINNER_CLASS = "hexana-diff-spinner"
 

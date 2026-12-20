@@ -4,6 +4,7 @@ import org.jetbrains.hexana.shared.blazor.BlazorBundle
 import org.jetbrains.hexana.shared.blazor.MonoAotReport
 import androidx.compose.runtime.*
 import kotlinx.browser.window
+import org.jetbrains.compose.web.attributes.AttrsScope
 import org.jetbrains.compose.web.css.*
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.Span
@@ -38,6 +39,9 @@ import org.jetbrains.hexana.shared.TabPriority
 import org.jetbrains.hexana.shared.TableTabsProviderRegistry
 import org.jetbrains.hexana.shared.withDexRevealInSmali
 import org.jetbrains.hexana.wasm.components.fullName
+import org.jetbrains.hexana.shared.remote.TabOrderKey
+import org.jetbrains.hexana.shared.remote.orderTableTabs
+import org.w3c.dom.HTMLDivElement
 import org.w3c.dom.HTMLElement
 import org.w3c.dom.events.Event
 
@@ -66,8 +70,38 @@ class PanelTab(
      * "Header" but identified as `user:Header`, so it cannot collide with a built-in tab.
      */
     val id: String = label,
+    /**
+     * A status item rather than a tab (a remote document's `Preparing tabs…`): drawn muted with `role="status"`,
+     * never made the active tab by a click. With [onStatusActivate] it is a focusable link (`⚠ Tabs unavailable ·
+     * Retry`) that a click, Enter or Space activates.
+     */
+    val statusItem: Boolean = false,
+    val onStatusActivate: (() -> Unit)? = null,
     val content: @Composable (HexSelectionState) -> Unit,
 )
+
+/** The attributes and handlers of a [PanelTab.statusItem] entry of a tab bar. */
+private fun AttrsScope<HTMLDivElement>.statusItemAttrs(tab: PanelTab) {
+    attr("role", "status")
+    val activate = tab.onStatusActivate
+    if (activate != null) {
+        tabIndex(0)
+        onKeyDown { event ->
+            if (event.key == "Enter" || event.key == " ") {
+                event.preventDefault()
+                activate()
+            }
+        }
+    }
+    onClick { activate?.invoke() }
+}
+
+/**
+ * Whether the panel draws its tab strip. A lone ordinary tab needs none; a lone status item (`Preparing tabs…`,
+ * `Tabs unavailable · Retry`) does, because the strip is where it lives.
+ */
+internal fun showsTabList(tabs: List<PanelTab>, hasScriptTabs: Boolean): Boolean =
+    tabs.size > 1 || hasScriptTabs || tabs.any { it.statusItem }
 
 @Composable
 fun HexanaPanel(
@@ -133,6 +167,11 @@ fun HexanaPanel(
     onToggleDock: (() -> Unit)? = null,
     /** The width a drag of the divider on the left of a right-docked panel asks for. */
     onResizeWidth: ((newWidthPx: Double) -> Unit)? = null,
+    /**
+     * Whether the table tabs of [TableTabsProviderRegistry] are built from [provider]. `false` when the tabs were
+     * computed elsewhere and arrive in [extraTabs] (a document served by the Hexana language server).
+     */
+    includeProviderTabs: Boolean = true,
 ) {
     val host = LocalHost.current
     val pendingRun = rememberPendingRunState()
@@ -197,9 +236,10 @@ fun HexanaPanel(
             val enricher = provider.getTabsEnricher(host)
             val zipProvider = provider as? ZipBinaryProvider
             val tarProvider = provider as? TarBinaryProvider
-            data class TabEntry(val tab: PanelTab, val priority: TabPriority, val providerIndex: Int)
+            data class TabEntry(val tab: PanelTab, val priority: TabPriority, val providerIndex: Int, val indexInProvider: Int)
             val tabEntries = mutableListOf<TabEntry>()
-            for ((providerIndex, p) in TableTabsProviderRegistry.providers.withIndex()) {
+            val registryProviders = if (includeProviderTabs) TableTabsProviderRegistry.providers else emptyList()
+            for ((providerIndex, p) in registryProviders.withIndex()) {
                 val tabsContext = TableTabsContext(
                     fileName = fileName,
                     runtimeCompatibility = runtimeCompatibility,
@@ -213,7 +253,7 @@ fun HexanaPanel(
                     },
                 )
                 val enriched = enricher(p.tableTabs(provider, tabsContext), fileName, pendingRun)
-                for (d in enriched) {
+                for ((indexInProvider, d) in enriched.withIndex()) {
                     val desc = if (d.name == "Entries" && zipProvider != null) {
                         enrichZipEntriesTab(d, zipProvider.displayEntries, host)
                     } else if (d.name == "Entries" && tarProvider != null) {
@@ -232,9 +272,10 @@ fun HexanaPanel(
                         PanelTab(desc.name) { sel -> TableTabContent(desc, sel) },
                         desc.priority,
                         providerIndex,
+                        indexInProvider,
                     )
                 }
-                for (grouped in p.groupedTabs(provider)) {
+                for ((groupIndex, grouped) in p.groupedTabs(provider).withIndex()) {
                     val inner = grouped.innerTabs
                     val panelTab: PanelTab? = when {
                         inner.isEmpty() && grouped.emptyMessage == null -> null
@@ -251,12 +292,13 @@ fun HexanaPanel(
                         }
                     }
                     if (panelTab != null) {
-                        tabEntries += TabEntry(panelTab, grouped.priority, providerIndex)
+                        tabEntries += TabEntry(panelTab, grouped.priority, providerIndex, enriched.size + groupIndex)
                     }
                 }
             }
-            tabEntries.sortWith(compareBy<TabEntry> { it.priority }.thenBy { it.providerIndex })
-            val (lowEntries, normalEntries) = tabEntries.partition { it.priority == TabPriority.Low }
+            val ordered = orderTableTabs(tabEntries) { TabOrderKey(it.priority, it.providerIndex, it.indexInProvider) }
+            val lowEntries = ordered.low
+            val normalEntries = ordered.normal
             addAll(normalEntries.map { it.tab })
 
             // Every class across the APK's DEX files, read only once the tab is opened.
@@ -360,7 +402,7 @@ fun HexanaPanel(
     val needsReset = tabs.none { it.id == activeTab } && tabs.isNotEmpty()
     if (needsReset) {
         SideEffect {
-            onActiveTabChange(tabs.first().id)
+            onActiveTabChange((tabs.firstOrNull { !it.statusItem } ?: tabs.first()).id)
         }
     }
 
@@ -458,7 +500,7 @@ fun HexanaPanel(
     // Panel layout
     // -----------------------------------------------------------------------
     val tabsEmpty = tabs.isEmpty()
-    val showTabList = tabs.size > 1 || scriptTabs.isNotEmpty()
+    val showTabList = showsTabList(tabs, hasScriptTabs = scriptTabs.isNotEmpty())
     val closeScriptTab: (String) -> Unit = { label ->
         val st = scriptTabs.find {
             it.path.substringAfterLast('/').substringAfterLast('\\') == label
@@ -778,10 +820,15 @@ private fun ScrollableTabBar(
                             property("align-items", "center")
                             property("gap", "4px")
                         }
+                        if (tab.statusItem) property("opacity", "0.7")
                     }
-                    onClick {
-                        onActiveTabChange(tab.id)
-                        host.tabSelected(tab.label)
+                    if (tab.statusItem) {
+                        statusItemAttrs(tab)
+                    } else {
+                        onClick {
+                            onActiveTabChange(tab.id)
+                            host.tabSelected(tab.label)
+                        }
                     }
                 }) {
                     Text(tab.label)
@@ -968,10 +1015,15 @@ private fun VerticalTabList(
                     property("border-right", if (isActive) "2px solid var(--vscode-focusBorder, #007FD4)" else "2px solid transparent")
                     property("color", if (isActive) "var(--hexana-fg)" else "var(--vscode-tab-inactiveForeground, rgba(255,255,255,0.5))")
                     property("background", if (isActive) "var(--hexana-tab-active-bg, rgba(255,255,255,0.06))" else "transparent")
+                    if (tab.statusItem) property("opacity", "0.7")
                 }
-                onClick {
-                    onActiveTabChange(tab.id)
-                    host.tabSelected(tab.label)
+                if (tab.statusItem) {
+                    statusItemAttrs(tab)
+                } else {
+                    onClick {
+                        onActiveTabChange(tab.id)
+                        host.tabSelected(tab.label)
+                    }
                 }
             }) {
                 Span({
