@@ -4,8 +4,9 @@ Read the root `AGENTS.md` first, then this file.
 
 ## What This Module Contains
 
-The Hexana language server: a JVM application (`org.jetbrains.hexana.lsp.MainKt --stdio`). It maps the file it is
-asked to open, builds the provider with the shared `createBinaryProvider`, and serves bytes, structure and table tabs.
+The Hexana language server: a JVM application (`org.jetbrains.hexana.lsp.MainKt --stdio`) that the VS Code extension
+starts when `hexana.languageServer.enabled` is on. It maps the file the user opened, builds the provider with the
+shared `createBinaryProvider`, and serves the webview through the extension host.
 
 - `jsonrpc/`: LSP base-protocol framing (`LspFraming`, `LspFrameReader`) and `JsonRpcEndpoint` (serialized writer,
   request id to job, `$/cancelRequest`, exactly one reply per request).
@@ -52,7 +53,7 @@ asked to open, builds the provider with the shared `createBinaryProvider`, and s
 - `failStructure`: the parse gate fails with the message `test hook`; tabs keep resolving.
 
 A failure hook throws inside the computation, so it takes the same error path as a real fault. This is a documented
-test-only surface for tests that cannot inject providers. The `stat` bypass of the truncation test
+test-only surface for the VS Code UI checks, which cannot inject providers. The `stat` bypass of the truncation test
 is the constructor parameter `ServerConfig.checkFileOnEachRequest`, not a hook.
 
 ## Placeholders

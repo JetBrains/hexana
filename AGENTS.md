@@ -48,7 +48,7 @@ All agents — the main session and every subagent it dispatches — MUST treat 
 - `mcp/vscode-server/`: thin VS Code-facing MCP server distribution that launches the standalone runtime as a separate
   process for the VS Code extension.
 - `mcp/packaging/`: thin wrapper layouts that point at the standalone runtime from `mcp/server/`.
-- `language-server/`: JVM (Java 22+) Hexana language server: LSP base protocol over stdio
+- `language-server/`: JVM (Java 22+) Hexana language server for the VS Code extension: LSP base protocol over stdio
   plus `hexana/*` requests; maps the opened file and serves bytes, structure and table tabs from the shared providers.
 - `cli/packaging/`: owns the public CLI downloads release bundle, immutable per-version ledger, and releases index
   from already verified native CLI ZIP artifacts; it does not build or mutate CLI application layouts.
