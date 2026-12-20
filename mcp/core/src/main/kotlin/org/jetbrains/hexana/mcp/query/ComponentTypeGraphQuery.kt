@@ -185,6 +185,16 @@ private fun ComponentDefValueType.valueSpec(): GraphSpec = when (this) {
     is ComponentBorrowType -> GraphSpec(ComponentTypeNodeKind.BORROW, ComponentTypeNodeAttributes(typeIndex = idx.u()))
     is ComponentStreamType -> GraphSpec(ComponentTypeNodeKind.STREAM, children = { stream?.let { graphChildren(child("value", 0) { it.spec() }) } ?: emptySequence() })
     is ComponentFutureType -> GraphSpec(ComponentTypeNodeKind.FUTURE, children = { future?.let { graphChildren(child("value", 0) { it.spec() }) } ?: emptySequence() })
+    is ComponentMapType -> GraphSpec(ComponentTypeNodeKind.MAP, children = {
+        graphChildren(child("key", 0) { key.spec() }, child("value", 0) { value.spec() })
+    })
+    is ComponentUnionType -> GraphSpec(ComponentTypeNodeKind.UNION, children = {
+        graphChildren("case", cases) { c ->
+            GraphSpec(ComponentTypeNodeKind.CASE, ComponentTypeNodeAttributes(name = c.label)) {
+                graphChildren(child("value", 0) { c.value.spec() })
+            }
+        }
+    })
     is ComponentValueType -> spec()
     is ComponentResourceType -> resourceSpec()
 }
@@ -251,7 +261,7 @@ private fun ComponentCoreModuleDeclaration.spec(): GraphSpec = when (this) {
     is ComponentCoreModuleImportDeclaration -> GraphSpec(ComponentTypeNodeKind.CORE_IMPORT_DECLARATION, ComponentTypeNodeAttributes(offsetBytes = i.offset.i(), sizeBytes = i.size.i(), prefix = i.prefix, name = i.name)) { graphChildren(child("external_type", 0) { i.type.specExternal() }) }
     is ComponentCoreModuleTypeDeclaration -> GraphSpec(ComponentTypeNodeKind.CORE_TYPE_DECLARATION, children = { graphChildren(child("type", 0) { t.specCore() }) })
     is ComponentCoreModuleAliasDeclaration -> GraphSpec(ComponentTypeNodeKind.CORE_ALIAS_DECLARATION, ComponentTypeNodeAttributes(coreSort = a.componentCoreSort.label())) { graphChildren(child("target", 0) { a.aliasCoreTarget.spec() }) }
-    is ComponentCoreModuleExportDeclaration -> GraphSpec(ComponentTypeNodeKind.CORE_EXPORT_DECLARATION, ComponentTypeNodeAttributes(offsetBytes = e.offset.i(), sizeBytes = e.size.i(), name = e.name, index = e.exportIndex(), externType = e.externType.toUByte().toInt()))
+    is ComponentCoreModuleExportDeclaration -> GraphSpec(ComponentTypeNodeKind.CORE_EXPORT_DECLARATION, ComponentTypeNodeAttributes(offsetBytes = offset.i(), sizeBytes = size.i(), name = name)) { graphChildren(child("external_type", 0) { type.specExternal() }) }
 }
 private fun WasmTypeRecord.specWasmType(): GraphSpec = when (this) {
     is WasmRecursiveTypeRecord -> GraphSpec(ComponentTypeNodeKind.WASM_RECURSIVE_TYPE, ComponentTypeNodeAttributes(offsetBytes = offset.i(), sizeBytes = size.i()), { graphChildren("type", entries) { it.specWasmType() } })
@@ -301,15 +311,10 @@ private fun ComponentPrimitiveType.primitiveName() = when (this) { ComponentPrim
 private fun ComponentPrimitiveType.primitiveKind() = when (primitiveName()) { "bool" -> ComponentTypeNodeKind.BOOL; "s8" -> ComponentTypeNodeKind.S8; "u8" -> ComponentTypeNodeKind.U8; "s16" -> ComponentTypeNodeKind.S16; "u16" -> ComponentTypeNodeKind.U16; "s32" -> ComponentTypeNodeKind.S32; "u32" -> ComponentTypeNodeKind.U32; "s64" -> ComponentTypeNodeKind.S64; "u64" -> ComponentTypeNodeKind.U64; "f32" -> ComponentTypeNodeKind.F32; "f64" -> ComponentTypeNodeKind.F64; "char" -> ComponentTypeNodeKind.CHAR; "string" -> ComponentTypeNodeKind.STRING; else -> ComponentTypeNodeKind.ERROR_CONTEXT }
 private fun ComponentSort.label() = when (this) { ComponentSort.Func -> "func"; ComponentSort.Value -> "value"; ComponentSort.Type -> "type"; ComponentSort.Component -> "component"; ComponentSort.Instance -> "instance"; is ComponentSortWithCoreSort -> "core" }
 private fun ComponentSort.coreLabel() = (this as? ComponentSortWithCoreSort)?.cs?.label()
-private fun ComponentCoreSort.label() = when (this) { ComponentCoreSort.Func -> "func"; ComponentCoreSort.Table -> "table"; ComponentCoreSort.Memory -> "memory"; ComponentCoreSort.Global -> "global"; ComponentCoreSort.Type -> "type"; ComponentCoreSort.Module -> "module"; ComponentCoreSort.Instance -> "instance" }
+private fun ComponentCoreSort.label() = when (this) { ComponentCoreSort.Func -> "func"; ComponentCoreSort.Table -> "table"; ComponentCoreSort.Memory -> "memory"; ComponentCoreSort.Global -> "global"; ComponentCoreSort.Type -> "type"; ComponentCoreSort.Module -> "module"; ComponentCoreSort.Instance -> "instance"; ComponentCoreSort.Tag -> "tag" }
 private fun child(role: String, index: Int, spec: () -> GraphSpec) = GraphChild(role, index, spec)
 private fun graphChildren(vararg children: GraphChild): Sequence<GraphChild> = children.asSequence()
 private fun <T> graphChildren(role: String, values: List<T>, spec: (T) -> GraphSpec): Sequence<GraphChild> =
     values.asSequence().mapIndexed { index, value -> child(role, index) { spec(value) } }
 private fun UInt.u() = toLong()
 private fun Int.i() = toUInt().toLong()
-private fun WasmExportRecordEntry.exportIndex() = when (this) {
-    is WasmFunctionExportRecordEntry -> index.u(); is WasmTableExportRecordEntry -> index.u()
-    is WasmMemoryExportRecordEntry -> index.u(); is WasmGlobalExportRecordEntry -> index.u()
-    is WasmTagExportRecordEntry -> index.u(); is WasmUnsupportedExportRecordEntry -> index.u()
-}

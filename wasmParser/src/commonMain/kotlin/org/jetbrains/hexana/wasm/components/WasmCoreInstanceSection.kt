@@ -114,6 +114,9 @@ class TypeInlineCoreExpression(val name: String, val index: UInt): InlineInstanc
 class ModuleInlineCoreExpression(val name: String, val index: UInt): InlineInstanceCoreInlineExpression()
 class InstanceInlineCoreExpression(val name: String, val index: UInt): InlineInstanceCoreInlineExpression()
 
+/** Core inline export of a tag (`core:sort 0x04`). */
+class TagInlineCoreExpression(val name: String, val index: UInt): InlineInstanceCoreInlineExpression()
+
 data class InstantiateArg(val name: String, val instanceIndex: UInt)
 data class ComponentInstantiateArg(val name: String, val sortIndex: ComponentSortIndex)
 
@@ -157,6 +160,10 @@ object ComponentCoreInstance {
 
                         ComponentCoreSort.Instance -> {
                             args.add(InstanceInlineCoreExpression(name, sort.index))
+                        }
+
+                        ComponentCoreSort.Tag -> {
+                            args.add(TagInlineCoreExpression(name, sort.index))
                         }
                     }
                 }
@@ -204,6 +211,7 @@ object ComponentCoreInstance {
             0x01.toByte() -> ComponentCoreSort.Table
             0x02.toByte() -> ComponentCoreSort.Memory
             0x03.toByte() -> ComponentCoreSort.Global
+            0x04.toByte() -> ComponentCoreSort.Tag
             0x10.toByte() -> ComponentCoreSort.Type
             0x11.toByte() -> ComponentCoreSort.Module
             0x12.toByte() -> ComponentCoreSort.Instance
@@ -228,8 +236,9 @@ object ComponentCoreInstance {
         }
     }
 
+    /** Reads `inlineexport ::= na:<nameattributes> si:<sortidx>` of a component instance expression. */
     fun CommonByteBuffer.instanceInlineExport(): InstanceInlineExportDescriptor {
-        return InstanceInlineExportDescriptor(consumeString(), componentSortWithIndex())
+        return InstanceInlineExportDescriptor(componentExternName().name, componentSortWithIndex())
     }
 
 
@@ -247,6 +256,8 @@ sealed class ComponentCoreSort {
     object Type: ComponentCoreSort()
     object Module: ComponentCoreSort()
     object Instance: ComponentCoreSort()
+    /** `core:sort 0x04` (exception-handling tags). */
+    object Tag: ComponentCoreSort()
 }
 
 sealed class ComponentSort {

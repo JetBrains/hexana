@@ -1414,6 +1414,12 @@ open class WasmComponentBinaryProvider(private val sharedBytes: CommonByteBuffer
                     ?.let { problems.add(section.parseProblemAt(it, "import entry")) }
                 is WasmComponentExportSection -> with(section) { bytes.scanPartial().second }
                     ?.let { problems.add(section.parseProblemAt(it, "export entry")) }
+                is WasmCanonSection -> with(section) { bytes.scanCanonsPartial().second }
+                    ?.let { problems.add(section.parseProblemAt(it, "canon entry")) }
+                is WasmComponentStartSection -> with(section) { bytes.parseStartPartial().second }
+                    ?.let { problems.add(section.parseProblemAt(it, "start function")) }
+                is WasmValueSection -> with(section) { bytes.scanValuesPartial().second }
+                    ?.let { problems.add(section.parseProblemAt(it, "value entry")) }
                 is WasmComponentSection -> {
                     if (!sharedBytes.containsRange(section.contentOffset, section.contentSize)) continue
                     val nested = try {
@@ -1574,6 +1580,9 @@ private fun WasmSection.parseProblemAt(offset: Int, entryName: String) = ParsePr
         is WasmComponentImportSection -> WasmComponentImportSection.SECTION_ID.toInt()
         is WasmComponentExportSection -> WasmComponentExportSection.SECTION_ID.toInt()
         is WasmComponentSection -> WasmComponentSection.SECTION_ID.toInt()
+        is WasmCanonSection -> WasmCanonSection.SECTION_ID.toInt()
+        is WasmComponentStartSection -> WasmComponentStartSection.SECTION_ID.toInt()
+        is WasmValueSection -> WasmValueSection.SECTION_ID.toInt()
         else -> 0
     },
     sectionName = name,

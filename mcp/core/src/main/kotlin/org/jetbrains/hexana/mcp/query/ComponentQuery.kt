@@ -567,11 +567,10 @@ private fun combineComponentName(name: String, version: String?): String =
 
 private data class ComponentNameParts(val baseName: String, val version: String)
 
+// The binary version-suffix attribute is a suffix of a name that already carries a version
+// ("wasi:http/types@0.2" + ".6"), so split the combined name, not the suffix alone.
 private fun splitComponentName(name: String, version: String?): ComponentNameParts {
-    if (!version.isNullOrBlank()) {
-        return ComponentNameParts(name.substringBeforeLast("@"), version.removePrefix("@"))
-    }
-    val (baseName, parsedVersion) = splitNameAndVersion(name)
+    val (baseName, parsedVersion) = splitNameAndVersion(combineComponentName(name, version))
     return ComponentNameParts(baseName, parsedVersion.removePrefix("@"))
 }
 

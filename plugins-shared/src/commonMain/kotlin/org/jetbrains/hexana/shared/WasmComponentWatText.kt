@@ -1,6 +1,21 @@
 package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.wasm.components.AliasTarget
+import org.jetbrains.hexana.wasm.components.CanonContext
+import org.jetbrains.hexana.wasm.components.CanonLift
+import org.jetbrains.hexana.wasm.components.CanonLower
+import org.jetbrains.hexana.wasm.components.CanonMemoryIndexed
+import org.jetbrains.hexana.wasm.components.CanonOption
+import org.jetbrains.hexana.wasm.components.CanonSimple
+import org.jetbrains.hexana.wasm.components.CanonTaskReturn
+import org.jetbrains.hexana.wasm.components.CanonThreadCall
+import org.jetbrains.hexana.wasm.components.CanonTypeIndexed
+import org.jetbrains.hexana.wasm.components.ComponentCanon
+import org.jetbrains.hexana.wasm.components.ComponentMapType
+import org.jetbrains.hexana.wasm.components.ComponentStart
+import org.jetbrains.hexana.wasm.components.ComponentUnionType
+import org.jetbrains.hexana.wasm.components.ComponentValueDef
+import org.jetbrains.hexana.wasm.components.TagInlineCoreExpression
 import org.jetbrains.hexana.wasm.components.CaseLabelValueType
 import org.jetbrains.hexana.wasm.components.ComponentAlias
 import org.jetbrains.hexana.wasm.components.ComponentAliasDef
@@ -163,15 +178,28 @@ private fun componentDefValueTypeWat(type: ComponentDefValueType): String = when
     is ComponentBorrowType -> "(borrow \$#type${type.idx})"
     is ComponentStreamType -> type.stream?.let { "(stream ${componentValueTypeWat(it)})" } ?: "(stream)"
     is ComponentFutureType -> type.future?.let { "(future ${componentValueTypeWat(it)})" } ?: "(future)"
+    is ComponentMapType -> "(map ${componentValueTypeWat(type.key)} ${componentValueTypeWat(type.value)})"
+    is ComponentUnionType ->
+        "(union ${type.cases.joinBounded { "(case \"${it.label}\" ${componentValueTypeWat(it.value)})" }})"
     is ComponentResourceType -> when (type) {
-        is ComponentSyncFuncResourceType ->
-            type.funcIdx?.let { "(resource (rep i32) (dtor (func $it)))" } ?: "(resource (rep i32))"
+        is ComponentSyncFuncResourceType -> {
+            val rep = coreValTypeWat(type.rep)
+            type.funcIdx?.let { "(resource (rep $rep) (dtor (func $it)))" } ?: "(resource (rep $rep))"
+        }
         is ComponentAsyncFuncResourceType -> buildString {
             append("(resource (rep i32) (dtor async (func ${type.funcIdx})")
             type.callbackIdx?.let { append(" (callback (func $it))") }
             append("))")
         }
     }
+}
+
+private fun coreValTypeWat(type: Byte): String = when (type.toInt() and 0xff) {
+    0x7f -> "i32"
+    0x7e -> "i64"
+    0x7d -> "f32"
+    0x7c -> "f64"
+    else -> "0x${(type.toInt() and 0xff).toString(16)}"
 }
 
 private fun caseWat(case: CaseLabelValueType): String =
@@ -224,6 +252,7 @@ private fun coreSortName(sort: ComponentCoreSort): String = when (sort) {
     ComponentCoreSort.Type -> "type"
     ComponentCoreSort.Module -> "module"
     ComponentCoreSort.Instance -> "instance"
+    ComponentCoreSort.Tag -> "tag"
 }
 
 fun componentAliasDefWat(alias: ComponentAliasDef): String = when (alias) {
@@ -296,4 +325,75 @@ private fun coreInlineExportWat(export: InlineInstanceCoreInlineExpression): Str
     is TypeInlineCoreExpression -> "(export \"${export.name}\" (type ${export.index}))"
     is ModuleInlineCoreExpression -> "(export \"${export.name}\" (module ${export.index}))"
     is InstanceInlineCoreExpression -> "(export \"${export.name}\" (instance ${export.index}))"
+    is TagInlineCoreExpression -> "(export \"${export.name}\" (tag ${export.index}))"
 }
+
+/**
+ * Renders one canonical definition close to `wasm-tools print`, e.g.
+ * `(canon lift (core func 0) (memory 0) string-encoding=utf8 (type 4))`. Options keep their encoded order.
+ */
+fun componentCanonWat(canon: ComponentCanon): String {
+    val parts = mutableListOf("canon", canon.op.watName)
+    when (canon) {
+        is CanonLift -> {
+            parts += "(core func ${canon.coreFuncIndex})"
+            canon.options.optionsWat()?.let { parts += it }
+            parts += "(type ${canon.typeIndex})"
+        }
+        is CanonLower -> {
+            parts += "(func ${canon.funcIndex})"
+            canon.options.optionsWat()?.let { parts += it }
+        }
+        is CanonTypeIndexed -> {
+            parts += "(type ${canon.typeIndex})"
+            if (canon.async) parts += "async"
+            canon.options.optionsWat()?.let { parts += it }
+        }
+        is CanonTaskReturn -> {
+            (canon.result as? ComponentValueType)?.let { parts += "(result ${componentValueTypeWat(it)})" }
+            canon.options.optionsWat()?.let { parts += it }
+        }
+        is CanonContext -> {
+            parts += coreValTypeWat(canon.valType)
+            parts += canon.slot.toString()
+        }
+        is CanonMemoryIndexed -> {
+            if (canon.cancellable) parts += "cancellable"
+            parts += "(memory ${canon.memoryIndex})"
+        }
+        is CanonThreadCall -> {
+            if (canon.shared) parts += "shared"
+            canon.coreTypeIndex?.let { parts += "(core type $it)" }
+            canon.tableIndex?.let { parts += "(table $it)" }
+        }
+        is CanonSimple -> {
+            if (canon.async) parts += "async"
+            if (canon.cancellable) parts += "cancellable"
+            canon.options.optionsWat()?.let { parts += it }
+        }
+    }
+    return parts.joinToString(" ", prefix = "(", postfix = ")")
+}
+
+private fun List<CanonOption>.optionsWat(): String? = if (isEmpty()) null else joinBounded(::canonOptionWat)
+
+private fun canonOptionWat(option: CanonOption): String = when (option) {
+    is CanonOption.StringEncoding -> "string-encoding=${option.encoding.watName}"
+    is CanonOption.Memory -> "(memory ${option.index})"
+    is CanonOption.Realloc -> "(realloc ${option.index})"
+    is CanonOption.PostReturn -> "(post-return ${option.index})"
+    CanonOption.Async -> "async"
+    is CanonOption.Callback -> "(callback ${option.index})"
+}
+
+/** Renders the start function, e.g. `(start (func 0) (value 1) (result (value)))`. */
+fun componentStartWat(start: ComponentStart): String = buildString {
+    append("(start (func ${start.funcIndex})")
+    for (arg in start.args) append(" (value $arg)")
+    repeat(start.resultCount.coerceAtMost(MAX_JOINED_ITEMS.toUInt()).toInt()) { append(" (result (value))") }
+    append(")")
+}
+
+/** Renders a value definition header; the `val(t)` payload is not decoded, only its size is shown. */
+fun componentValueDefWat(value: ComponentValueDef): String =
+    "(value ${componentValueTypeWat(value.type)} (; ${value.payloadSize} bytes ;))"

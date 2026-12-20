@@ -400,6 +400,42 @@ class ComponentAnalysisServiceTest {
         assertTrue(result.rejectedDependencies.isEmpty())
     }
 
+    /**
+     * Binary.md `nameattributes` discriminator `0x02` carries a `version-suffix` attribute (`0x01`) that extends a
+     * name which already has a version: `acme:pricing/calculate@2.0` + `.1` is `acme:pricing/calculate@2.0.1`.
+     * The import must match a provider that exports the plain name `acme:pricing/calculate@2.0.1` with no drift.
+     */
+    @Test
+    fun versionSuffixAttributeImportMatchesProviderWithFullVersion() {
+        val root = temporaryFolder.newFolder("version-suffix").toPath()
+        val importEntry = byteArrayOf(0x02) + encodeName("acme:pricing/calculate@2.0") +
+            encodeVector(listOf(byteArrayOf(0x01) + encodeName(".1"))) + encodeExternType("type")
+        val headerAndTypes = byteArrayOf(0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00) + encodeComponentTypeSection()
+        val current = root.resolve("current.component.wasm")
+        Files.write(current, headerAndTypes + encodeSection(10, encodeVector(listOf(importEntry))))
+        val provider = writeComponentEntries(
+            root.resolve("deps/pricing.component.wasm"),
+            imports = emptyList(),
+            exports = listOf(componentExport("acme:pricing/calculate@2.0.1")),
+        )
+
+        val surface = service.listComponentSurface(WasmInput.FilePath(current.toString()))
+        val import = surface.imports.single()
+        assertEquals("acme:pricing/calculate@2.0.1", import.name)
+        assertEquals("acme:pricing/calculate", import.baseName)
+        assertEquals("2.0.1", import.version)
+
+        val result = ComponentDirectoryScanGuard.withFailingGuard {
+            service.checkComponentCompatibilityExplicit(
+                input = WasmInput.FilePath(current.toString()),
+                dependencyPaths = listOf(provider.toString()),
+            )
+        }
+        assertEquals(listOf("compatible"), result.candidateProviders.map { it.verdict })
+        assertTrue(result.issues.none { it.reason == "version_drift" }, "unexpected drift: ${result.issues}")
+        assertTrue(result.issues.none { it.reason == "missing_import" }, "unexpected missing import: ${result.issues}")
+    }
+
     @Test
     fun explicitCompatibilityEmptyDependencyListNeverScansOrDiscoversProviders() {
         val current = writeComponentEntries(
@@ -1026,25 +1062,24 @@ class ComponentAnalysisServiceTest {
         return encodeSection(7, encodeVector(listOf(functionType)))
     }
 
-    private fun encodeComponentImport(entry: TestComponentEntry): ByteArray {
-        val (baseName, version) = splitVersionedName(entry.name)
-        val externType = encodeExternType(entry.externKind)
-        return if (version.isBlank()) {
-            byteArrayOf(0x00) + encodeName(baseName) + externType
-        } else {
-            byteArrayOf(0x01) + encodeName(baseName) + encodeName("@$version") + externType
-        }
+    /**
+     * Encodes `nameattributes` the way wasm-tools does: discriminator `0x00` followed by the full name, with the
+     * version written inline as `name@version`. (In the current Binary.md, `0x01` is a plain name with no
+     * version string after it.)
+     */
+    private fun encodeExternName(name: String): ByteArray {
+        val (baseName, version) = splitVersionedName(name)
+        val fullName = if (version.isBlank()) baseName else "$baseName@$version"
+        return byteArrayOf(0x00) + encodeName(fullName)
     }
 
+    private fun encodeComponentImport(entry: TestComponentEntry): ByteArray =
+        encodeExternName(entry.name) + encodeExternType(entry.externKind)
+
     private fun encodeComponentExport(entry: TestComponentEntry): ByteArray {
-        val (baseName, version) = splitVersionedName(entry.name)
         val sortIndex = encodeSortIndex(entry.sortKind)
         val externDescription = byteArrayOf(0x01) + encodeExternType(entry.externKind)
-        return if (version.isBlank()) {
-            byteArrayOf(0x00) + encodeName(baseName) + sortIndex + externDescription
-        } else {
-            byteArrayOf(0x01) + encodeName(baseName) + encodeName("@$version") + sortIndex + externDescription
-        }
+        return encodeExternName(entry.name) + sortIndex + externDescription
     }
 
     private fun encodeSortIndex(kind: String, index: Int = 0): ByteArray =

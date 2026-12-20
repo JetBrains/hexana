@@ -126,7 +126,7 @@ class WasmComponentParseProblemsTest {
 
         val section = assertNotNull(provider.wasmModule).instanceSection.single()
         assertEquals(1, with(section) { provider.bytes.parseInstancesPartial().first.size })
-        assertFailsWith<Exception> { provider.instances }
+        assertEquals(1, provider.instances.size)
         val problem = provider.parseProblems.single()
         assertEquals(ParseProblemKind.SECTION_ENTRY_CORRUPT, problem.kind)
         assertEquals(5, problem.sectionId)
@@ -224,5 +224,111 @@ class WasmComponentParseProblemsTest {
             problems.map { it.kind },
         )
         assertEquals(listOf(11, 15, 23), problems.map { it.byteOffset })
+    }
+
+    // ---- canon (8), start (9) and value (12) sections ----
+
+    /**
+     * ```
+     * 08 07                ; section_8(vec(<canon>)), 7 content bytes (content at 10)
+     *    02                ; 2 entries
+     *    00 00 00 00 00    ; canon ::= 0x00 0x00 f:<core:funcidx> opts:<opts> ft:<typeidx>  (lift, @11)
+     *    3f                ; unassigned canon opcode (@16)
+     * ```
+     */
+    @Test
+    fun unknown_canon_opcode_is_reported_with_section_8_and_entry_offset() {
+        val bytes = byteArrayOf(
+            0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+            0x08, 0x07, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3F,
+        )
+        val problem = WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).parseProblems.single()
+        assertEquals(ParseProblemKind.SECTION_ENTRY_CORRUPT, problem.kind)
+        assertEquals(8, problem.sectionId)
+        assertEquals(16, problem.byteOffset)
+        assertEquals("canon entry could not be decoded at offset 16", problem.message)
+    }
+
+    /**
+     * ```
+     * 08 06 01 00 00 00 00 00   ; one lift entry: (canon lift (core func 0) (type 0))
+     * ```
+     */
+    @Test
+    fun clean_canon_section_reports_no_problems() {
+        val bytes = byteArrayOf(
+            0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+            0x08, 0x06, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        )
+        assertTrue(WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).parseProblems.isEmpty())
+    }
+
+    /**
+     * ```
+     * 09 02           ; section_9(<start>), content at 10
+     *    00 02        ; start ::= f:<funcidx> args:vec(<valueidx>) r:<u32>; vec count 2, but no bytes left
+     * ```
+     */
+    @Test
+    fun truncated_start_section_is_reported_with_section_9_and_entry_offset() {
+        val bytes = byteArrayOf(
+            0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+            0x09, 0x02, 0x00, 0x02,
+        )
+        val problem = WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).parseProblems.single()
+        assertEquals(ParseProblemKind.SECTION_ENTRY_CORRUPT, problem.kind)
+        assertEquals(9, problem.sectionId)
+        assertEquals(10, problem.byteOffset)
+        assertEquals("start function could not be decoded at offset 10", problem.message)
+    }
+
+    /**
+     * ```
+     * 09 05 00 02 00 01 01   ; (start (func 0) (value 0) (value 1) (result (value)))
+     * ```
+     */
+    @Test
+    fun clean_start_section_reports_no_problems() {
+        val bytes = byteArrayOf(
+            0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+            0x09, 0x05, 0x00, 0x02, 0x00, 0x01, 0x01,
+        )
+        assertTrue(WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).parseProblems.isEmpty())
+    }
+
+    /**
+     * ```
+     * 0c 05                ; section_12(vec(<value>)), content at 10
+     *    01                ; 1 entry
+     *    79 05 01 02       ; value ::= t:<valtype> len:<u32> v:<val(t)>; u32, len 5 > 2 remaining bytes (@11)
+     * ```
+     */
+    @Test
+    fun value_payload_overflowing_section_is_reported_with_section_12() {
+        val bytes = byteArrayOf(
+            0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+            0x0C, 0x05, 0x01, 0x79, 0x05, 0x01, 0x02,
+        )
+        val problem = WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).parseProblems.single()
+        assertEquals(ParseProblemKind.SECTION_ENTRY_CORRUPT, problem.kind)
+        assertEquals(12, problem.sectionId)
+        assertEquals(11, problem.byteOffset)
+        assertEquals("value entry could not be decoded at offset 11", problem.message)
+    }
+
+    /**
+     * ```
+     * 0c 04 01 79 01 2a   ; (value u32 42): u32, len 1, payload 0x2a
+     * ```
+     */
+    @Test
+    fun clean_value_section_reports_no_problems() {
+        val bytes = byteArrayOf(
+            0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+            0x0C, 0x04, 0x01, 0x79, 0x01, 0x2A,
+        )
+        val provider = WasmComponentBinaryProvider(bytes.toCommonByteBuffer())
+        assertEquals(1, assertNotNull(provider.wasmModule).valueSection.size, "section 12 resolves to WasmValueSection")
+        assertTrue(provider.parseProblems.isEmpty())
     }
 }

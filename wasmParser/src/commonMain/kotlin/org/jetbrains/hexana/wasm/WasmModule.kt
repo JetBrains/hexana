@@ -118,6 +118,7 @@ private fun componentModuleFromSections(version: UShort, layer: UShort, sections
             is WasmInstanceSection -> instanceSection.add(section)
             is WasmAliasSection -> aliasSection.add(section)
             is WasmCanonSection -> cannonSection.add(section)
+            is WasmValueSection -> valueSection.add(section)
             else -> {
                 unresolvedSections.add(section)
             }

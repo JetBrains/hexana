@@ -38,37 +38,24 @@ class WasmComponentExportSection(sectionSize: Int, sectionOffset: Int, contentSi
 object ComponentExportSection {
     fun CommonByteBuffer.exportRecord(): WasmComponentExport {
         val offset = position()
-        return when(get()) {
-            0x00.toByte() -> {
-                val exportName = consumeString()
-                val sortIndex = componentSortWithIndex()
-                val externDescription = if (get() != 0x00.toByte()) externDescription() else null
-                WasmComponentExport(offset, position() - offset, exportName, null, sortIndex, externDescription)
-            }
-            0x01.toByte() -> {
-                val exportName = consumeString()
-                val version = consumeString()
-                val sortIndex = componentSortWithIndex()
-                val externDescription = if (get() != 0x00.toByte()) externDescription() else null
-                WasmComponentExport(
-                    offset,
-                    position() - offset,
-                    exportName,
-                    version,
-                    sortIndex,
-                    externDescription
-                )
-            }
-            else -> throw IllegalArgumentException("Invalid export record type")
-        }
+        val name = componentExternName()
+        val sortIndex = componentSortWithIndex()
+        val externDescription = readOptional("export extern type") { externDescription() }
+        return WasmComponentExport(
+            offset, position() - offset, name.name, name.versionSuffix, sortIndex, externDescription,
+            name.implements, name.externalId,
+        )
     }
 }
 
+/** A component `export`; [version], [implements] and [externalId] are the `nameattributes` 0x02 attributes. */
 class WasmComponentExport(
     val offset: Int,
     val size: Int,
     val exportName: String,
     val version: String?,
     val sortIndex: ComponentSortIndex,
-    val externDescription: ComponentExternDescription? = null
+    val externDescription: ComponentExternDescription? = null,
+    val implements: String? = null,
+    val externalId: String? = null,
 )

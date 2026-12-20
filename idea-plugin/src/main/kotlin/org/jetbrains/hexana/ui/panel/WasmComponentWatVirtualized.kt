@@ -19,7 +19,10 @@ import org.jetbrains.hexana.document.format.RenderToken
 import org.jetbrains.hexana.document.format.RenderTokenKind
 import org.jetbrains.hexana.document.format.SectionKind
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.shared.componentCanonWat
 import org.jetbrains.hexana.shared.componentDefTypeWat
+import org.jetbrains.hexana.shared.componentStartWat
+import org.jetbrains.hexana.shared.componentValueDefWat
 import org.jetbrains.hexana.shared.componentAliasDefWat
 import org.jetbrains.hexana.shared.componentExternDescriptionWat
 import org.jetbrains.hexana.shared.componentSortIndexWat
@@ -37,6 +40,7 @@ import org.jetbrains.hexana.wasm.components.WasmComponentStartSection
 import org.jetbrains.hexana.wasm.components.WasmComponentTypesSection
 import org.jetbrains.hexana.wasm.components.WasmCoreInstanceSection
 import org.jetbrains.hexana.wasm.components.WasmInstanceSection
+import org.jetbrains.hexana.wasm.components.WasmValueSection
 import org.jetbrains.hexana.wasm.sections.WasmSection
 import org.jetbrains.hexana.wasm.sections.WasmSectionCustom
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
@@ -65,6 +69,7 @@ internal object ComponentSectionKinds {
         "component.type" -> "Types"
         "component.canon" -> "Canonical"
         "component.start" -> "Start"
+        "component.value" -> "Value"
         "component.import" -> "Import"
         "component.export" -> "Export"
         "component.custom" -> "Custom"
@@ -184,21 +189,25 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
         )
     }
 
-    /** One section whose records we can enumerate: header + one element per record. */
+    /**
+     * One section whose records we can enumerate: header + one element per decoded record. [scan] returns the
+     * decoded prefix and the offset of the first entry that could not be decoded (`null` = fully decoded); that
+     * entry gets one extra "could not be decoded" element.
+     */
     fun <T> recordSection(
         section: WasmSection,
         base: String,
-        scan: () -> List<T>,
+        scan: () -> Pair<List<T>, Int?>,
         elementName: (Int, T) -> String?,
         elementOffset: (T) -> Long?,
         elementRange: (T) -> LongRange?,
         wat: (T) -> String,
     ) {
-        val records = runCatching(scan).getOrNull()
+        val contentEnd = section.contentOffset.toLong() + section.contentSize - 1
+        val scanned = runCatching(scan).getOrNull()
         val kind = sectionKind(base)
-        if (records == null) {
-            // The parser has TODO() holes for rare encodings — degrade to a
-            // single raw row instead of losing the whole view.
+        if (scanned == null) {
+            // A scan that throws despite being partial: degrade to a single raw row instead of losing the view.
             addHeader(kind, section, 1)
             addElement(
                 kind, 0, sectionRange(section), null, section.contentOffset.toLong(),
@@ -206,12 +215,20 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             return
         }
-        addHeader(kind, section, records.size)
+        val (records, failureOffset) = scanned
+        addHeader(kind, section, records.size + if (failureOffset != null) 1 else 0)
         records.forEachIndexed { i, record ->
             addElement(
                 kind, i,
-                elementRange(record) ?: (section.contentOffset.toLong()..(section.contentOffset.toLong() + section.contentSize - 1)),
+                elementRange(record) ?: (section.contentOffset.toLong()..contentEnd),
                 elementName(i, record), elementOffset(record), wat(record),
+            )
+        }
+        if (failureOffset != null) {
+            val at = failureOffset.toLong()
+            addElement(
+                kind, records.size, at..maxOf(at, contentEnd), null, at,
+                "(; ${section.name} entry at 0x${failureOffset.toString(16)} could not be decoded ;)",
             )
         }
     }
@@ -230,7 +247,7 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
         when (section) {
             is WasmComponentImportSection -> recordSection(
                 section, "component.import",
-                scan = { with(section) { provider.bytes.scan() } },
+                scan = { with(section) { provider.bytes.scanPartial() } },
                 elementName = { _, r -> r.importName },
                 elementOffset = { it.offset.toLong() },
                 elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
@@ -238,7 +255,7 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             is WasmComponentExportSection -> recordSection(
                 section, "component.export",
-                scan = { with(section) { provider.bytes.scan() } },
+                scan = { with(section) { provider.bytes.scanPartial() } },
                 elementName = { _, r -> r.exportName },
                 elementOffset = { it.offset.toLong() },
                 elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
@@ -253,7 +270,7 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             is WasmComponentTypesSection -> recordSection(
                 section, "component.type",
-                scan = { with(section) { provider.bytes.scanTypes() } },
+                scan = { with(section) { provider.bytes.scanTypesPartial() } },
                 elementName = { i, _ -> "type $i" },
                 elementOffset = { null },
                 elementRange = { null },
@@ -261,7 +278,7 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             is WasmComponentCoreTypeSection -> recordSection(
                 section, "component.core_type",
-                scan = { with(section) { provider.bytes.scanTypes() } },
+                scan = { with(section) { provider.bytes.scanTypesPartial() } },
                 elementName = { i, _ -> "core type $i" },
                 elementOffset = { null },
                 elementRange = { null },
@@ -269,7 +286,7 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             is WasmAliasSection -> recordSection(
                 section, "component.alias",
-                scan = { with(section) { provider.bytes.scanAliases() } },
+                scan = { with(section) { provider.bytes.scanAliasesPartial() } },
                 elementName = { i, _ -> "alias $i" },
                 elementOffset = { null },
                 elementRange = { null },
@@ -277,7 +294,7 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             is WasmInstanceSection -> recordSection(
                 section, "component.instance",
-                scan = { with(section) { provider.bytes.parseInstances() } },
+                scan = { with(section) { provider.bytes.parseInstancesPartial() } },
                 elementName = { i, _ -> "instance $i" },
                 elementOffset = { null },
                 elementRange = { null },
@@ -285,7 +302,8 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             )
             is WasmCoreInstanceSection -> recordSection(
                 section, "component.core_instance",
-                scan = { with(section) { provider.bytes.parseCoreInstances() } },
+                // Core instances carry their own corrupt/unknown entries; no separate failure offset.
+                scan = { with(section) { provider.bytes.parseCoreInstances() } to null },
                 elementName = { i, _ -> "core instance $i" },
                 elementOffset = { null },
                 elementRange = { null },
@@ -317,13 +335,32 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
                     section.contentOffset.toLong(), "(@custom \"${section.name}\")",
                 )
             }
-            is WasmCanonSection -> rawSection(
+            is WasmCanonSection -> recordSection(
                 section, "component.canon",
-                "(; canon section: ${section.contentSize} bytes, not decoded ;)",
+                scan = { with(section) { provider.bytes.scanCanonsPartial() } },
+                elementName = { _, c -> c.op.watName },
+                elementOffset = { it.offset.toLong() },
+                elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
+                wat = { componentCanonWat(it) },
             )
-            is WasmComponentStartSection -> rawSection(
+            is WasmComponentStartSection -> recordSection(
                 section, "component.start",
-                "(; start section: ${section.contentSize} bytes, not decoded ;)",
+                scan = {
+                    val (start, failure) = with(section) { provider.bytes.parseStartPartial() }
+                    listOfNotNull(start) to failure
+                },
+                elementName = { _, _ -> "start" },
+                elementOffset = { it.offset.toLong() },
+                elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
+                wat = { componentStartWat(it) },
+            )
+            is WasmValueSection -> recordSection(
+                section, "component.value",
+                scan = { with(section) { provider.bytes.scanValuesPartial() } },
+                elementName = { i, _ -> "value $i" },
+                elementOffset = { it.offset.toLong() },
+                elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
+                wat = { componentValueDefWat(it) },
             )
             else -> rawSection(
                 section, "component.section",

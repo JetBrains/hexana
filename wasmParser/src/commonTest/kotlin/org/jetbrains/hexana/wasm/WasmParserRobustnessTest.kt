@@ -303,7 +303,12 @@ class WasmParserRobustnessTest {
             contentOffset = 0,
         )
         val instanceBuffer = instanceContent.toCommonByteBuffer()
-        assertFailsWith<WasmParseException> { with(instanceSection) { instanceBuffer.parseInstances() } }
+        // The instance section keeps its decoded prefix instead of throwing: the overlong entry at offset 1
+        // is reported as the failure offset and nothing past it is decoded.
+        assertEquals(0, with(instanceSection) { instanceBuffer.parseInstances() }.size)
+        val (prefix, failureOffset) = with(instanceSection) { instanceBuffer.parseInstancesPartial() }
+        assertEquals(0, prefix.size)
+        assertEquals(1, failureOffset)
     }
 
     /**
