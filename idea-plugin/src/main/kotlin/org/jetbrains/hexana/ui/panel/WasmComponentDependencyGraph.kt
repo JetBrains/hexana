@@ -814,6 +814,7 @@ private fun coreSortLabel(sort: ComponentCoreSort): String = when (sort) {
     ComponentCoreSort.Type -> "type"
     ComponentCoreSort.Module -> "module"
     ComponentCoreSort.Instance -> "instance"
+    ComponentCoreSort.Tag -> "tag"
 }
 
 // --- Layout ---

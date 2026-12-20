@@ -172,18 +172,17 @@ class ComponentTypeGraphQueryTest {
         declarations += ComponentCoreModuleTypeDeclaration(WasmStructTypeRecord(32, 4, listOf(1u), valueTypes.map { WasmFieldType(it, true) } + heapTypes.map { WasmFieldType(WasmRefType(WasmReferenceHeapType(it)), true) }, false, true))
         declarations += ComponentCoreModuleTypeDeclaration(WasmSectionFunctionTypeRecord(33, 4, valueTypes, valueTypes, hasDescriptorClause = true))
         declarations += ComponentCoreModuleAliasDeclaration(ComponentCoreAliasDef(ComponentCoreSort.Type, AliasTarget.CoreOuter(3u, 4u)))
-        declarations += ComponentCoreModuleExportDeclaration(WasmFunctionExportRecordEntry(40, 4, "known", 4u))
-        declarations += ComponentCoreModuleExportDeclaration(WasmTableExportRecordEntry(41, 4, "table", 5u))
-        declarations += ComponentCoreModuleExportDeclaration(WasmMemoryExportRecordEntry(42, 4, "memory", 6u))
-        declarations += ComponentCoreModuleExportDeclaration(WasmGlobalExportRecordEntry(43, 4, "global", 7u))
-        declarations += ComponentCoreModuleExportDeclaration(WasmTagExportRecordEntry(44, 4, "tag", 8u))
-        declarations += ComponentCoreModuleExportDeclaration(WasmUnsupportedExportRecordEntry(41, 4, "unknown", 0xff.toByte(), 5u))
+        // core:exportdecl ::= n:<core:name> t:<core:externtype> (an extern type, not an index)
+        declarations += ComponentCoreModuleExportDeclaration(40, 4, "known", WasmTypeIndexExternalType(4))
+        declarations += ComponentCoreModuleExportDeclaration(41, 4, "table", WasmTableExternalType(WasmNullableReferenceType(WasmFuncHeapType), WasmFixedI32Limits(1, 2)))
+        declarations += ComponentCoreModuleExportDeclaration(42, 4, "memory", WasmMemType(WasmFixedI32Limits(1, 2)))
+        declarations += ComponentCoreModuleExportDeclaration(43, 4, "global", WasmGlobalType(WasmI64Type, false))
+        declarations += ComponentCoreModuleExportDeclaration(44, 4, "tag", WasmTagType(WasmTypeIndexExternalType(8)))
 
         val graph = componentTypeGraph(listOf(ComponentInstanceType(listOf(WasmComponentCoreModuleType(declarations)))))
         val attrs = graph.nodes.map { it.attributes }
 
         assertEquals(setOf("open_i32", "fixed_i32", "open_i64", "fixed_i64"), attrs.mapNotNull { it.limitsKind }.toSet())
-        assertEquals(0xff, attrs.single { it.name == "unknown" }.externType)
         assertTrue(attrs.any { it.typeIndex == Long.MAX_VALUE })
         assertEquals(14, attrs.mapNotNull { it.heapKind }.distinct().size)
         assertTrue(graph.nodes.any { it.kind.name == "EXTERNAL_TABLE" })
@@ -192,7 +191,61 @@ class ComponentTypeGraphQueryTest {
         assertTrue(setOf("WASM_RECURSIVE_TYPE", "WASM_ARRAY_TYPE", "WASM_STRUCT_TYPE", "WASM_FUNCTION_TYPE", "CORE_ALIAS_DECLARATION").all { kind -> graph.nodes.any { it.kind.name == kind } })
         assertEquals(setOf("i32", "i64", "f32", "f64", "v128", "i8", "i16", "reference"), attrs.mapNotNull { it.valueKind }.toSet())
         assertEquals(setOf("nullable", "nonnullable", "abstract"), attrs.mapNotNull { it.referenceForm }.toSet())
-        assertEquals((0..4).toSet() + 255, graph.nodes.filter { it.kind.name == "CORE_EXPORT_DECLARATION" }.mapNotNull { it.attributes.externType }.toSet())
+        val exportDecls = graph.nodes.filter { it.kind.name == "CORE_EXPORT_DECLARATION" }
+        assertEquals(listOf("known", "table", "memory", "global", "tag"), exportDecls.map { it.attributes.name })
+        assertTrue(exportDecls.all { it.attributes.externType == null && it.attributes.index == null })
+        assertEquals(
+            listOf("EXTERNAL_FUNCTION", "EXTERNAL_TABLE", "EXTERNAL_MEMORY", "EXTERNAL_GLOBAL", "EXTERNAL_TAG"),
+            exportDecls.map { decl -> graph.nodes.single { it.parentNodeId == decl.nodeId && it.childRole == "external_type" }.kind.name },
+        )
+    }
+
+    // ---- MAP / UNION nodes and core export declaration types ----
+
+    @Test
+    fun `maps map and union defvaltypes`() {
+        val u32 = ComponentPrimitiveValueType(ComponentPrimitiveU32Type)
+        val string = ComponentPrimitiveValueType(ComponentPrimitiveString)
+        val graph = componentTypeGraph(listOf(
+            ComponentMapType(string, u32),
+            ComponentUnionType(listOf(LabelValueType("a", u32), LabelValueType("b", ComponentValueIdxType(3u)))),
+        ))
+
+        assertEquals(listOf("MAP", "UNION"), graph.items.map { item -> graph.nodes.single { it.nodeId == item.rootNodeId }.kind.name })
+        assertNode(graph, "type/0/key/0", "type/0", "key", 0L, "VALUE_PRIMITIVE")
+        assertNode(graph, "type/0/value/0", "type/0", "value", 0L, "VALUE_PRIMITIVE")
+        assertEquals("string", graph.nodes.single { it.nodeId == "type/0/key/0" }.attributes.primitive)
+        assertEquals("u32", graph.nodes.single { it.nodeId == "type/0/value/0" }.attributes.primitive)
+
+        assertNode(graph, "type/1/case/0", "type/1", "case", 0L, "CASE")
+        assertNode(graph, "type/1/case/1", "type/1", "case", 1L, "CASE")
+        assertEquals(listOf("a", "b"), listOf(0, 1).map { i -> graph.nodes.single { it.nodeId == "type/1/case/$i" }.attributes.name })
+        assertNode(graph, "type/1/case/0/value/0", "type/1/case/0", "value", 0L, "VALUE_PRIMITIVE")
+        assertNode(graph, "type/1/case/1/value/0", "type/1/case/1", "value", 0L, "VALUE_TYPE_INDEX")
+        assertGraphLinksResolve(graph)
+
+        val json = Json.encodeToString(graph)
+        assertTrue(json.contains("\"map\""), json)
+        assertTrue(json.contains("\"union\""), json)
+    }
+
+    @Test
+    fun `core export declaration carries an external type child`() {
+        val graph = componentTypeGraph(listOf(ComponentInstanceType(listOf(WasmComponentCoreModuleType(listOf(
+            ComponentCoreModuleExportDeclaration(10, 3, "mem", WasmMemType(WasmFixedI32Limits(1, 2))),
+            ComponentCoreModuleExportDeclaration(13, 4, "g", WasmGlobalType(WasmI32Type, true)),
+        ))))))
+
+        val decls = graph.nodes.filter { it.kind.name == "CORE_EXPORT_DECLARATION" }
+        assertEquals(listOf("mem", "g"), decls.map { it.attributes.name })
+        assertEquals(listOf(10L, 13L), decls.map { it.attributes.offsetBytes })
+        assertEquals(listOf(3L, 4L), decls.map { it.attributes.sizeBytes })
+        assertTrue(decls.all { it.attributes.index == null && it.attributes.externType == null })
+        val externals = decls.map { decl -> graph.nodes.single { it.parentNodeId == decl.nodeId && it.childRole == "external_type" } }
+        assertEquals(listOf("EXTERNAL_MEMORY", "EXTERNAL_GLOBAL"), externals.map { it.kind.name })
+        assertEquals(listOf(0L, 0L), externals.map { it.childIndex })
+        assertEquals(true, externals[1].attributes.mutable)
+        assertGraphLinksResolve(graph)
     }
 
     @Test
@@ -315,5 +368,6 @@ class ComponentTypeGraphQueryTest {
         ComponentCoreSort.Type -> "type"
         ComponentCoreSort.Module -> "module"
         ComponentCoreSort.Instance -> "instance"
+        ComponentCoreSort.Tag -> "tag"
     }
 }

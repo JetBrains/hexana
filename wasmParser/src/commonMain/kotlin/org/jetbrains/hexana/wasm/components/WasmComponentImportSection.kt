@@ -37,27 +37,22 @@ class WasmComponentImportSection(sectionSize: Int, sectionOffset: Int, contentSi
 object ComponentImportSection {
     fun CommonByteBuffer.importRecord(): WasmComponentImport {
         val offset = position()
-        return when(get()) {
-            0x00.toByte() -> {
-                val importName = consumeString()
-                val externDescription = externDescription()
-                WasmComponentImport(offset, position() - offset, importName,null, externDescription)
-            }
-            0x01.toByte() -> {
-                val importName = consumeString()
-                val version = consumeString()
-                val externDescription = externDescription()
-                WasmComponentImport(offset, position() - offset, importName, version, externDescription)
-            }
-            else -> throw IllegalArgumentException("Invalid import record type")
-        }
+        val name = componentExternName()
+        val externDescription = externDescription()
+        return WasmComponentImport(
+            offset, position() - offset, name.name, name.versionSuffix, externDescription,
+            name.implements, name.externalId,
+        )
     }
 }
 
+/** A component `import`; [version], [implements] and [externalId] are the `nameattributes` 0x02 attributes. */
 class WasmComponentImport(
     val offset: Int,
     val size: Int,
     val importName: String,
     val version: String? = null,
-    val externDescription: ComponentExternDescription
+    val externDescription: ComponentExternDescription,
+    val implements: String? = null,
+    val externalId: String? = null,
 )

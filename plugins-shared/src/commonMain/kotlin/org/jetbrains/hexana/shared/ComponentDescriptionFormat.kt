@@ -17,6 +17,7 @@ fun componentSortIndexLabel(sortIndex: ComponentSortIndex): String {
             is ComponentCoreSort.Type -> "Core:Type(${sortIndex.index})"
             is ComponentCoreSort.Module -> "Core:Module(${sortIndex.index})"
             is ComponentCoreSort.Instance -> "Core:Instance(${sortIndex.index})"
+            is ComponentCoreSort.Tag -> "Core:Tag(${sortIndex.index})"
         }
     }
 }

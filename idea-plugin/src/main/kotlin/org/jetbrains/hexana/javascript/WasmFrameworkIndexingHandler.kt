@@ -431,6 +431,8 @@ class WasmFrameworkIndexingHandler: FrameworkIndexingHandler() {
             is ComponentResourceType -> JSAnyType.get(source)
             is ComponentStreamType -> JSAnyType.get(source)
             is ComponentFutureType -> JSAnyType.get(source)
+            is ComponentMapType -> JSAnyType.get(source)
+            is ComponentUnionType -> JSAnyType.get(source)
             is ComponentArrayType -> mapArrayTypeToJs(defType, allTypes, source, cache)
             is ComponentAliasedType -> {
                 val target = defType.alias.aliasTarget

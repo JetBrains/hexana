@@ -51,8 +51,15 @@ fun CommonByteBuffer.importRecord(): WasmImportRecord {
     val offset = position()
     val prefix = consumeString()
     val name = consumeString()
+    val type = coreExternType()
+    val element = WasmImportRecord(offset, sizeFromOffset(offset), prefix, name, type)
+    return element
+}
+
+/** Reads a core `externtype` (import description): func type index, table, memory, global or tag. */
+fun CommonByteBuffer.coreExternType(): WasmExternalType {
     val rawType = get()
-    val type = when (rawType) {
+    return when (rawType) {
         0x00.toByte() -> WasmTypeIndexExternalType(consumeUnsignedUInt().toLong())
         0x01.toByte() -> {
             val refType = referenceType()!!
@@ -70,10 +77,11 @@ fun CommonByteBuffer.importRecord(): WasmImportRecord {
             WasmTagType(WasmTypeIndexExternalType(consumeUnsignedUInt().toLong()))
         }
 
-        else -> error("unknown import type: $rawType")
+        else -> throw WasmParseException(
+            "unknown extern type kind 0x${(rawType.toInt() and 0xff).toString(16).padStart(2, '0')} " +
+                "at offset 0x${(position() - 1).toString(16)}"
+        )
     }
-    val element = WasmImportRecord(offset, sizeFromOffset(offset), prefix, name, type)
-    return element
 }
 
 sealed class WasmExternalType(val type: Byte)

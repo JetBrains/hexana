@@ -76,6 +76,12 @@ class ComponentBorrowType(val idx: UInt) : ComponentDefValueType()
 class ComponentStreamType(val stream: ComponentValueType? = null) : ComponentDefValueType()
 class ComponentFutureType(val future: ComponentValueType? = null) : ComponentDefValueType()
 
+/** `defvaltype ::= 0x63 k:<valtype> v:<valtype>` — `(map k v)` 🗺️. */
+class ComponentMapType(val key: ComponentValueType, val value: ComponentValueType) : ComponentDefValueType()
+
+/** `defvaltype ::= 0x62 lt*:vec(<labelvaltype>)` — `(union (case "l" t)*)` 💍. */
+class ComponentUnionType(val cases: List<LabelValueType>) : ComponentDefValueType()
+
 class LabelValueType(val label: String, val value: ComponentValueType)
 class CaseLabelValueType(val label: String, val value: ComponentValueType? = null)
 
@@ -99,8 +105,23 @@ class ComponentInstanceDeclaration(val id: InstanceDeclaration): ComponentDeclar
 
 class ComponentInstanceType(val cd: List<InstanceDeclaration>): ComponentDefType()
 
-class ImportDeclaration(val importName: String, val ed: ComponentExternDescription, val versionSuffix: String? = null): ComponentDeclaration()
-class ExportDeclaration(val exportName: String, val ed: ComponentExternDescription, val versionSuffix: String? = null): InstanceDeclaration
+/** `importdecl`; [versionSuffix], [implements] and [externalId] come from the `nameattributes` 0x02 attributes. */
+class ImportDeclaration(
+    val importName: String,
+    val ed: ComponentExternDescription,
+    val versionSuffix: String? = null,
+    val implements: String? = null,
+    val externalId: String? = null,
+): ComponentDeclaration()
+
+/** `exportdecl`; [versionSuffix], [implements] and [externalId] come from the `nameattributes` 0x02 attributes. */
+class ExportDeclaration(
+    val exportName: String,
+    val ed: ComponentExternDescription,
+    val versionSuffix: String? = null,
+    val implements: String? = null,
+    val externalId: String? = null,
+): InstanceDeclaration
 
 sealed class ComponentExternDescription
 class ComponentExternCoreType(val idx: UInt): ComponentExternDescription()
@@ -120,13 +141,17 @@ class TypeBoundSubResource(): TypeBound()
 
 sealed class ComponentResourceType: ComponentDefValueType()
 class ComponentAsyncFuncResourceType(val funcIdx: UInt, val callbackIdx: UInt?): ComponentResourceType()
-class ComponentSyncFuncResourceType(val funcIdx: UInt? = null): ComponentResourceType()
+/**
+ * `resourcetype ::= 0x3f t:<core:valtype> f?:<core:funcidx>?`. [funcIdx] is the destructor (`null` = none),
+ * [rep] the core valtype byte of the representation (`0x7f` = i32).
+ */
+class ComponentSyncFuncResourceType(val funcIdx: UInt? = null, val rep: Byte = 0x7f): ComponentResourceType()
 
 interface InstanceDeclaration
 fun CommonByteBuffer.componentDefType(): ComponentDefType {
     val byte = get()
     return when (byte) {
-        in 0x64.toByte()..0x7f.toByte() -> {
+        in 0x62.toByte()..0x7f.toByte() -> {
             position(position() - 1)
             componentDefValType()
         }
@@ -139,11 +164,22 @@ fun CommonByteBuffer.componentDefType(): ComponentDefType {
             componentInstantType()
         }
 
-        0x3e.toByte(), 0x3f.toByte() -> {
+        0x3e.toByte() -> {
             val subByte = get()
             if (subByte == 0x7f.toByte()) {
-                componentResourceType(0x3e.toByte() == byte)
-            } else throw WasmParseException("Unsupported component resource type discriminator: 0x${subByte.toInt().and(0xff).toString(16)}")
+                componentResourceType(true)
+            } else throw WasmParseException("Unsupported component resource type discriminator: 0x${subByte.hex()}")
+        }
+
+        0x3f.toByte() -> {
+            val repOffset = position()
+            val rep = get()
+            if (rep !in CORE_NUMERIC_VALTYPES) {
+                throw WasmParseException(
+                    "Unsupported resource representation 0x${rep.hex()} at offset 0x${repOffset.toString(16)}",
+                )
+            }
+            ComponentSyncFuncResourceType(readOptional("resource destructor") { consumeUnsignedUInt() }, rep)
         }
 
         0x40.toByte(), 0x43.toByte() -> {
@@ -162,14 +198,19 @@ fun CommonByteBuffer.componentDefValType(): ComponentDefValueType {
             position(position() - 1)
             ComponentPrimitiveValueType(componentPrimitiveType()!!)
         }
-        0x65.toByte() -> {
-            val isNotNull = isNull()
-            if (isNotNull) ComponentFutureType(componentValueType()) else ComponentFutureType()
+        0x62.toByte() -> {
+            ComponentUnionType(mutableListOf<LabelValueType>().apply {
+                consumeArray {
+                    add(labelValueType())
+                }
+            })
         }
-        0x66.toByte() -> {
-            val isNotNull = isNull()
-            if (isNotNull) ComponentStreamType(componentValueType()) else ComponentStreamType()
+        0x63.toByte() -> {
+            val key = componentValueType()
+            ComponentMapType(key, componentValueType())
         }
+        0x65.toByte() -> ComponentFutureType(readOptional("future payload") { componentValueType() })
+        0x66.toByte() -> ComponentStreamType(readOptional("stream payload") { componentValueType() })
         0x67.toByte() -> {
             ComponentArrayType(componentValueType(), consumeUnsignedUInt())
         }
@@ -180,14 +221,8 @@ fun CommonByteBuffer.componentDefValType(): ComponentDefValueType {
             ComponentOwnType(consumeUnsignedUInt())
         }
         0x6a.toByte() -> {
-            val result = if (isNull())
-                componentValueType()
-            else
-                null
-            val error = if (isNull())
-                componentValueType()
-            else
-                null
+            val result = readOptional("result ok type") { componentValueType() }
+            val error = readOptional("result error type") { componentValueType() }
             ComponentResultType(result, error)
         }
         0x6b.toByte() -> {
@@ -220,15 +255,16 @@ fun CommonByteBuffer.componentDefValType(): ComponentDefValueType {
         0x71.toByte() -> {
             val variants = mutableListOf<CaseLabelValueType>()
             consumeArray {
-                val labelLength = consumeUnsignedInt()
-                if (labelLength > remaining()) {
-                    throw WasmParseException("Invalid variant case label length $labelLength exceeds remaining section bytes (${remaining()})")
+                // case ::= l:<labellit> t?:<valtype>? 0x00
+                val label = consumeString()
+                val caseType = CaseLabelValueType(label, readOptional("variant case type") { componentValueType() })
+                val trailerOffset = position()
+                val trailer = get()
+                if (trailer != 0x00.toByte()) {
+                    throw WasmParseException(
+                        "Invalid variant case trailer 0x${trailer.hex()} at offset 0x${trailerOffset.toString(16)}",
+                    )
                 }
-                val array = ByteArray(labelLength)
-                get(array, 0, labelLength)
-                val labelType = consumeString()
-                val isNotNull = isNull()
-                val caseType = if (isNotNull) CaseLabelValueType(labelType, componentValueType()) else CaseLabelValueType(labelType)
                 variants.add(caseType)
             }
             ComponentVariantType(variants)
@@ -244,7 +280,8 @@ fun CommonByteBuffer.componentDefValType(): ComponentDefValueType {
     }
 }
 
-private fun CommonByteBuffer.isNull(): Boolean = get() == 0x01.toByte()
+/** Core numeric valtypes allowed as a resource representation: i32, i64, f32, f64. */
+private val CORE_NUMERIC_VALTYPES = setOf<Byte>(0x7f, 0x7e, 0x7d, 0x7c)
 
 fun CommonByteBuffer.componentValueType(): ComponentValueType {
     return componentPrimitiveType()?.let { ComponentPrimitiveValueType(it) } ?: run {
@@ -286,11 +323,8 @@ fun CommonByteBuffer.componentDeclaration(): ComponentDeclaration {
 }
 
 fun CommonByteBuffer.importDeclaration(): ImportDeclaration {
-    return when (get()) {
-        0x00.toByte() -> ImportDeclaration(consumeString(), externDescription())
-        0x01.toByte() -> ImportDeclaration(consumeString(), externDescription(), consumeString())
-        else -> throw WasmParseException("Unsupported component import declaration discriminator")
-    }
+    val name = componentExternName()
+    return ImportDeclaration(name.name, externDescription(), name.versionSuffix, name.implements, name.externalId)
 }
 
 fun CommonByteBuffer.instanceDeclaration(): InstanceDeclaration {
@@ -313,11 +347,8 @@ fun CommonByteBuffer.instanceDeclaration(): InstanceDeclaration {
 }
 
 fun CommonByteBuffer.exportDeclaration(): ExportDeclaration {
-    return when (get()) {
-        0x00.toByte() -> ExportDeclaration(consumeString(), externDescription())
-        0x01.toByte() -> ExportDeclaration(consumeString(), externDescription(), consumeString())
-        else -> throw WasmParseException("Unsupported component export declaration discriminator")
-    }
+    val name = componentExternName()
+    return ExportDeclaration(name.name, externDescription(), name.versionSuffix, name.implements, name.externalId)
 }
 
 fun CommonByteBuffer.componentType(): ComponentType {
@@ -336,18 +367,17 @@ fun CommonByteBuffer.componentInstantType(): ComponentInstanceType  {
     return ComponentInstanceType(list)
 }
 
+/**
+ * Reads the resource body after the `0x7f` rep byte. [isAsync] = legacy `0x3e` (dtor + optional callback);
+ * otherwise `0x3f` with an optional dtor.
+ */
 fun CommonByteBuffer.componentResourceType(isAsync: Boolean): ComponentResourceType {
     return if (isAsync) {
         val funcIdx = consumeUnsignedUInt()
-        val isNotNull = get() == 0x01.toByte()
-        val callbackIdx = if (isNotNull)
-            consumeUnsignedUInt()
-        else
-            null
+        val callbackIdx = readOptional("resource callback") { consumeUnsignedUInt() }
         ComponentAsyncFuncResourceType(funcIdx, callbackIdx)
     } else {
-        val funcIdx = consumeUnsignedUInt()
-        ComponentSyncFuncResourceType(funcIdx)
+        ComponentSyncFuncResourceType(readOptional("resource destructor") { consumeUnsignedUInt() })
     }
 }
 
@@ -383,7 +413,7 @@ fun CommonByteBuffer.typeBound(): TypeBound {
     return when(val bound = get()) {
         0x00.toByte() -> TypeBoundType(consumeUnsignedUInt())
         0x01.toByte() -> TypeBoundSubResource()
-        else -> error("Invalid type bound discriminant: 0x${bound.toString(16)}")
+        else -> throw WasmParseException("Invalid type bound discriminant: 0x${bound.hex()}")
     }
 }
 
@@ -400,16 +430,29 @@ fun CommonByteBuffer.componentFunctionType(isAsync: Boolean): ComponentRoutineTy
     consumeArray {
         params.add(labelValueType())
     }
-    val v = get()
-    val results = when (v) {
-        0x00.toByte() -> componentValueType()
-        0x01.toByte() -> ComponentVoidType.also { get() /* read 0x00 */ }
-        else -> throw WasmParseException("Unsupported component function result discriminator")
-    }
+    val results = componentResultList()
     return if(isAsync) {
         ComponentAsyncFunctionType(params, results)
     } else {
         ComponentFunctionType(params, results)
+    }
+}
+
+/** Reads `resultlist ::= 0x00 t:<valtype> | 0x01 0x00`; anything else throws [WasmParseException]. */
+fun CommonByteBuffer.componentResultList(): ComponentReturnType {
+    val offset = position()
+    return when (val v = get()) {
+        0x00.toByte() -> componentValueType()
+        0x01.toByte() -> {
+            val tail = get()
+            if (tail != 0x00.toByte()) {
+                throw WasmParseException("Invalid empty result list 0x01 0x${tail.hex()} at offset 0x${offset.toString(16)}")
+            }
+            ComponentVoidType
+        }
+        else -> throw WasmParseException(
+            "Unsupported component function result discriminator 0x${v.hex()} at offset 0x${offset.toString(16)}",
+        )
     }
 }
 

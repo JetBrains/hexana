@@ -23,6 +23,7 @@ enum class ComponentTypeNodeKind {
     @SerialName("list") LIST, @SerialName("array") ARRAY, @SerialName("tuple") TUPLE, @SerialName("flags") FLAGS,
     @SerialName("enum") ENUM, @SerialName("option") OPTION, @SerialName("result") RESULT, @SerialName("own") OWN,
     @SerialName("borrow") BORROW, @SerialName("stream") STREAM, @SerialName("future") FUTURE,
+    @SerialName("map") MAP, @SerialName("union") UNION,
     @SerialName("function") FUNCTION, @SerialName("async_function") ASYNC_FUNCTION,
     @SerialName("component") COMPONENT, @SerialName("instance") INSTANCE,
     @SerialName("sync_func_resource") SYNC_FUNC_RESOURCE, @SerialName("async_func_resource") ASYNC_FUNC_RESOURCE,

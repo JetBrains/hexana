@@ -6,7 +6,7 @@ import org.jetbrains.hexana.wasm.WasmRange
 import org.jetbrains.hexana.wasm.components.WasmComponentCoreType
 import org.jetbrains.hexana.wasm.sections.StandardTypesParser.recType
 import org.jetbrains.hexana.wasm.sections.StandardTypesParser.subtype
-import org.jetbrains.hexana.wasm.sections.StandardTypesParser.subtypeFromCode
+import org.jetbrains.hexana.wasm.sections.StandardTypesParser.coreRecType
 
 class WasmSectionTypes(sectionSize: Int, sectionOffset: Int, contentSize: Int, contentOffset: Int) :
     WasmSection("Types", sectionSize, sectionOffset, contentSize, contentOffset) {
@@ -49,19 +49,22 @@ class WasmSectionTypes(sectionSize: Int, sectionOffset: Int, contentSize: Int, c
      */
     fun CommonByteBuffer.parseTypesPartial(): Pair<List<WasmTypeRecord>, Int?> = run {
         position(contentOffset)
-        consumeArrayPartial(contentOffset + contentSize) {
-            val offset = position()
-            // Type-group discriminants are S33 SLEB128 values per the GC spec.
-            when (val typCode = getSLEB128().toInt()) {
-                -0x32 -> recType()
-                else -> subtypeFromCode(typCode, offset)
-            }
-        }.let { it.values to it.failureOffset }
+        consumeArrayPartial(contentOffset + contentSize) { coreRecType() }.let { it.values to it.failureOffset }
     }
 
 }
 
 object StandardTypesParser {
+    /** Reads one core `rectype` (a `rec` group or a single `subtype`), as stored in a type section entry. */
+    fun CommonByteBuffer.coreRecType(): WasmTypeRecord {
+        val offset = position()
+        // Type-group discriminants are S33 SLEB128 values per the GC spec.
+        return when (val typCode = getSLEB128().toInt()) {
+            -0x32 -> recType()
+            else -> subtypeFromCode(typCode, offset)
+        }
+    }
+
     fun CommonByteBuffer.recType(): WasmTypeRecord {
         val subtype = mutableListOf<WasmTypeRecord>()
         val offset = position()

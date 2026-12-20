@@ -21,15 +21,8 @@ class WasmInstanceSection(sectionSize: Int, sectionOffset: Int, contentSize: Int
 
     constructor(s: WasmSectionUnresolved) : this(s.sectionSize, s.sectionOffset, s.contentSize, s.contentOffset)
 
-    fun CommonByteBuffer.parseInstances(): List<InstanceExpression> {
-        position(contentOffset)
-        val instanceExpressions = mutableListOf<InstanceExpression>()
-        consumeArray(contentOffset + contentSize) {
-            val instance = instanceExpression()
-            if (instance != null) instanceExpressions.add(instance)
-        }
-        return instanceExpressions
-    }
+    /** Returns the decoded instance prefix; stops at the first unknown or malformed entry, never throws. */
+    fun CommonByteBuffer.parseInstances(): List<InstanceExpression> = parseInstancesPartial().first
 
     /** Returns the decoded instance prefix and the first unreadable entry offset. */
     fun CommonByteBuffer.parseInstancesPartial(): Pair<List<InstanceExpression>, Int?> = run {
