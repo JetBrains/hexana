@@ -1,7 +1,11 @@
 package org.jetbrains.hexana.vscode
 
 import kotlinx.browser.document
+import kotlinx.browser.window
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.test.runTest
 import org.w3c.dom.HTMLElement
+import kotlin.coroutines.resume
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -84,5 +88,32 @@ class HexScrollerTest {
         scroller.scrollToRow(1_000)
         scroller.ensureRowVisible(1_030)
         assertEquals(1_030L - scroller.visibleRows + 1, scroller.topRow)
+    }
+
+    private suspend fun nextFrames() = suspendCancellableCoroutine<Unit> { cont ->
+        window.requestAnimationFrame { window.requestAnimationFrame { cont.resume(Unit) } }
+    }
+
+    @Test
+    fun aViewportThatResizesWithoutScrollingIsFollowed() = runTest {
+        val scroller = HexScroller()
+        scroller.totalRows = 5L * 1024 * 1024 * 1024 / 16
+        val element = container(scroller.spacerPx)
+        element.style.height = "820px" // the editor before the tabs panel takes its share
+        val detach = scroller.attach(element)
+        assertEquals(40L, scroller.visibleRows)
+
+        element.style.height = "${viewport}px"
+        nextFrames()
+        assertEquals(20L, scroller.visibleRows, "the height follows the element, no scroll event needed")
+
+        // A jump that puts the row last must leave it on screen.
+        val row = 300_000_123L
+        scroller.ensureRowVisible(row)
+        scroller.onScroll(element.scrollTop, element.clientHeight)
+        val shownRows = (element.clientHeight - ROW_HEIGHT_PX) / ROW_HEIGHT_PX
+        assertTrue(row >= scroller.topRow && row < scroller.topRow + shownRows, "row $row, top ${scroller.topRow}")
+        detach()
+        assertEquals(null, scroller.container)
     }
 }
