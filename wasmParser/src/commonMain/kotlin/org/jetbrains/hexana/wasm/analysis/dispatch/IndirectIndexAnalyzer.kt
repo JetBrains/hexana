@@ -4,6 +4,7 @@ import org.jetbrains.hexana.wasm.opcodes.OpCode
 import org.jetbrains.hexana.wasm.opcodes.OpCodeWithOffset
 import org.jetbrains.hexana.wasm.opcodes.OpCodes
 import org.jetbrains.hexana.wasm.opcodes.numeric.I32
+import org.jetbrains.hexana.wasm.opcodes.numeric.I64
 
 /**
  * What is statically evident about the table-index operand of a
@@ -47,7 +48,7 @@ fun resolveIndirectIndexProvenance(opcodes: List<OpCode>, siteOffset: Int): Indi
     fun describeBase(op: OpCode?): String = when (op) {
         is OpCodes.Local.Get -> "local ${op.value}"
         is OpCodes.Global.Get -> "global ${op.value}"
-        is OpCodes.Memory.i32.Load -> "i32.load(+${op.value.offset})"
+        is OpCodes.Memory.i32.Load -> "i32.load(+${op.value.offsetText})"
         else -> "<expr>"
     }
 
@@ -61,8 +62,18 @@ fun resolveIndirectIndexProvenance(opcodes: List<OpCode>, siteOffset: Int): Indi
             if (isSite) {
                 result = when (val p = previous) {
                     is I32.Const -> IndirectIndexProvenance.Const(p.value)
-                    is OpCodes.Memory.i32.Load ->
-                        IndirectIndexProvenance.Load(p.value.offset, describeBase(beforePrevious))
+                    // table64: the index is an i64; slots outside the Int range are not modelled.
+                    is I64.Const -> if (p.value in 0L..Int.MAX_VALUE.toLong()) {
+                        IndirectIndexProvenance.Const(p.value.toInt())
+                    } else {
+                        IndirectIndexProvenance.Unknown
+                    }
+                    // memarg offsets are u64; a byte offset outside the Int range is not modelled.
+                    is OpCodes.Memory.i32.Load -> if (p.value.offset in 0L..Int.MAX_VALUE.toLong()) {
+                        IndirectIndexProvenance.Load(p.value.offset.toInt(), describeBase(beforePrevious))
+                    } else {
+                        IndirectIndexProvenance.Unknown
+                    }
                     is OpCodes.Local.Get -> IndirectIndexProvenance.Local(p.value.toInt())
                     else -> IndirectIndexProvenance.Unknown
                 }

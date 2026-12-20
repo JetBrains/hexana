@@ -31,8 +31,6 @@ import org.jetbrains.hexana.wasm.sections.WasmExportRecordEntry
 import org.jetbrains.hexana.wasm.sections.WasmExternRefHeapType
 import org.jetbrains.hexana.wasm.sections.WasmF32Type
 import org.jetbrains.hexana.wasm.sections.WasmF64Type
-import org.jetbrains.hexana.wasm.sections.WasmFixedI32Limits
-import org.jetbrains.hexana.wasm.sections.WasmFixedI64Limits
 import org.jetbrains.hexana.wasm.sections.WasmFunctionExportRecordEntry
 import org.jetbrains.hexana.wasm.sections.WasmFuncHeapType
 import org.jetbrains.hexana.wasm.sections.WasmGlobalExportRecordEntry
@@ -151,6 +149,19 @@ public class WasmHexanaWatRenderer(
         provider.wasmModule?.memorySection?.let { section ->
             with(section) { provider.bytes.scan() }
         } ?: emptyList()
+    }
+
+    /**
+     * [EditableRowInfo.memory64] of this module. When an import entry cannot be
+     * decoded, the number of imported memories is unknown, so the defined ones
+     * have no known index and are left out.
+     */
+    private val memory64: List<Boolean> by lazy {
+        val (imports, failureOffset) = provider.wasmModule?.importSection?.let { section ->
+            with(section) { provider.bytes.getImportRecordsPartial() }
+        } ?: (emptyList<WasmImportRecord>() to null)
+        val imported = imports.mapNotNull { (it.type as? WasmMemType)?.limits?.is64 }
+        if (failureOffset != null) imported else imported + memoryRecords.map { it.limits.is64 }
     }
 
     private val tableRecords: List<WasmTableEntry> by lazy {
@@ -310,6 +321,7 @@ public class WasmHexanaWatRenderer(
                     // bounds-checked against the function's params + locals.
                     localCount = localCount,
                     cascade = cascadeContext,
+                    memory64 = memory64,
                 )
                 localsRowMeta != null && isLocalsDeclRow(rowTokens) -> EditableRowInfo(
                     op = null,
@@ -770,20 +782,23 @@ public class WasmHexanaWatRenderer(
 
     /**
      * Compact WAT rendering of a Data init expression (typically
-     * `i32.const N; end`). Drops the trailing `end` and emits only the
-     * expression's leading instruction for readability — every init expr
-     * in real binaries is a single constant push.
+     * `i32.const N; end`). Emits every instruction of the expression, so an
+     * extended-const offset such as `i64.const a i64.const b i64.add` shows
+     * the whole address computation, not only its first constant.
      */
     private fun initExprWat(ops: List<OpCode>): String {
         // The parser strips the trailing `end` byte (it's an expression
-        // terminator, not an instruction), so the first remaining opcode
-        // is the actual init expression value.
-        val first = ops.firstOrNull() ?: return "<empty>"
-        return when (first) {
-            is I32.Const -> "i32.const ${first.value}"
-            is I64.Const -> "i64.const ${first.value}"
-            is OpCodes.Global.Get -> "global.get ${(first as OpCodeWithValue<*>).value}"
-            else -> first::class.simpleName ?: "?"
+        // terminator, not an instruction), so every remaining opcode is part
+        // of the init expression.
+        if (ops.isEmpty()) return "<empty>"
+        return ops.joinToString(" ") { op ->
+            when (op) {
+                is I32.Const -> "i32.const ${op.value}"
+                is I64.Const -> "i64.const ${op.value}"
+                is OpCodes.Global.Get -> "global.get ${(op as OpCodeWithValue<*>).value}"
+                // extended-const arithmetic (i32/i64.add/sub/mul) and anything else: the shared mnemonic table.
+                else -> watFor(op)
+            }
         }
     }
 
@@ -1033,11 +1048,7 @@ public class WasmHexanaWatRenderer(
         else -> "tag / unknown"
     }
 
-    private fun limitsText(limits: WasmLimits<*>): String {
-        val min = limits.min
-        val max = limits.max
-        return if (max == null) "$min" else "$min $max"
-    }
+    private fun limitsText(limits: WasmLimits<*>): String = watLimitsText(limits)
 
     /**
      * Emit a descriptor slice as one or more `xxd`-style rows — same
@@ -1870,23 +1881,29 @@ public class WasmHexanaWatRenderer(
         else -> type.toString()
     }
 
+    /** Token form of [watLimitsText]: `[i64] min [max] [shared] [(pagesize 0xN)]`. */
     private fun appendLimits(out: MutableList<RenderToken>, limits: WasmLimits<*>) {
+        if (limits.is64) {
+            out += space()
+            out += keyword("i64")
+        }
         out += space()
-        out += RenderToken(limits.min.toString(), RenderTokenKind.NUMBER)
-        when (limits) {
-            is WasmFixedI32Limits -> {
-                out += space()
-                out += RenderToken(limits.max.toString(), RenderTokenKind.NUMBER)
-                if (limits.shared) {
-                    out += space()
-                    out += keyword("shared")
-                }
-            }
-            is WasmFixedI64Limits -> {
-                out += space()
-                out += RenderToken(limits.max.toString(), RenderTokenKind.NUMBER)
-            }
-            else -> Unit
+        out += RenderToken(unsignedLimitText(limits.min), RenderTokenKind.NUMBER)
+        limits.max?.let {
+            out += space()
+            out += RenderToken(unsignedLimitText(it), RenderTokenKind.NUMBER)
+        }
+        if (limits.isShared) {
+            out += space()
+            out += keyword("shared")
+        }
+        limits.pageSizeLog2?.let {
+            out += space()
+            out += punct("(")
+            out += keyword("pagesize")
+            out += space()
+            out += RenderToken(watPageSizeText(it), RenderTokenKind.NUMBER)
+            out += punct(")")
         }
     }
 
@@ -2238,7 +2255,7 @@ public class WasmHexanaWatRenderer(
         }
 
         return when (op) {
-            // -- Memory load/store (1 + 2 ULEB128: align, offset) -----------
+            // -- Memory load/store (1 + memarg: align [+ memidx] + offset) ---
             is OpCodes.Memory.i32.Load, is OpCodes.Memory.i32.Load8_S, is OpCodes.Memory.i32.Load8_U,
             is OpCodes.Memory.i32.Load16_S, is OpCodes.Memory.i32.Load16_U,
             is OpCodes.Memory.i32.Store, is OpCodes.Memory.i32.Store8, is OpCodes.Memory.i32.Store16,
@@ -2248,7 +2265,7 @@ public class WasmHexanaWatRenderer(
             is OpCodes.Memory.i64.Store, is OpCodes.Memory.i64.Store8,
             is OpCodes.Memory.i64.Store16, is OpCodes.Memory.i64.Store32,
             is OpCodes.Memory.f32.Load, is OpCodes.Memory.f32.Store,
-            is OpCodes.Memory.f64.Load, is OpCodes.Memory.f64.Store -> twoUleb128Length(source, atOffset + 1)
+            is OpCodes.Memory.f64.Load, is OpCodes.Memory.f64.Store -> 1 + memArgByteLength(source, atOffset + 1)
 
             // -- memory.size / memory.grow: 1 + 1 ULEB128 (memidx, usually 0)
             is OpCodes.Memory.Size, is OpCodes.Memory.Grow ->

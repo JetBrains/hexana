@@ -1,7 +1,17 @@
 package org.jetbrains.hexana.wasm.opcodes
 
 
-data class MemArg(val align: Int, val offset: Int)
+/**
+ * Memory immediate of a load/store/atomic/SIMD memory instruction.
+ *
+ * @property align alignment exponent with the multi-memory flag (bit 6) cleared.
+ * @property offset the u64 static offset, stored as its raw 64 bits; render it with [offsetText].
+ * @property memIdx the addressed memory, 0 when the encoding has no explicit index.
+ */
+data class MemArg(val align: Int, val offset: Long, val memIdx: Int = 0) {
+    /** The offset as an unsigned decimal, the form WAT and MCP output use. */
+    val offsetText: String get() = offset.toULong().toString()
+}
 
 interface OpCode
 

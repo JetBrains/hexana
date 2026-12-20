@@ -265,8 +265,10 @@ val FunctionMemoryWriteResultClass = class_("FunctionMemoryWriteResult") {
     string("op").describe("Memory-writing instruction mnemonic.")
     string("text").describe("Full decoded memory-writing instruction text.")
     nullable("offset", of = long()).describe("Instruction byte offset when the parser provides one.")
-    nullable("memoryOffset", of = int()).describe("Static memory offset from memarg for store-like instructions.")
+    nullable("memoryOffset", of = long()).describe("Static memory offset from memarg for store-like instructions.")
     nullable("alignment", of = int()).describe("Alignment from memarg for store-like instructions.")
+    nullable("memoryIndex", of = int())
+        .describe("Target memory index from memarg; omitted for memory 0.")
 }
 
 val FunctionCallGraphResultClass = class_("FunctionCallGraphResult") {

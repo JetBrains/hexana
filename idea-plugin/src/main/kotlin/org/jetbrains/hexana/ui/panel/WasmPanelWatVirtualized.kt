@@ -1655,6 +1655,7 @@ private fun WatRowItem(
             insertOffset = editable.opStart + editable.opEncodedLength.toLong(),
             cascade = editable.cascade,
             localCount = editable.localCount,
+            memory64 = editable.memory64,
             editableDoc = editableDoc,
             provider = provider,
             chunk = chunk,
@@ -2366,6 +2367,7 @@ private fun commitRowEdit(
         text = text,
         localCount = info.localCount,
         cascade = null,
+        memory64 = info.memory64,
     )
     if (noCascade is RowEncodeResult.Success) {
         return applyOps(noCascade)
@@ -2389,6 +2391,7 @@ private fun commitRowEdit(
             oldRowLength = info.opEncodedLength,
             text = text,
             localCount = info.localCount,
+            memory64 = info.memory64,
         )
         when (appendResult) {
             is RowEncodeResult.Success -> return applyOps(appendResult)
@@ -2413,6 +2416,7 @@ private fun commitRowEdit(
             text = text,
             localCount = info.localCount,
             cascade = info.cascade,
+            memory64 = info.memory64,
         ),
     )
 }
@@ -2430,6 +2434,8 @@ private fun InsertedInstructionRow(
     insertOffset: Long,
     cascade: org.jetbrains.hexana.providers.format.CascadeContext?,
     localCount: Int?,
+    /** See [EditableRowInfo.memory64]. */
+    memory64: List<Boolean>,
     editableDoc: EditableBinaryDocument,
     /**
      * Provider + chunk are needed to attempt append+redirect when an
@@ -2457,7 +2463,7 @@ private fun InsertedInstructionRow(
             onClose()
             return true
         }
-        val err = commitInsertEdit(editableDoc, insertOffset, cascade, localCount, fieldText, provider, chunk, isAppendedFunc)
+        val err = commitInsertEdit(editableDoc, insertOffset, cascade, localCount, memory64, fieldText, provider, chunk, isAppendedFunc)
         lastError = err
         return err == null
     }
@@ -2561,6 +2567,8 @@ private fun commitInsertEdit(
     insertOffset: Long,
     cascade: org.jetbrains.hexana.providers.format.CascadeContext?,
     localCount: Int?,
+    /** See [EditableRowInfo.memory64]. */
+    memory64: List<Boolean>,
     text: String,
     provider: WasmBinaryProvider? = null,
     chunk: BinaryChunk.Element? = null,
@@ -2599,6 +2607,7 @@ private fun commitInsertEdit(
             oldRowLength = 0,
             text = text,
             localCount = localCount,
+            memory64 = memory64,
         )
         when (appendResult) {
             is RowEncodeResult.Success -> return applyOps(appendResult.ops)
@@ -2617,6 +2626,7 @@ private fun commitInsertEdit(
         text = text,
         localCount = localCount,
         cascade = cascade,
+        memory64 = memory64,
     )
     return when (result) {
         is RowEncodeResult.Success -> applyOps(result.ops)

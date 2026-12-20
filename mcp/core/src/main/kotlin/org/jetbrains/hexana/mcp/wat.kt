@@ -207,7 +207,9 @@ internal fun OpCode.watString(): CharSequence {
     }
 }
 
-private fun MemArg.watString() = "offset=$offset align=$align"
+// The memidx precedes the offset (text 6.5.7) and is printed only for a non-default memory.
+private fun MemArg.watString() =
+    (if (memIdx != 0) "$memIdx " else "") + "offset=$offsetText align=$align"
 
 private fun OpCode.structuredWatString(): String =
     when (this) {

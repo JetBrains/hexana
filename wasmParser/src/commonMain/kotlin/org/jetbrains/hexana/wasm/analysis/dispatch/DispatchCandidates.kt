@@ -5,6 +5,7 @@ import org.jetbrains.hexana.wasm.WasmModule
 import org.jetbrains.hexana.wasm.opcodes.OpCode
 import org.jetbrains.hexana.wasm.opcodes.OpCodes
 import org.jetbrains.hexana.wasm.opcodes.numeric.I32
+import org.jetbrains.hexana.wasm.opcodes.numeric.I64
 import org.jetbrains.hexana.wasm.sections.ExprWasmElementSegment
 import org.jetbrains.hexana.wasm.sections.FuncIdxWasmElementSegment
 import org.jetbrains.hexana.wasm.sections.WasmAnyRefHeapType
@@ -186,7 +187,8 @@ class DispatchCandidatesBuilder(
 
     /**
      * Table-0 slot -> funcidx for active element segments whose offset is a
-     * single `i32.const` (segments offset by an imported global such as
+     * single `i32.const`, or a single `i64.const` in the Int range for a
+     * table64 (segments offset by an imported global such as
      * `__table_base` are skipped — the base is a link-time unknown).
      */
     private fun collectSlotImage(): Map<Int, Int> {
@@ -196,7 +198,11 @@ class DispatchCandidatesBuilder(
 
         fun constOffset(offsetExpr: List<OpCode>): Int? {
             if (offsetExpr.any { it is OpCodes.Global.Get }) return null
-            return offsetExpr.filterIsInstance<I32.Const>().singleOrNull()?.value
+            return when (val c = offsetExpr.singleOrNull { it is I32.Const || it is I64.Const }) {
+                is I32.Const -> c.value
+                is I64.Const -> if (c.value in 0L..Int.MAX_VALUE.toLong()) c.value.toInt() else null
+                else -> null
+            }
         }
 
         for (segment in segments) {

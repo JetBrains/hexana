@@ -172,7 +172,9 @@ private fun OpCode.toMemoryWriteResult(): FunctionMemoryWriteResult? {
         text = text,
         offset = offsetOrNull(),
         memoryOffset = memArg?.offset,
-        alignment = memArg?.align
+        alignment = memArg?.align,
+        // Only a non-default target memory is reported, so memory-0 writes keep their previous shape.
+        memoryIndex = memArg?.memIdx?.takeIf { it != 0 }
     )
 }
 

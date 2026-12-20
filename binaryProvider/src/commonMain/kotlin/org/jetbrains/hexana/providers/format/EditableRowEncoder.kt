@@ -40,6 +40,7 @@ public object EditableRowEncoder {
      * @param text user-edited WAT text for the row (mnemonic + immediates;
      *   leading/trailing whitespace and trailing `(; … ;)` annotations are
      *   tolerated)
+     * @param memory64 address types of the module's memories, see [EditableRowInfo.memory64]
      */
     public fun encode(
         op: OpCode,
@@ -48,6 +49,7 @@ public object EditableRowEncoder {
         text: String,
         localCount: Int? = null,
         cascade: CascadeContext? = null,
+        memory64: List<Boolean> = emptyList(),
     ): RowEncodeResult {
         @Suppress("UNUSED_PARAMETER") op
         val tokens = tokenize(text)
@@ -56,7 +58,7 @@ public object EditableRowEncoder {
         val mnemonic = tokens[0]
         val rest = tokens.drop(1)
 
-        val newBytes = encodeByMnemonic(mnemonic, rest, localCount)
+        val newBytes = encodeByMnemonic(mnemonic, rest, localCount, memory64)
 
         return when (newBytes) {
             is BytesResult.Success -> {
@@ -143,12 +145,13 @@ public object EditableRowEncoder {
         text: String,
         localCount: Int? = null,
         cascade: CascadeContext? = null,
+        memory64: List<Boolean> = emptyList(),
     ): RowEncodeResult {
         val tokens = tokenize(text)
         if (tokens.isEmpty()) return RowEncodeResult.Error("row text is empty")
         val mnemonic = tokens[0]
         val rest = tokens.drop(1)
-        val newBytes = encodeByMnemonic(mnemonic, rest, localCount)
+        val newBytes = encodeByMnemonic(mnemonic, rest, localCount, memory64)
         return when (newBytes) {
             is BytesResult.Success -> {
                 if (cascade == null) {
@@ -440,12 +443,13 @@ public object EditableRowEncoder {
         oldRowLength: Int,
         text: String,
         localCount: Int? = null,
+        memory64: List<Boolean> = emptyList(),
     ): RowEncodeResult {
         val tokens = tokenize(text)
         if (tokens.isEmpty()) return RowEncodeResult.Error("row text is empty")
         val mnemonic = tokens[0]
         val rest = tokens.drop(1)
-        val newBytes = encodeByMnemonic(mnemonic, rest, localCount)
+        val newBytes = encodeByMnemonic(mnemonic, rest, localCount, memory64)
         return when (newBytes) {
             is BytesResult.Success -> encodeAppendFunctionEdit(
                 provider = provider,
@@ -704,6 +708,7 @@ public object EditableRowEncoder {
         mnemonic: String,
         rest: List<String>,
         localCount: Int?,
+        memory64: List<Boolean>,
     ): BytesResult = when (mnemonic) {
         // Numeric constants (SLEB128 / IEEE-754 immediates).
         "i32.const" -> encodeI32Const(rest)
@@ -738,29 +743,29 @@ public object EditableRowEncoder {
         "end" -> encodeNoImmediate(rest, 0x0B)
 
         // Memory load/store with MemArg.
-        "i32.load" -> encodeMemArgOp(opcode = 0x28, rest, naturalAlign = 2)
-        "i32.load8_s" -> encodeMemArgOp(opcode = 0x2c, rest, naturalAlign = 0)
-        "i32.load8_u" -> encodeMemArgOp(opcode = 0x2d, rest, naturalAlign = 0)
-        "i32.load16_s" -> encodeMemArgOp(opcode = 0x2e, rest, naturalAlign = 1)
-        "i32.load16_u" -> encodeMemArgOp(opcode = 0x2f, rest, naturalAlign = 1)
-        "i32.store" -> encodeMemArgOp(opcode = 0x36, rest, naturalAlign = 2)
-        "i32.store8" -> encodeMemArgOp(opcode = 0x3a, rest, naturalAlign = 0)
-        "i32.store16" -> encodeMemArgOp(opcode = 0x3b, rest, naturalAlign = 1)
-        "i64.load" -> encodeMemArgOp(opcode = 0x29, rest, naturalAlign = 3)
-        "i64.load8_s" -> encodeMemArgOp(opcode = 0x30, rest, naturalAlign = 0)
-        "i64.load8_u" -> encodeMemArgOp(opcode = 0x31, rest, naturalAlign = 0)
-        "i64.load16_s" -> encodeMemArgOp(opcode = 0x32, rest, naturalAlign = 1)
-        "i64.load16_u" -> encodeMemArgOp(opcode = 0x33, rest, naturalAlign = 1)
-        "i64.load32_s" -> encodeMemArgOp(opcode = 0x34, rest, naturalAlign = 2)
-        "i64.load32_u" -> encodeMemArgOp(opcode = 0x35, rest, naturalAlign = 2)
-        "i64.store" -> encodeMemArgOp(opcode = 0x37, rest, naturalAlign = 3)
-        "i64.store8" -> encodeMemArgOp(opcode = 0x3c, rest, naturalAlign = 0)
-        "i64.store16" -> encodeMemArgOp(opcode = 0x3d, rest, naturalAlign = 1)
-        "i64.store32" -> encodeMemArgOp(opcode = 0x3e, rest, naturalAlign = 2)
-        "f32.load" -> encodeMemArgOp(opcode = 0x2a, rest, naturalAlign = 2)
-        "f32.store" -> encodeMemArgOp(opcode = 0x38, rest, naturalAlign = 2)
-        "f64.load" -> encodeMemArgOp(opcode = 0x2b, rest, naturalAlign = 3)
-        "f64.store" -> encodeMemArgOp(opcode = 0x39, rest, naturalAlign = 3)
+        "i32.load" -> encodeMemArgOp(opcode = 0x28, rest, naturalAlign = 2, memory64)
+        "i32.load8_s" -> encodeMemArgOp(opcode = 0x2c, rest, naturalAlign = 0, memory64)
+        "i32.load8_u" -> encodeMemArgOp(opcode = 0x2d, rest, naturalAlign = 0, memory64)
+        "i32.load16_s" -> encodeMemArgOp(opcode = 0x2e, rest, naturalAlign = 1, memory64)
+        "i32.load16_u" -> encodeMemArgOp(opcode = 0x2f, rest, naturalAlign = 1, memory64)
+        "i32.store" -> encodeMemArgOp(opcode = 0x36, rest, naturalAlign = 2, memory64)
+        "i32.store8" -> encodeMemArgOp(opcode = 0x3a, rest, naturalAlign = 0, memory64)
+        "i32.store16" -> encodeMemArgOp(opcode = 0x3b, rest, naturalAlign = 1, memory64)
+        "i64.load" -> encodeMemArgOp(opcode = 0x29, rest, naturalAlign = 3, memory64)
+        "i64.load8_s" -> encodeMemArgOp(opcode = 0x30, rest, naturalAlign = 0, memory64)
+        "i64.load8_u" -> encodeMemArgOp(opcode = 0x31, rest, naturalAlign = 0, memory64)
+        "i64.load16_s" -> encodeMemArgOp(opcode = 0x32, rest, naturalAlign = 1, memory64)
+        "i64.load16_u" -> encodeMemArgOp(opcode = 0x33, rest, naturalAlign = 1, memory64)
+        "i64.load32_s" -> encodeMemArgOp(opcode = 0x34, rest, naturalAlign = 2, memory64)
+        "i64.load32_u" -> encodeMemArgOp(opcode = 0x35, rest, naturalAlign = 2, memory64)
+        "i64.store" -> encodeMemArgOp(opcode = 0x37, rest, naturalAlign = 3, memory64)
+        "i64.store8" -> encodeMemArgOp(opcode = 0x3c, rest, naturalAlign = 0, memory64)
+        "i64.store16" -> encodeMemArgOp(opcode = 0x3d, rest, naturalAlign = 1, memory64)
+        "i64.store32" -> encodeMemArgOp(opcode = 0x3e, rest, naturalAlign = 2, memory64)
+        "f32.load" -> encodeMemArgOp(opcode = 0x2a, rest, naturalAlign = 2, memory64)
+        "f32.store" -> encodeMemArgOp(opcode = 0x38, rest, naturalAlign = 2, memory64)
+        "f64.load" -> encodeMemArgOp(opcode = 0x2b, rest, naturalAlign = 3, memory64)
+        "f64.store" -> encodeMemArgOp(opcode = 0x39, rest, naturalAlign = 3, memory64)
 
         // Parametric / no-immediate control ops.
         "unreachable" -> encodeNoImmediate(rest, 0x00)
@@ -981,11 +986,22 @@ public object EditableRowEncoder {
      * The renderer emits `align=N` (where N is the actual byte alignment,
      * `1 shl exponent`) and `offset=M`, omitting either when it equals the
      * natural alignment / zero. We accept the same forms here.
+     *
+     * Multi-memory / memory64: an optional leading bare memidx token (`i64.store 1 offset=8`) sets align
+     * bit 6 and appends ULEB128(memidx) after the align; `offset=` is a u64 (decimal or `0x` hex).
+     * An offset above 2^32-1 is valid only for a 64-bit memory, so it is rejected unless [memory64] marks the
+     * addressed memory as one. A memory of unknown address type is held to the 32-bit range.
      */
-    private fun encodeMemArgOp(opcode: Int, rest: List<String>, naturalAlign: Int): BytesResult {
+    private fun encodeMemArgOp(opcode: Int, rest: List<String>, naturalAlign: Int, memory64: List<Boolean>): BytesResult {
         var alignExp = naturalAlign
         var offset: Long = 0L
-        for (token in rest) {
+        var memIdx = 0L
+        for ((i, token) in rest.withIndex()) {
+            if (i == 0 && '=' !in token) {
+                val idx = parseUInt32(token) ?: return BytesResult.Failure("invalid memory index: '$token'")
+                memIdx = idx.toLong()
+                continue
+            }
             val eq = token.indexOf('=')
             if (eq < 0) return BytesResult.Failure("expected `name=value`, got '$token'")
             val key = token.substring(0, eq)
@@ -999,14 +1015,19 @@ public object EditableRowEncoder {
                     alignExp = log2Exact(align.toLong())
                 }
                 "offset" -> {
-                    val v = parseUInt32(raw) ?: return BytesResult.Failure("invalid offset: '$raw'")
-                    offset = v.toLong() and 0xFFFFFFFFL
+                    val v = parseUInt64(raw) ?: return BytesResult.Failure("invalid offset: '$raw'")
+                    if (v > UInt.MAX_VALUE && memory64.getOrNull(memIdx.toInt()) != true) {
+                        return BytesResult.Failure("offset $raw out of range (memory $memIdx is not known to be 64-bit)")
+                    }
+                    offset = v.toLong()
                 }
                 else -> return BytesResult.Failure("unknown memarg key '$key'")
             }
         }
+        val memIdxBytes = if (memIdx != 0L) encodeULEB128(memIdx) else ByteArray(0)
+        val alignField = if (memIdx != 0L) alignExp.toLong() or 0x40L else alignExp.toLong()
         return BytesResult.Success(
-            byteArrayOf(opcode.toByte()) + encodeULEB128(alignExp.toLong()) + encodeULEB128(offset),
+            byteArrayOf(opcode.toByte()) + encodeULEB128(alignField) + memIdxBytes + encodeU64LEB128(offset),
         )
     }
 
@@ -1086,6 +1107,10 @@ public object EditableRowEncoder {
 
     private fun parseUInt32(s: String): UInt? = s.toUIntOrNull()
 
+    /** A u64 in decimal or `0x` hex, as the memarg `offset=` of a memory64 instruction. */
+    private fun parseUInt64(s: String): ULong? =
+        if (s.startsWith("0x") || s.startsWith("0X")) s.substring(2).toULongOrNull(16) else s.toULongOrNull()
+
     private fun parseFloat32(s: String): Float? = when (s) {
         "inf" -> Float.POSITIVE_INFINITY
         "-inf" -> Float.NEGATIVE_INFINITY
@@ -1117,6 +1142,11 @@ public object EditableRowEncoder {
 
     private fun encodeULEB128(value: Long): ByteArray {
         require(value >= 0L) { "ULEB128 value must be non-negative: $value" }
+        return encodeU64LEB128(value)
+    }
+
+    /** ULEB128 of [value] read as the raw bits of a u64 (a negative Long is a value >= 2^63). */
+    private fun encodeU64LEB128(value: Long): ByteArray {
         val out = ArrayList<Byte>()
         var v = value
         do {

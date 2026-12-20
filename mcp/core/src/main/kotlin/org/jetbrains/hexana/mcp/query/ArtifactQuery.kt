@@ -1097,6 +1097,7 @@ private fun WasmBinaryProvider.traceRecords(
                             write.offset?.let { add("offset", it.toString()) }
                             write.memoryOffset?.let { add("memoryOffset", it.toString()) }
                             write.alignment?.let { add("alignment", it.toString()) }
+                            write.memoryIndex?.let { add("memoryIndex", it.toString()) }
                             if (detail == "evidence") add("text", write.text)
                         }.toAttributes()
                     )

@@ -28,6 +28,17 @@ class WasmBinaryWriter {
         } while (v != 0)
     }
 
+    /** Unsigned LEB128 of [value] read as raw u64 bits (memory64/table64 limits). */
+    fun writeULEB128(value: Long) {
+        var v = value
+        do {
+            var byte = (v and 0x7F).toInt()
+            v = v ushr 7
+            if (v != 0L) byte = byte or 0x80
+            bytes.add(byte.toByte())
+        } while (v != 0L)
+    }
+
     fun writeName(name: String) {
         val encoded = name.encodeToByteArray()
         writeULEB128(encoded.size)

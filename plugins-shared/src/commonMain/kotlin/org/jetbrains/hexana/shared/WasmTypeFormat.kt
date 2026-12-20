@@ -1,6 +1,7 @@
 package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.providers.WasmBinaryProvider
+import org.jetbrains.hexana.providers.format.watLimitsText
 import org.jetbrains.hexana.wasm.sections.*
 
 fun wasmValueTypeName(type: WasmValueType<*>): String = when (type) {
@@ -71,8 +72,8 @@ fun resolveCoreSignature(
     return "($params) → $result"
 }
 
-fun limitsStr(limits: WasmLimits<*>): String {
-    val min = limits.min
-    val max = limits.max
-    return if (max != null) "$min $max" else "$min"
-}
+/**
+ * WAT text of memory or table limits, `[i64] min [max] [shared] [(pagesize 0xN)]`; the same text the IDE WAT view
+ * renders ([watLimitsText]).
+ */
+fun limitsStr(limits: WasmLimits<*>): String = watLimitsText(limits)

@@ -339,27 +339,32 @@ object WasmImportStubGenerator {
         else -> 0x70
     }
 
+    /**
+     * Writes the limits so the stub's memory/table has the imported type: flags byte (bit 0 has-max, bit 1 shared,
+     * bit 2 i64 address type, bit 3 custom page size), min, max, then the page-size log2. i64 bounds keep all
+     * 64 bits.
+     */
     private fun writeLimits(writer: WasmBinaryWriter, limits: WasmLimits<*>) {
+        val hasMax = limits is WasmFixedI32Limits || limits is WasmFixedI64Limits
+        val pageSizeLog2 = limits.pageSizeLog2
+        var flags = if (hasMax) 0x01 else 0x00
+        if (limits.isShared) flags = flags or 0x02
+        if (limits.is64) flags = flags or 0x04
+        if (pageSizeLog2 != null) flags = flags or 0x08
+        writer.writeByte(flags)
         when (limits) {
-            is WasmOpenI32Limits -> {
-                writer.writeByte(0x00)
-                writer.writeULEB128(limits.min)
-            }
+            is WasmOpenI32Limits -> writer.writeULEB128(limits.min)
             is WasmFixedI32Limits -> {
-                writer.writeByte(if (limits.shared) 0x03 else 0x01)
                 writer.writeULEB128(limits.min)
                 writer.writeULEB128(limits.max ?: limits.min)
             }
-            is WasmOpenI64Limits -> {
-                writer.writeByte(0x04)
-                writer.writeULEB128(limits.min.toInt())
-            }
+            is WasmOpenI64Limits -> writer.writeULEB128(limits.min)
             is WasmFixedI64Limits -> {
-                writer.writeByte(0x05)
-                writer.writeULEB128(limits.min.toInt())
-                writer.writeULEB128((limits.max ?: limits.min).toInt())
+                writer.writeULEB128(limits.min)
+                writer.writeULEB128(limits.max ?: limits.min)
             }
         }
+        if (pageSizeLog2 != null) writer.writeULEB128(pageSizeLog2)
     }
 
     private fun writeDefaultInitExpr(writer: WasmBinaryWriter, type: WasmValueType<*>) {
