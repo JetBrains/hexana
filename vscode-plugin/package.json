@@ -112,6 +112,10 @@
       {
         "command": "hexana.configureFileAssociations",
         "title": "Hexana: Configure File Parser Associations"
+      },
+      {
+        "command": "hexana.languageServer.restart",
+        "title": "Hexana: Restart Language Server"
       }
     ],
     "menus": {
@@ -129,6 +133,10 @@
         {
           "command": "hexana.pickWasmProcess",
           "when": "false"
+        },
+        {
+          "command": "hexana.languageServer.restart",
+          "when": "config.hexana.languageServer.enabled"
         }
       ]
     },
@@ -459,6 +467,22 @@
           ],
           "default": "quiet",
           "description": "Human-readable stderr logging level for the Hexana MCP server."
+        },
+        "hexana.languageServer.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "tags": [
+            "experimental",
+            "preview"
+          ],
+          "markdownDescription": "Parse local files in the Hexana language server (requires Java 22 or later) instead of in the editor. The server memory-maps the file, so files larger than 2 GB open without loading them. In this mode the editor shows the hex view and tables only, and is read-only. Applies to files opened after the change. On Windows the file is locked while you interact with it and is released after 5 seconds of inactivity, so a rebuild that replaces it can fail in between."
+        },
+        "hexana.languageServer.javaHome": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Path to a Java 22 or later home used by the Hexana language server on this machine. In a remote window, set it in the Remote settings. Leave empty to use JAVA_HOME or java on PATH."
         }
       }
     },
@@ -480,7 +504,8 @@
   },
   "dependencies": {
     "adm-zip": "^0.6.1",
-    "semver": "^7.8.5"
+    "semver": "^7.8.5",
+    "vscode-languageclient": "^9.0.1"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",

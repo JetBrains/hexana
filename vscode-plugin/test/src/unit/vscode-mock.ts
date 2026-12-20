@@ -7,9 +7,46 @@ export interface ProgressReport {
     message?: string;
 }
 
+/** What `WorkspaceConfiguration.inspect` returns: the value per scope, unset scopes absent. */
+export interface MockInspectResult {
+    defaultValue?: unknown;
+    globalValue?: unknown;
+    workspaceValue?: unknown;
+    workspaceFolderValue?: unknown;
+}
+
 export interface MockConfiguration {
     values: Record<string, unknown>;
     get<T>(key: string, defaultValue: T): T;
+    inspect(key: string): MockInspectResult | undefined;
+    update(key: string, value: unknown, target?: unknown): Promise<void>;
+}
+
+/** A `showWarningMessage` call: the text and the button labels offered. */
+export interface MockWarning {
+    message: string;
+    buttons: string[];
+}
+
+/** A `WorkspaceConfiguration.update` call, with the key expanded to the full setting id. */
+export interface MockConfigUpdate {
+    key: string;
+    value: unknown;
+    target: unknown;
+}
+
+export interface MockOutputChannel {
+    name: string;
+    lines: string[];
+    /** How many times `show()` was called. */
+    shown: number;
+    disposed: boolean;
+}
+
+/** The parts of `vscode.env` a test may change between cases. */
+export interface MockEnv {
+    remoteName?: string;
+    isTelemetryEnabled: boolean;
 }
 
 export class MockMcpStdioServerDefinition {
@@ -32,6 +69,21 @@ export interface VscodeMock {
     providers: Map<string, unknown>;
     progressReports: ProgressReport[];
     settings: Record<string, unknown>;
+    /** `showWarningMessage` calls, in order. */
+    warnings: MockWarning[];
+    /** Button label each `showWarningMessage` call resolves with, consumed in order; `undefined` dismisses. */
+    warningActions: Array<string | undefined>;
+    /** Every `commands.executeCommand` call, whether or not a handler is registered. */
+    executedCommands: Array<{ name: string; args: unknown[] }>;
+    /** `WorkspaceConfiguration.update` calls, in order. They also change [settings]. */
+    configUpdates: MockConfigUpdate[];
+    /**
+     * Where each setting is set, for `WorkspaceConfiguration.inspect`, keyed by the full setting id.
+     * A setting present in [settings] but absent here is reported as a user-level (global) value.
+     */
+    settingScopes: Record<string, MockInspectResult>;
+    outputChannels: Map<string, MockOutputChannel>;
+    env: MockEnv;
     module: unknown;
     restore(): void;
 }
@@ -44,6 +96,54 @@ export function installVscodeMock(): VscodeMock {
     const providers = new Map<string, unknown>();
     const progressReports: ProgressReport[] = [];
     const settings: Record<string, unknown> = {};
+    const warnings: MockWarning[] = [];
+    const warningActions: Array<string | undefined> = [];
+    const executedCommands: Array<{ name: string; args: unknown[] }> = [];
+    const configUpdates: MockConfigUpdate[] = [];
+    const settingScopes: Record<string, MockInspectResult> = {};
+    const outputChannels = new Map<string, MockOutputChannel>();
+    const env: MockEnv = { isTelemetryEnabled: true };
+
+    class Disposable {
+        constructor(private readonly callOnDispose?: () => void) {}
+
+        public static from(...disposables: Array<{ dispose(): unknown }>): Disposable {
+            return new Disposable(() => disposables.forEach((disposable) => disposable.dispose()));
+        }
+
+        public dispose(): void {
+            this.callOnDispose?.();
+        }
+    }
+
+    class CancellationTokenSource {
+        private listeners: Array<() => unknown> = [];
+
+        public readonly token: {
+            isCancellationRequested: boolean;
+            onCancellationRequested(listener: () => unknown): { dispose(): void };
+        } = {
+            isCancellationRequested: false,
+            onCancellationRequested: (listener: () => unknown): { dispose(): void } => {
+                this.listeners.push(listener);
+                return { dispose: () => { this.listeners = this.listeners.filter((candidate) => candidate !== listener); } };
+            },
+        };
+
+        public cancel(): void {
+            if (this.token.isCancellationRequested) {
+                return;
+            }
+            this.token.isCancellationRequested = true;
+            for (const listener of [...this.listeners]) {
+                listener();
+            }
+        }
+
+        public dispose(): void {
+            this.listeners = [];
+        }
+    }
 
     class EventEmitter<T> {
         private listeners: Array<(event: T) => unknown> = [];
@@ -75,18 +175,21 @@ export function installVscodeMock(): VscodeMock {
                 return { dispose: () => commands.delete(name) };
             },
             executeCommand: async (name: string, ...args: unknown[]) => {
+                executedCommands.push({ name, args });
                 const handler = commands.get(name);
                 return handler?.(...args);
             },
         },
-        env: {
-            isTelemetryEnabled: true,
+        env: Object.assign(env, {
             onDidChangeTelemetryEnabled: () => ({ dispose: () => undefined }),
             openExternal: (uri: { toString(): string }) => {
                 openedExternal.push(uri.toString());
                 return Promise.resolve(true);
             },
-        },
+        }),
+        CancellationTokenSource,
+        ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+        Disposable,
         EventEmitter,
         lm: {
             registerMcpServerDefinitionProvider: (id: string, provider: unknown) => {
@@ -125,6 +228,23 @@ export function installVscodeMock(): VscodeMock {
                 messages.push(message);
                 return messageActions.shift();
             },
+            showWarningMessage: async (message: string, ...items: unknown[]) => {
+                warnings.push({ message, buttons: items.filter((item): item is string => typeof item === 'string') });
+                return warningActions.shift();
+            },
+            createOutputChannel: (name: string): unknown => {
+                const channel: MockOutputChannel = { name, lines: [], shown: 0, disposed: false };
+                outputChannels.set(name, channel);
+                return {
+                    name,
+                    appendLine: (line: string) => { channel.lines.push(line); },
+                    append: (text: string) => { channel.lines.push(text); },
+                    show: () => { channel.shown++; },
+                    hide: () => undefined,
+                    clear: () => { channel.lines.length = 0; },
+                    dispose: () => { channel.disposed = true; },
+                };
+            },
             withProgress: async (_options: unknown, task: (progress: { report(value: ProgressReport): void }) => Promise<unknown>) => {
                 return task({
                     report: (value: ProgressReport) => {
@@ -145,6 +265,20 @@ export function installVscodeMock(): VscodeMock {
                         return settings[key] as T;
                     }
                     return defaultValue;
+                },
+                inspect: (key: string): MockInspectResult | undefined => {
+                    const fullKey = section ? `${section}.${key}` : key;
+                    if (Object.prototype.hasOwnProperty.call(settingScopes, fullKey)) {
+                        return settingScopes[fullKey];
+                    }
+                    return Object.prototype.hasOwnProperty.call(settings, fullKey)
+                        ? { globalValue: settings[fullKey] }
+                        : {};
+                },
+                update: async (key: string, value: unknown, target?: unknown): Promise<void> => {
+                    const fullKey = section ? `${section}.${key}` : key;
+                    configUpdates.push({ key: fullKey, value, target });
+                    settings[fullKey] = value;
                 },
             }),
             onDidChangeConfiguration: () => ({ dispose: () => undefined }),
@@ -172,6 +306,13 @@ export function installVscodeMock(): VscodeMock {
         providers,
         progressReports,
         settings,
+        warnings,
+        warningActions,
+        executedCommands,
+        configUpdates,
+        settingScopes,
+        outputChannels,
+        env,
         module: vscodeModule,
         restore: () => {
             moduleWithLoader._load = originalLoad;

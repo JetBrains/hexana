@@ -203,8 +203,70 @@ async function main(): Promise<void> {
         } finally {
             fs.rmSync(disabledSettingsDir, { recursive: true, force: true });
         }
+
+        await runLanguageServerScenarios(fakePostHog.env);
     } finally {
         await fakePostHog.close();
+    }
+}
+
+/** The language server UI scenarios and the server test hooks each one runs with (see ui-test/languageServer.test.ts). */
+const LANGUAGE_SERVER_SCENARIOS: Array<{ name: string; hooks?: string; noJava?: boolean }> = [
+    { name: 'normal' },
+    // Probed (named) tabs exist only for core Wasm here, so these two hooks target its Exports and Imports.
+    { name: 'slow', hooks: 'delayTab=Exports:8000;delayOpenMs=1500' },
+    { name: 'fail', hooks: 'failTab=Exports;failTableRows=Imports' },
+    // ELF tabs arrive through one provider placeholder; only the provider hooks reach them.
+    { name: 'nativeslow', hooks: 'delayProviderTabs=8000' },
+    { name: 'nativefail', hooks: 'failProviderTabs' },
+    { name: 'structurefail', hooks: 'failStructure' },
+    { name: 'nojava', noJava: true },
+    { name: 'crash' },
+];
+
+/**
+ * One VS Code launch per language server scenario: the server's test hooks are read from its environment at start,
+ * and the "unavailable" warning is shown once per window. Needs a Java 22 or later home in `HEXANA_TEST_JAVA_HOME`.
+ */
+async function runLanguageServerScenarios(baseEnv: NodeJS.ProcessEnv): Promise<void> {
+    const javaHome = process.env.HEXANA_TEST_JAVA_HOME;
+    if (!javaHome) {
+        console.log('Skipping the Hexana language server UI scenarios: HEXANA_TEST_JAVA_HOME (Java 22 or later) is not set.');
+        return;
+    }
+    for (const scenario of LANGUAGE_SERVER_SCENARIOS) {
+        const scenarioDir = fs.mkdtempSync(path.join(os.tmpdir(), `hexana-vscode-lsp-${scenario.name}-`));
+        try {
+            console.log(`Running Hexana language server UI scenario '${scenario.name}'...`);
+            const emptyJavaHome = path.join(scenarioDir, 'empty-java-home');
+            fs.mkdirSync(emptyJavaHome);
+            const scenarioSettingsPath = writeSettingsOverride(scenarioDir, settingsPath, {
+                'hexana.languageServer.enabled': true,
+                'hexana.languageServer.javaHome': scenario.noJava ? emptyJavaHome : javaHome,
+            });
+            await runExtest([
+                'run-tests',
+                './out/ui-test/languageServer.test.js',
+                '--code_version',
+                codeVersion,
+                '--code_settings',
+                scenarioSettingsPath,
+                '--extensions_dir',
+                extensionsDir,
+                '--offline',
+                '-r',
+                wasmWorkspace,
+            ], {
+                ...baseEnv,
+                HEXANA_VSCODE_TEST_RUN: `VSCode UI Tests (language server, ${scenario.name})`,
+                HEXANA_LSP_UI_SCENARIO: scenario.name,
+                HEXANA_LSP_TEST_HOOKS: scenario.hooks ?? '',
+                VSIX_PATH: vsixPath,
+                VSCODE_EXTENSIONS_DIR: extensionsDir,
+            }, scenario.hooks ? [] : ['HEXANA_LSP_TEST_HOOKS']);
+        } finally {
+            fs.rmSync(scenarioDir, { recursive: true, force: true });
+        }
     }
 }
 
