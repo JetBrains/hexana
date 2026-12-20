@@ -138,14 +138,9 @@ object WasmProposalDetector {
         if (limits.pageSizeLog2 != null) {
             result.add(WasmProposal.CustomPageSizes)
         }
-        when (limits) {
-            is WasmOpenI64Limits -> result.add(WasmProposal.Memory64)
-            is WasmFixedI64Limits -> result.add(WasmProposal.Memory64)
-            is WasmFixedI32Limits -> {
-                if (limits.shared) result.add(WasmProposal.Threads)
-            }
-            is WasmOpenI32Limits -> { /* MVP */ }
-        }
+        if (limits.is64) result.add(WasmProposal.Memory64)
+        // A shared memory needs threads, whatever its address type.
+        if (limits.isShared) result.add(WasmProposal.Threads)
     }
 
     private fun detectFromImports(module: WasmModule, buffer: CommonByteBuffer, result: MutableSet<WasmProposal>) {

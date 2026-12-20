@@ -256,6 +256,13 @@ public data class EditableRowInfo(
      * couldn't resolve the surrounding structure.
      */
     public val cascade: CascadeContext? = null,
+    /**
+     * Per memory index (imports first, then definitions): `true` when the
+     * memory's address type is i64. Lets the encoder reject a load/store
+     * `offset=` that does not fit a 32-bit memory. An index missing from the
+     * list has an unknown address type and is held to the 32-bit range.
+     */
+    public val memory64: List<Boolean> = emptyList(),
 ) {
     /**
      * What kind of editable row this is. Different kinds dispatch to

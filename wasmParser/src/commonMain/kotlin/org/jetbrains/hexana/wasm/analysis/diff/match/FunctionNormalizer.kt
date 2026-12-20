@@ -117,11 +117,16 @@ public class FunctionNormalizer {
             is I64.Const -> h.update(op.value)
             is F32.Const -> h.update(op.value.toRawBits().toLong())
             is F64.Const -> h.update(op.value.toRawBits())
-            // Loads/stores carry a MemArg; emit align+offset. Must stay LAST (Const/Local/etc.
-            // are also OpCodeWithValue and are handled by the specific branches above).
+            // Loads/stores carry a MemArg; emit align+offset, plus a non-zero memidx (so memidx-0 hashes
+            // stay as they were). Must stay LAST (Const/Local/etc. are also OpCodeWithValue and are
+            // handled by the specific branches above).
             is OpCodeWithValue<*> -> {
                 val v = op.value
-                if (v is MemArg) { h.update(v.align.toLong()); h.update(v.offset.toLong()) }
+                if (v is MemArg) {
+                    h.update(v.align.toLong())
+                    h.update(v.offset)
+                    if (v.memIdx != 0) h.update(v.memIdx.toLong())
+                }
             }
             else -> {}
         }

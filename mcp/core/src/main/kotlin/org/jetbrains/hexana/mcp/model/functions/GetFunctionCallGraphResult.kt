@@ -67,6 +67,7 @@ data class FunctionMemoryWriteResult(
     val op: String,
     val text: String,
     val offset: Long? = null,
-    val memoryOffset: Int? = null,
-    val alignment: Int? = null
+    val memoryOffset: Long? = null,
+    val alignment: Int? = null,
+    val memoryIndex: Int? = null
 )

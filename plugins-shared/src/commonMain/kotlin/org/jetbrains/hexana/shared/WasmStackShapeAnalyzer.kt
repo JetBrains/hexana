@@ -21,6 +21,7 @@ import org.jetbrains.hexana.wasm.sections.WasmF64Type
 import org.jetbrains.hexana.wasm.sections.WasmGlobalType
 import org.jetbrains.hexana.wasm.sections.WasmI32Type
 import org.jetbrains.hexana.wasm.sections.WasmI64Type
+import org.jetbrains.hexana.wasm.sections.WasmMemType
 import org.jetbrains.hexana.wasm.sections.WasmRecursiveTypeRecord
 import org.jetbrains.hexana.wasm.sections.WasmRefType
 import org.jetbrains.hexana.wasm.sections.WasmSectionFunctionTypeRecord
@@ -81,6 +82,8 @@ class WasmStackShapeAnalyzer private constructor(
     private val importedFuncTypeIndices: List<Int>,
     private val globalTypes: List<WasmGlobalType>,
     private val funcNames: Map<Int, String>?,
+    /** Per memory index (imports first, then definitions): true when the memory's address type is i64. */
+    private val memory64: List<Boolean>,
 ) {
 
     companion object {
@@ -105,6 +108,10 @@ class WasmStackShapeAnalyzer private constructor(
                 val imports = module.importSection?.let { s -> with(s) { buf.duplicate().getImportRecords() } }.orEmpty()
                 val importedFuncs = imports.mapNotNull { (it.type as? WasmTypeIndexExternalType)?.index?.toInt() }
                 val importedGlobals = imports.mapNotNull { it.type as? WasmGlobalType }
+                // Memory index space: imported memories, then defined ones.
+                val importedMemory64 = imports.mapNotNull { (it.type as? WasmMemType)?.limits?.is64 }
+                val definedMemory64 = module.memorySection?.let { s -> with(s) { buf.duplicate().scan() } }.orEmpty()
+                    .map { it.limits.is64 }
 
                 val defined = module.functionSection?.let { s -> with(s) { buf.duplicate().parseFunctions() } }.orEmpty()
                 val definedGlobals = module.globalSection?.let { s -> with(s) { buf.duplicate().scan() } }.orEmpty().map { it.type }
@@ -121,6 +128,7 @@ class WasmStackShapeAnalyzer private constructor(
                     importedFuncTypeIndices = importedFuncs,
                     globalTypes = importedGlobals + definedGlobals,
                     funcNames = names,
+                    memory64 = importedMemory64 + definedMemory64,
                 )
             } catch (_: Exception) {
                 null
@@ -459,6 +467,13 @@ class WasmStackShapeAnalyzer private constructor(
             }
             is I64.Add128, is I64.Sub128 -> applyWide(op, popCount = 4, at, interp)
             is I64.MulWideS, is I64.MulWideU -> applyWide(op, popCount = 2, at, interp)
+            // memory64: memory.size / memory.grow use the addressed memory's address type (unknown index: i32).
+            is OpCodes.Memory.Size ->
+                interp.push(Slot(memoryAddressKind(op.value), "memory.size $at"))
+            is OpCodes.Memory.Grow -> {
+                interp.pop()
+                interp.push(Slot(memoryAddressKind(op.value), "memory.grow $at"))
+            }
             else -> stepByMnemonic(op, at, interp)
         }
     }
@@ -473,6 +488,9 @@ class WasmStackShapeAnalyzer private constructor(
         interp.push(Slot(ValKind.I64, "$mnemonic $at (low)"))
         interp.push(Slot(ValKind.I64, "$mnemonic $at (high)"))
     }
+
+    private fun memoryAddressKind(memIdx: UInt): ValKind =
+        if (memory64.getOrNull(memIdx.toInt()) == true) ValKind.I64 else ValKind.I32
 
     private fun applyCall(funcIdx: Int, at: String, interp: Interp, tail: Boolean) {
         val name = funcNames?.get(funcIdx) ?: "func $funcIdx"
@@ -538,10 +556,6 @@ class WasmStackShapeAnalyzer private constructor(
             }
             kind != ValKind.UNKNOWN && name.startsWith("store") -> {
                 interp.pop(); interp.pop()
-            }
-            mnemonic == "memory.size" -> result(ValKind.I32)
-            mnemonic == "memory.grow" -> {
-                interp.pop(); result(ValKind.I32)
             }
             mnemonic == "memory.copy" || mnemonic == "memory.fill" || mnemonic == "memory.init" -> {
                 interp.pop(); interp.pop(); interp.pop()

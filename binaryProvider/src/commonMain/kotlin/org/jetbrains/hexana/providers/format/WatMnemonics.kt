@@ -114,8 +114,8 @@ fun watFor(op: OpCode, symbols: WatSymbolNames? = null): String {
         is OpCodes.Memory.f64.Load -> "f64.load ${memArg(op.value, naturalAlign = 3)}"
         is OpCodes.Memory.f64.Store -> "f64.store ${memArg(op.value, naturalAlign = 3)}"
 
-        is OpCodes.Memory.Size -> "memory.size"
-        is OpCodes.Memory.Grow -> "memory.grow"
+        is OpCodes.Memory.Size -> if (op.value != 0u) "memory.size ${op.value}" else "memory.size"
+        is OpCodes.Memory.Grow -> if (op.value != 0u) "memory.grow ${op.value}" else "memory.grow"
 
         // -- Numeric: i32/i64/f32/f64 regular families ----------------------
         else -> NUMERIC_MNEMONICS[op] ?: placeholder(op)
@@ -277,7 +277,9 @@ private val NUMERIC_MNEMONICS: Map<OpCode, String> = buildMap {
 
 private fun memArg(arg: MemArg, naturalAlign: Int): String {
     val parts = mutableListOf<String>()
-    if (arg.offset != 0) parts += "offset=${arg.offset}"
+    // Text order per spec: memidx (only when not the default 0), then offset (u64), then align.
+    if (arg.memIdx != 0) parts += "${arg.memIdx}"
+    if (arg.offset != 0L) parts += "offset=${arg.offsetText}"
     // align is exponent — emit `align=2^N` only when it differs from natural alignment
     if (arg.align != naturalAlign) parts += "align=${1 shl arg.align}"
     return parts.joinToString(" ")

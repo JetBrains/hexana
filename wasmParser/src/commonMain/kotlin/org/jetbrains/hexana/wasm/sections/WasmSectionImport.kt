@@ -106,6 +106,18 @@ class WasmTableExternalType(val referenceType: WasmReferenceType, val limits: Wa
  *   after wasm-tools' `page_size_log2`.
  */
 sealed class WasmLimits<T>(val kind: Byte, val min: T, val max: T?, val pageSizeLog2: Int? = null) {
+    /** True for the memory64/table64 address type `i64` (limits flag bit 2). */
+    val is64: Boolean get() = this is WasmOpenI64Limits || this is WasmFixedI64Limits
+
+    /** The `shared` flag (limits flag bit 1); only memories can be shared. */
+    val isShared: Boolean
+        get() = when (this) {
+            is WasmOpenI32Limits -> shared
+            is WasmFixedI32Limits -> shared
+            is WasmOpenI64Limits -> shared
+            is WasmFixedI64Limits -> shared
+        }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         val b = other as? WasmLimits<*> ?: return false

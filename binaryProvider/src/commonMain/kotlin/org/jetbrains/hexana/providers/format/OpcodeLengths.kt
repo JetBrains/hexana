@@ -44,10 +44,16 @@ private fun heapTypeLength(source: ByteSource, atOffset: Long): Int {
     return if (b in 0x69..0x74) 1 else decodeSLEB128(source, atOffset).byteCount
 }
 
-private fun memArgLength(source: ByteSource, atOffset: Long): Int {
-    val a = decodeULEB128(source, atOffset)
-    val b = decodeULEB128(source, atOffset + a.byteCount)
-    return a.byteCount + b.byteCount
+/**
+ * Encoded length of a `memarg` starting at [at]: the align ULEB128, then a memidx ULEB128 when align bit 6
+ * (multi-memory) is set, then the offset ULEB128 (u64 under memory64, up to 10 bytes). Shared by the MVP
+ * load/store, SIMD and atomic length paths so they agree on the memidx form.
+ */
+internal fun memArgByteLength(source: ByteSource, at: Long): Int {
+    val align = decodeULEB128(source, at)
+    var length = align.byteCount
+    if (align.value and 0x40L != 0L) length += decodeULEB128(source, at + length).byteCount
+    return length + decodeULEB128(source, at + length).byteCount
 }
 
 // -----------------------------------------------------------------------
@@ -73,8 +79,8 @@ private fun bulkMemoryImmLength(source: ByteSource, atOffset: Long, subOp: Int):
 // -----------------------------------------------------------------------
 private fun simdImmLength(source: ByteSource, atOffset: Long, subOp: Int): Int {
     return when (subOp) {
-        // Memory load/store: MemArg (2 ULEB)
-        in 0x00..0x0B -> memArgLength(source, atOffset)
+        // Memory load/store: MemArg (align [+ memidx] + offset)
+        in 0x00..0x0B -> memArgByteLength(source, atOffset)
         // v128.const: 16 raw bytes
         0x0C -> 16
         // i8x16.shuffle: 16 lane idx bytes
@@ -82,9 +88,9 @@ private fun simdImmLength(source: ByteSource, atOffset: Long, subOp: Int): Int {
         // Lane extract/replace family: 1 lane idx byte each
         in 0x15..0x22 -> 1
         // v128.load{8,16,32,64}_lane / v128.store*_lane (0x54–0x5B): MemArg + 1 lane byte
-        in 0x54..0x5B -> memArgLength(source, atOffset) + 1
+        in 0x54..0x5B -> memArgByteLength(source, atOffset) + 1
         // v128.load32_zero (0x5C), v128.load64_zero (0x5D): MemArg only
-        0x5C, 0x5D -> memArgLength(source, atOffset)
+        0x5C, 0x5D -> memArgByteLength(source, atOffset)
         // Everything else: vector arithmetic / comparison / conversion — no immediate
         else -> 0
     }
@@ -98,9 +104,9 @@ private fun atomicImmLength(source: ByteSource, atOffset: Long, subOp: Int): Int
         // atomic.fence: 1 reserved byte
         0x03 -> 1
         // memory.atomic.notify, memory.atomic.wait32/64: MemArg
-        0x00, 0x01, 0x02 -> memArgLength(source, atOffset)
+        0x00, 0x01, 0x02 -> memArgByteLength(source, atOffset)
         // All the rmw / load / store atomic ops: MemArg
-        else -> memArgLength(source, atOffset)
+        else -> memArgByteLength(source, atOffset)
     }
 }
 

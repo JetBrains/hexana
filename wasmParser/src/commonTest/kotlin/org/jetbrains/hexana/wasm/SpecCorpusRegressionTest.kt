@@ -92,9 +92,10 @@ class SpecCorpusRegressionTest {
         val unparsed = ops.filterIsInstance<UnparsedOpCode>()
         assertTrue(unparsed.isEmpty(), "stream drift produces UnparsedOpCode; got: ${unparsed.firstOrNull()?.e?.message}")
 
-        // The load opcode must have align=0 (bit 6 cleared) and offset=0.
+        // The load opcode must have align=0 (bit 6 cleared) and offset=0. The memidx is
+        // kept in MemArg, so it is expected here as 1.
         val load = ops.filterIsInstance<org.jetbrains.hexana.wasm.opcodes.OpCodes.Memory.i32.Load8_U>().firstOrNull()
-        assertEquals(MemArg(0, 0), load?.value, "align bit 6 must be cleared and memidx consumed")
+        assertEquals(MemArg(0, 0, 1), load?.value, "align bit 6 must be cleared and memidx kept")
     }
 
     /**

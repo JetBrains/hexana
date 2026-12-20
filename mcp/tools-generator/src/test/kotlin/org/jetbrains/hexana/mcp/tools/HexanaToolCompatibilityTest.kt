@@ -455,7 +455,10 @@ class HexanaToolCompatibilityTest {
         // Reviewed: `inspect_binary` is in the standalone advanced profile and the hexana-cli
         // product, but not in the IDEA toolset (whose binary-only input pattern cannot carry
         // `runtimeTargetsPath`), so the IDEA snapshot is unchanged from before the tool existed.
-        const val EXPECTED_SEMANTIC = "7f725ea47b0cf1041b78b62a83fa0931a706e3258ea1514062913b9a270dc8be"
+        // Reviewed (memory64): `FunctionMemoryWriteResult.memoryOffset` widens from Int32 to Int64 (memarg offsets
+        // are u64; the JSON number for existing modules is unchanged) and the nullable `memoryIndex` output field is
+        // appended (omitted for memory 0). Descriptions of existing fields and all inputs are unchanged.
+        const val EXPECTED_SEMANTIC = "c8af54dcfeefae2390a32c3a5359f354cc763fb1c398719ac30e5975006b07d1"
         const val EXPECTED_IDEA = "61a577f8701b4778a5688ce89769913bbef589dce14df69aba7197a2c4a63256"
         const val EXPECTED_STANDALONE = "4844e2b72c3cf2c54e9f2824ea43e5dfc4a8001c985833a2cfe97817c96073c5"
         const val EXPECTED_MCPB = "d530ca73ea6bdcd8a8244ab0960e10c348d37932c02ff7bee2053a72760abe84"
