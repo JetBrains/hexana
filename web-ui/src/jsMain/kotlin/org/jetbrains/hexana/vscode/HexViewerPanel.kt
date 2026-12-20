@@ -326,6 +326,21 @@ internal class HexScroller {
         get() = container?.let { (it.scrollHeight - it.clientHeight).toDouble() }?.takeIf { it > 0 }
             ?: (spacerPx + ROW_HEIGHT_PX - viewportHeight).coerceAtLeast(1.0)
 
+    /**
+     * Binds this scroller to [element] and keeps [viewportHeight] equal to its height, also when it resizes
+     * without scrolling (the tabs panel appearing, docked elsewhere or resized). A stale height leaves
+     * [visibleRows] wrong, so a jump to a row that puts it last lands below the fold. Returns the function that unbinds.
+     */
+    fun attach(element: HTMLElement): () -> Unit {
+        container = element
+        viewportHeight = element.clientHeight
+        val stopObserving = observeResize(element) { viewportHeight = element.clientHeight }
+        return {
+            stopObserving()
+            if (container === element) container = null
+        }
+    }
+
     fun onScroll(px: Double, clientHeight: Int) {
         viewportHeight = clientHeight
         scrollPx = px
@@ -810,9 +825,8 @@ fun HexViewerPanel(
         }
         tabIndex(0)
         ref { element ->
-            scroller.container = element
-            scroller.viewportHeight = element.clientHeight
-            onDispose { if (scroller.container === element) scroller.container = null }
+            val detach = scroller.attach(element)
+            onDispose { detach() }
         }
         addEventListener("scroll") { event ->
             val target = event.target as? HTMLElement ?: return@addEventListener

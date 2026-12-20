@@ -50,10 +50,15 @@ class WasmTableTabsProvider : TableTabsProvider {
             if (module.exportSection != null) add("Exports")
             if (module.importSection != null) add("Imports")
             if (module.codeSection != null) add("Functions")
-            // Tag-based EH present: Tags decodes the tag section; Exceptions is
-            // the panic-surface analysis (singleTab returns null and the
-            // placeholder is removed when the surface is empty).
-            if (module.exceptionSection != null) {
+            // Tag-based EH present (a tag section or an imported tag): Tags decodes
+            // the tags; Exceptions is the panic-surface analysis (singleTab returns
+            // null and the placeholder is removed when the surface is empty).
+            // `exceptionTags` reads the type, import and tag sections, never code.
+            // Known gap: a tagless module can still have a panic surface (unguarded
+            // calls to imports or call_indirect), which only the code walk finds.
+            // Advertising Exceptions for it would run that walk for every module with
+            // exports, so hosts that resolve tabs by name do not show it.
+            if (module.exceptionSection != null || (provider.exceptionTags?.count ?: 0) > 0) {
                 add("Tags")
                 add("Exceptions")
             }
