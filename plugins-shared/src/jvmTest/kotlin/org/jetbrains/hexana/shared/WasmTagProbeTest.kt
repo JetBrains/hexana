@@ -44,7 +44,7 @@ class WasmTagProbeTest {
     /**
      * The probe stays tag-based: a module with exports and code but no tags does not advertise `Exceptions`. Whether
      * such a module has an exception surface only the code walk can tell, and advertising it would make IntelliJ run
-     * that walk for every module with exports.
+     * that walk for every module with exports. The language server finds such a tab through its remainder placeholder.
      */
     @Test
     fun aModuleWithExportsAndCodeButNoTagsDoesNotAdvertiseExceptions() {
@@ -81,7 +81,7 @@ class WasmTagProbeTest {
         }
     }
 
-    /** The committed fixture hello.wasm imports a tag; both tabs must be advertised for it. */
+    /** The committed fixture the server parity tests use imports a tag; both tabs must be advertised for it. */
     @Test
     fun helloWasmAdvertisesTagsAndExceptions() {
         val path = TabProbeFixtures.repoFile("ui-driver-tests/testData/projects/hexana_wasm_project/hello.wasm")
