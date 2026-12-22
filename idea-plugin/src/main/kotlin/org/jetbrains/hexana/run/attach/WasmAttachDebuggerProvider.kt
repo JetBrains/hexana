@@ -39,6 +39,7 @@ import org.jetbrains.hexana.run.WasmEngine
 import org.jetbrains.hexana.run.WasmRuntimeSettings
 import org.jetbrains.hexana.run.WasmtimeGdbDebugProcess
 import org.jetbrains.hexana.run.startAttachedDebugSession
+import org.jetbrains.hexana.run.withWriteIntentOnEdt
 import org.jetbrains.hexana.shared.CdpPageTarget
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
 import org.jetbrains.hexana.shared.ListeningEndpoint
@@ -465,12 +466,14 @@ internal fun resolveModulePath(candidates: List<String>, pid: Int, projectBasePa
 
 private fun <T> runBlockingWork(project: Project, title: String, work: () -> T): T =
     if (ApplicationManager.getApplication().isDispatchThread) {
-        ProgressManager.getInstance().runProcessWithProgressSynchronously(
-            ThrowableComputable<T, ExecutionException> { work() },
-            title,
-            true,
-            project,
-        )
+        withWriteIntentOnEdt {
+            ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                ThrowableComputable<T, ExecutionException> { work() },
+                title,
+                true,
+                project,
+            )
+        }
     } else {
         work()
     }

@@ -3,6 +3,8 @@ package org.jetbrains.hexana.run
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.application.ApplicationInfo
+import com.intellij.openapi.application.WriteIntentReadAction
+import com.intellij.openapi.util.Computable
 import com.intellij.xdebugger.XDebugProcessStarter
 import com.intellij.xdebugger.XDebuggerManager
 
@@ -48,6 +50,19 @@ private fun startWithLegacyApi(
         .runContentDescriptor
 
 /**
+ * Runs [action] on the EDT with the write-intent lock, which run
+ * configurations get from the platform but Attach to Process does not: its
+ * dialog calls the debugger from a plain Swing event. Before 2026.2 the
+ * platform refuses modal progress there ("Running sync tasks on pure EDT
+ * (w/o IW lock) is dangerous").
+ *
+ * Keep the explicit [Computable]: the `ThrowableComputable` overload was
+ * renamed in 2026.2, so a call to it does not link on every supported IDE.
+ */
+internal fun <T> withWriteIntentOnEdt(action: () -> T): T =
+    WriteIntentReadAction.compute(Computable { action() })
+
+/**
  * Starts and shows an XDebug session that has no run configuration behind
  * it, such as one created by Run | Attach to Process. Uses the same
  * builder/legacy split as [startDebugSessionForRunner]. Must run on the EDT.
@@ -56,7 +71,7 @@ internal fun startAttachedDebugSession(
     project: com.intellij.openapi.project.Project,
     sessionName: String,
     starter: XDebugProcessStarter,
-) {
+) = withWriteIntentOnEdt {
     if (ApplicationInfo.getInstance().build.baselineVersion >= 261) {
         startAttachedWithSessionBuilder(project, sessionName, starter)
     } else {
