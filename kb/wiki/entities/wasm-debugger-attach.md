@@ -13,6 +13,16 @@ platform's **Run | Attach to Process…** dialog (any IntelliJ-based IDE, includ
   with `startAttachedDebugSession` (`DebugSessionStartCompat.kt`: session builder on 261+,
   `startSessionAndShowTab` before that).
 
+## Locking on the EDT (before 2026.2)
+
+The attach dialog calls `attachDebugSession` from a plain Swing event, without the write-intent lock.
+Before 2026.2, `ProgressRunner` rejects `runProcessWithProgressSynchronously` there with "Running sync
+tasks on pure EDT (w/o IW lock) is dangerous for several reasons" (balloon "Error running 'pid N'");
+the 262 branch dropped the check, so only older IDEs fail. The progress and the session start go through
+`withWriteIntentOnEdt` (`DebugSessionStartCompat.kt`). It must call `WriteIntentReadAction.compute(Computable)`:
+the `ThrowableComputable` overload is named `computeThrowable` in 262, so neither name links on all of
+252–262. Found by the UI test on 2025.3.4, 2026-12-22; checked against the 252, 253 and 262 platform sources.
+
 ## Recognized targets
 
 | Process | Endpoint read from | Debugger |

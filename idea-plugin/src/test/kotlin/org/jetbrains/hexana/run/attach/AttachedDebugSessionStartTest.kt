@@ -1,5 +1,6 @@
 package org.jetbrains.hexana.run.attach
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileTypes.FileType
@@ -16,6 +17,10 @@ import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.evaluation.EvaluationMode
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import org.jetbrains.hexana.run.startAttachedDebugSession
+import org.jetbrains.hexana.run.withWriteIntentOnEdt
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 
 /**
  * An attached session has no run configuration, so it starts without an
@@ -24,6 +29,27 @@ import org.jetbrains.hexana.run.startAttachedDebugSession
  * which left the Attach to Process dialog's Attach button doing nothing.
  */
 class AttachedDebugSessionStartTest : BasePlatformTestCase() {
+
+    /**
+     * The attach dialog calls the debugger from a plain Swing event, without
+     * the write-intent lock that modal progress requires before 2026.2.
+     */
+    fun testTakesTheWriteIntentLockOnAPlainSwingEvent() {
+        val application = ApplicationManager.getApplication()
+        val locks = CompletableFuture<Pair<Boolean, Boolean>>()
+        SwingUtilities.invokeLater {
+            try {
+                val before = application.isWriteIntentLockAcquired
+                locks.complete(before to withWriteIntentOnEdt { application.isWriteIntentLockAcquired })
+            } catch (e: Throwable) {
+                locks.completeExceptionally(e)
+            }
+        }
+        PlatformTestUtil.waitWithEventsDispatching("the Swing event did not run", { locks.isDone }, 10)
+        val (before, inside) = locks.get(1, TimeUnit.SECONDS)
+        assertFalse("the event already had the lock, so this test proves nothing", before)
+        assertTrue(inside)
+    }
 
     fun testStartsASessionWithoutARunEnvironment() {
         var started: XDebugSession? = null
