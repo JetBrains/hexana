@@ -4605,6 +4605,8 @@ interface WasmComponentBinaryProvider extends BinaryProvider {
   exports: {
     exportName: string;
     externDescription?: ComponentExternDescription;
+    externalId?: string;
+    implements?: string;
     offset: number;
     size: number;
     sortIndex: {
@@ -4615,6 +4617,8 @@ interface WasmComponentBinaryProvider extends BinaryProvider {
   }[];
   imports: {
     externDescription: ComponentExternDescription;
+    externalId?: string;
+    implements?: string;
     importName: string;
     offset: number;
     size: number;
@@ -20594,6 +20598,8 @@ interface WasmComponentCoreTypeSection {
 interface WasmComponentExport {
   exportName: string;
   externDescription?: ComponentExternDescription;
+  externalId?: string;
+  implements?: string;
   offset: number;
   size: number;
   sortIndex: {
@@ -20647,6 +20653,8 @@ interface WasmComponentExportSection {
 
 interface WasmComponentImport {
   externDescription: ComponentExternDescription;
+  externalId?: string;
+  implements?: string;
   importName: string;
   offset: number;
   size: number;
