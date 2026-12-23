@@ -4,7 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -79,28 +81,34 @@ class JsonRpcEndpoint(private val output: OutputStream, private val scope: Corou
         },
     )
 
-    /** Runs [handler] as its own coroutine; its value or failure becomes the one reply to [id]. */
+    /**
+     * Runs [handler] as its own coroutine; its value or failure becomes the one reply to [id].
+     *
+     * The coroutine starts undispatched, so it is registered and inside the `try` before this function returns
+     * and a cancellation at any later point is answered. [yield] then moves it off the caller's thread, and
+     * throws instead of starting [handler] when the request is already cancelled.
+     */
     fun launchRequest(id: JsonElement, method: String, handler: suspend () -> JsonElement) {
         val key = id.toString()
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val job = coroutineContext.job
+            running[key] = job
             try {
-                val result = handler()
-                running.remove(key)
-                reply(id, result)
+                yield()
+                reply(id, handler())
             } catch (e: CancellationException) {
-                running.remove(key)
                 replyError(id, RpcCodes.REQUEST_CANCELLED, "Request cancelled")
+                throw e
             } catch (e: RpcException) {
-                running.remove(key)
                 replyError(id, e.code, e.message ?: "", e.data)
             } catch (e: Throwable) {
-                running.remove(key)
                 onUnexpectedFailure(method, e)
                 replyError(id, RpcCodes.INTERNAL_ERROR, e.message ?: e.toString())
+            } finally {
+                // Only this request's entry: the client may already have sent another request with the same id.
+                running.remove(key, job)
             }
         }
-        running[key] = job
-        job.start()
     }
 
     /** `$/cancelRequest`: cancels the request with [id], if it is still running. */
