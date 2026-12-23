@@ -142,10 +142,10 @@ internal fun RowDetailPanel(state: HexViewStateHolder) {
 }
 
 /** Room reserved at the viewport edges for the overlaying scrollbars. */
-private val SCROLLBAR_GUTTER = 10.dp
+internal val SCROLLBAR_GUTTER = 10.dp
 
 @Composable
-private fun scrollbarStyle(): ScrollbarStyle {
+internal fun scrollbarStyle(): ScrollbarStyle {
     val color = HexanaTheme.hexTextColor
     return ScrollbarStyle(
         minimalHeight = 16.dp,

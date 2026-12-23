@@ -175,4 +175,21 @@ class CompatibilityTabWiringTest {
         )
         assertEquals(fromBatch.rowCount, fromSingle.rowCount)
     }
+
+    /** `singleTab` is the refresh path, so the runtime lines must be there too. */
+    @Test
+    fun `singleTab and tableTabs produce the same prologue with a line per runtime`() {
+        val wasm = wasmUsingSignExtension()
+        val context = TableTabsContext(
+            runtimeCompatibility = compatibility(RuntimeTarget("Chrome", "120"), RuntimeTarget("Wasmtime")),
+        )
+        val fromBatch = assertNotNull(provider.tableTabs(wasm, context).find { it.name == "Compatibility" })
+        val fromSingle = assertNotNull(provider.singleTab("Compatibility", wasm, context))
+        assertEquals(fromBatch.prologueText, fromSingle.prologueText)
+
+        val lines = assertNotNull(fromSingle.prologueText).lines()
+        assertEquals(3, lines.size, "expected a sentence and two runtime lines, got $lines")
+        assertTrue("Chrome" in lines[1], "expected the Chrome line first, got $lines")
+        assertTrue("Wasmtime" in lines[2], "expected the Wasmtime line second, got $lines")
+    }
 }

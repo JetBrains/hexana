@@ -49,6 +49,7 @@ class CompatibilityTabTest {
         proposals: List<WasmProposal> = listOf(WasmProposal.GarbageCollection, WasmProposal.TailCall),
         openUrl: ((String) -> Unit)? = {},
         openRuntimeSettings: (() -> Unit)? = {},
+        catalog: WasmFeatureCatalog = this.catalog,
     ): TableTabDescriptor? {
         val compatibility = WasmRuntimeCompatibility(catalog, RuntimeTargets(targets))
         return compatibilityTabDescriptorForTest(
@@ -390,7 +391,139 @@ class CompatibilityTabTest {
     @Test
     fun `an all-clear prologue names the runtimes it checked`() {
         val tab = assertNotNull(tab(listOf(RuntimeTarget("Wasmtime"))))
-        assertEquals("Every proposal this module uses is supported by Wasmtime.", tab.prologueText)
+        assertEquals("Every proposal this module uses is supported by Wasmtime.", tab.prologueText?.lineSequence()?.first())
+    }
+
+    // --- prologue: one summary line per declared runtime, and a first sentence that agrees with them ---
+
+    /** Separate from [catalog], whose runtimes the Supported in tests enumerate. */
+    private val requirementCatalog = assertNotNull(
+        WasmFeatureCatalog.parse(
+            """
+            {
+              "features": {},
+              "browsers": {
+                "Alpha": { "features": { "gc": "25.1", "memory64": ["flag", "Requires -m64"], "threads": "flag", "branchHinting": "flag" }},
+                "Beta":  { "features": { "gc": "47", "memory64": false } }
+              }
+            }
+            """.trimIndent()
+        )
+    )
+
+    private fun requirementTab(
+        targets: List<RuntimeTarget>,
+        vararg proposals: WasmProposal,
+        openRuntimeSettings: (() -> Unit)? = {},
+    ): TableTabDescriptor =
+        assertNotNull(tab(targets, proposals.toList(), openRuntimeSettings = openRuntimeSettings, catalog = requirementCatalog))
+
+    private fun firstSentence(targets: List<RuntimeTarget>, vararg proposals: WasmProposal): String {
+        val lines = assertNotNull(requirementTab(targets, *proposals).prologueText).lines()
+        assertEquals(targets.size + 1, lines.size, "expected a sentence and a line per target, got $lines")
+        return lines.first()
+    }
+
+    @Test
+    fun `the prologue has one line per target after the sentence`() {
+        val tab = requirementTab(
+            listOf(RuntimeTarget("Beta"), RuntimeTarget("Alpha", "24.0")),
+            WasmProposal.GarbageCollection,
+        )
+        assertEquals(
+            "One proposal this module uses is not supported by a configured runtime.\n" +
+                "Runs on Beta >= 47.\n" +
+                "Runs on Alpha >= 25.1.",
+            tab.prologueText,
+        )
+    }
+
+    @Test
+    fun `without a settings page the file is named in the sentence and not after the lines`() {
+        val tab = requirementTab(listOf(RuntimeTarget("Beta")), WasmProposal.GarbageCollection, openRuntimeSettings = null)
+        assertEquals(
+            "Every proposal this module uses is supported by Beta. Targets come from $RUNTIME_TARGETS_PATH.\n" +
+                "Runs on Beta >= 47.",
+            tab.prologueText,
+        )
+    }
+
+    @Test
+    fun `without targets the prologue stays a single line`() {
+        assertEquals(
+            "No runtimes specified. Every proposal used by this WASM is shown together with all supported runtimes.",
+            requirementTab(emptyList(), WasmProposal.GarbageCollection).prologueText,
+        )
+    }
+
+    @Test
+    fun `missing data is not reported as supported`() {
+        assertEquals(
+            "No known compatibility problems, but some support data is missing.",
+            firstSentence(listOf(RuntimeTarget("Alpha")), WasmProposal.GarbageCollection, WasmProposal.TailCall),
+        )
+    }
+
+    @Test
+    fun `flag-only warnings say that a flag is needed`() {
+        assertEquals(
+            "One proposal this module uses needs a flag on a configured runtime.",
+            firstSentence(listOf(RuntimeTarget("Alpha")), WasmProposal.GarbageCollection, WasmProposal.Memory64),
+        )
+        assertEquals(
+            "2 proposals this module uses need a flag on a configured runtime.",
+            firstSentence(listOf(RuntimeTarget("Alpha")), WasmProposal.Memory64, WasmProposal.Threads),
+        )
+    }
+
+    @Test
+    fun `warnings of both kinds are both mentioned`() {
+        assertEquals(
+            "One proposal this module uses is not supported by a configured runtime or needs a flag there.",
+            firstSentence(listOf(RuntimeTarget("Alpha"), RuntimeTarget("Beta")), WasmProposal.Memory64),
+        )
+        assertEquals(
+            "2 proposals this module uses are not supported by a configured runtime or need a flag there.",
+            firstSentence(listOf(RuntimeTarget("Alpha", "24.0")), WasmProposal.GarbageCollection, WasmProposal.Memory64),
+        )
+    }
+
+    @Test
+    fun `a gap in the extended name section alone does not stop the module from running`() {
+        assertEquals(
+            "Every proposal this module needs in order to run is supported by Alpha.",
+            firstSentence(listOf(RuntimeTarget("Alpha")), WasmProposal.GarbageCollection, WasmProposal.ExtendedNameSection),
+        )
+    }
+
+    /** The sentence is about running the module; the table still marks the verdict as before. */
+    @Test
+    fun `a branch hinting warning alone keeps its row marker and filter`() {
+        val targets = listOf(RuntimeTarget("Alpha"))
+        assertEquals(
+            "Every proposal this module needs in order to run is supported by Alpha.",
+            firstSentence(targets, WasmProposal.GarbageCollection, WasmProposal.BranchHinting),
+        )
+        val tab = requirementTab(targets, WasmProposal.GarbageCollection, WasmProposal.BranchHinting)
+        assertEquals("⚠ Branch hinting", tab.cellText(1, 0))
+        assertTrue(tab.predefinedFilters.single().predicate(1))
+        assertTrue(!tab.defaultFilterShowAll)
+    }
+
+    @Test
+    fun `a module with only custom-section proposals needs nothing from a runtime`() {
+        assertEquals(
+            "This module uses no proposal that a runtime must support.",
+            firstSentence(listOf(RuntimeTarget("Alpha")), WasmProposal.ExtendedNameSection),
+        )
+    }
+
+    @Test
+    fun `a branch hinting warning is not counted with the required ones`() {
+        assertEquals(
+            "One proposal this module uses is not supported by a configured runtime.",
+            firstSentence(listOf(RuntimeTarget("Alpha", "24.0")), WasmProposal.GarbageCollection, WasmProposal.BranchHinting),
+        )
     }
 
     @Test

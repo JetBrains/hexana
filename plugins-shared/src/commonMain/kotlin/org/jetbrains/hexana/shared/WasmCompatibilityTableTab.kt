@@ -5,6 +5,8 @@ import org.jetbrains.hexana.shared.features.ProposalCompatibility
 import org.jetbrains.hexana.shared.features.ProposalRuntimeSupport
 import org.jetbrains.hexana.shared.features.RUNTIME_TARGETS_PATH
 import org.jetbrains.hexana.shared.features.WASM_FEATURES_PAGE_URL
+import org.jetbrains.hexana.shared.features.isCustomSectionOnly
+import org.jetbrains.hexana.shared.features.runtimeRequirements
 
 /**
  * Tab title, also the key [WasmTableTabsProvider.singleTab] resolves.
@@ -157,7 +159,7 @@ internal fun compatibilityTabDescriptor(
         rowCount = rows.size,
         rowAction = docsAction,
         contextMenuItems = contextMenuItems,
-        prologueText = prologue(runtimeLabels, warningCount, canConfigure = openRuntimeSettings != null),
+        prologueText = prologue(proposals, runtimeLabels, canConfigure = openRuntimeSettings != null),
         prologueActions = prologueActions(runtimeLabels, openUrl, openRuntimeSettings),
         showIdColumn = false,
         priority = TabPriority.Medium,
@@ -217,27 +219,48 @@ private fun prologueActions(
 }
 
 /**
+ * A sentence about the module as a whole, then one [runtimeRequirements] line per declared
+ * runtime.
+ *
  * @param canConfigure whether the host offers a settings page, in which case the prologue
  *   defers to the [PrologueActionDescriptor] link instead of naming the settings file. A
  *   host without one still needs to be told where the file is.
  */
-private fun prologue(runtimeLabels: List<String>, warningCount: Int, canConfigure: Boolean): String {
+private fun prologue(proposals: List<ProposalCompatibility>, runtimeLabels: List<String>, canConfigure: Boolean): String {
+    if (runtimeLabels.isEmpty()) {
+        return "No runtimes specified. Every proposal used by this WASM is shown together with all supported runtimes." +
+            if (canConfigure) "" else " Declare runtimes in $RUNTIME_TARGETS_PATH."
+    }
     val whereTargetsLive = if (canConfigure) "" else " Targets come from $RUNTIME_TARGETS_PATH."
+    val sentence = compatibilitySentence(proposals, runtimeLabels.joinToString(", ")) + whereTargetsLive
+    return (listOf(sentence) + runtimeRequirements(proposals).map { it.summary }).joinToString("\n")
+}
+
+/**
+ * Judges only the proposals a runtime has to support, so that it agrees with the
+ * [runtimeRequirements] lines below it.
+ */
+private fun compatibilitySentence(proposals: List<ProposalCompatibility>, runtimes: String): String {
+    val required = proposals.filterNot { it.proposal.isCustomSectionOnly }
+    val warningCount = required.count { it.hasWarning }
+    val warningKinds = required.flatMap { it.warnings }.map { it.support }.toSet()
+    val subject = if (warningCount == 1) "One proposal this module uses" else "$warningCount proposals this module uses"
+    val be = if (warningCount == 1) "is" else "are"
+    val need = if (warningCount == 1) "needs" else "need"
     return when {
-        runtimeLabels.isEmpty() ->
-            "No runtimes specified. Every proposal used by this WASM is shown together with all supported runtimes." +
-                if (canConfigure) "" else " Declare runtimes in $RUNTIME_TARGETS_PATH."
-        warningCount == 0 ->
-            "Every proposal this module uses is supported by ${runtimeLabels.joinToString(", ")}." +
-                whereTargetsLive
-        warningCount == 1 ->
-            "One proposal this module uses is not supported by a configured runtime." +
-                whereTargetsLive
-        else ->
-            "$warningCount proposals this module uses are not supported by a configured runtime." +
-                whereTargetsLive
+        proposals.all { it.isSupportedEverywhere } -> "Every proposal this module uses is supported by $runtimes."
+        required.isEmpty() -> "This module uses no proposal that a runtime must support."
+        required.all { it.isSupportedEverywhere } ->
+            "Every proposal this module needs in order to run is supported by $runtimes."
+        warningCount == 0 -> "No known compatibility problems, but some support data is missing."
+        FeatureSupport.FlagRequired !in warningKinds -> "$subject $be not supported by a configured runtime."
+        FeatureSupport.Unsupported !in warningKinds -> "$subject $need a flag on a configured runtime."
+        else -> "$subject $be not supported by a configured runtime or $need a flag there."
     }
 }
+
+private val ProposalCompatibility.isSupportedEverywhere: Boolean
+    get() = statuses.all { it.support == FeatureSupport.Supported }
 
 /**
  * Tooltip for the collapsed cell. Keeps the per-runtime lines the row no longer shows, and
