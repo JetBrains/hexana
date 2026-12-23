@@ -88,7 +88,8 @@ version is in `common.json` of the GraalVM tag.
 ### What the images contain
 
 - Objects and type names of the GraalVM runtime (`com.oracle.svm.*`, `jdk.graal.compiler.*` or `org.graalvm.compiler.*`) and of the JDK
-  class library. Both projects are published under GPL-2.0 with the Classpath Exception.
+  class library, including the currency tables of `java.util.Currency`. Both projects are published under GPL-2.0 with the Classpath
+  Exception.
 - Objects of `org.graalvm.collections` and `org.graalvm.nativeimage`, which are part of the GraalVM SDK and under UPL-1.0.
 - Data that OpenJDK takes from Unicode, so three of its third-party notices are included:
   - `icu.md`: nearly all of the normalization data `nfc.nrm` and `nfkc.nrm` is in both images, in `ce-25` with swapped byte order.
