@@ -392,6 +392,30 @@ describe('remote document session', function () {
             expect(harness.server.closedDocIds).to.deep.equal(['d1']);
         });
 
+        it('logs a failed close and still disposes', async function () {
+            await openAndSettle();
+            harness.server.failNext('hexana/close', 'ioError', 'boom');
+
+            await session.dispose();
+
+            expect(logChannel(vscode)?.lines).to.include('hexana/close failed: ioError: boom');
+        });
+
+        it('does not cancel an open in flight, and closes the document it answers with', async function () {
+            harness.server.hold('hexana/open');
+            const opened = session.open();
+            await settle();
+
+            await session.dispose();
+            harness.server.releaseHeld('hexana/open');
+            await opened;
+
+            // The server can register a document and still answer "cancelled", and nothing could close that one.
+            expect(harness.server.cancelled).to.deep.equal([]);
+            expect(harness.server.closedDocIds).to.deep.equal(['d1']);
+            expect(webview.ofType('load-remote')).to.have.length(0);
+        });
+
         it('closes only its own document', async function () {
             await openAndSettle();
             const secondWebview = new FakeWebview();

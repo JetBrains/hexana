@@ -152,7 +152,10 @@ export function createVscodeLanguageClient(options: ClientFactoryOptions): Hexan
         },
 
         sendRequest<R>(method: string, params?: unknown, token?: CancellationLike): Promise<R> {
-            return client.sendRequest<R>(method, params, token as vscode.CancellationToken | undefined);
+            // vscode-jsonrpc sends a trailing `undefined` as a second positional parameter, which the server rejects.
+            return token
+                ? client.sendRequest<R>(method, params, token as vscode.CancellationToken)
+                : client.sendRequest<R>(method, params);
         },
 
         sendNotification(method: string, params?: unknown): Promise<void> {

@@ -1,3 +1,5 @@
+import * as childProcess from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
 import {VscodeMock} from './vscode-mock';
 
@@ -768,4 +770,63 @@ export function builtinLoader(calls: Array<{ uri: UriLike; fallback?: { reason: 
         }
         await panel.webview.postMessage(message);
     };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The real server
+// ---------------------------------------------------------------------------------------------------------
+
+/** `vscode-plugin/`: the first directory up from here whose package.json is the Hexana extension. */
+export function extensionDir(): string {
+    for (let dir = __dirname; ; dir = path.dirname(dir)) {
+        const candidate = path.join(dir, 'package.json');
+        if (fs.existsSync(candidate) && JSON.parse(fs.readFileSync(candidate, 'utf8')).name === 'hexana-wasm') {
+            return dir;
+        }
+        if (path.dirname(dir) === dir) {
+            throw new Error('vscode-plugin/package.json not found');
+        }
+    }
+}
+
+export function realProbe(): JavaProbe {
+    return {
+        env: process.env,
+        platform: process.platform,
+        isFile: (file) => fs.existsSync(file) && fs.statSync(file).isFile(),
+        exec: (file, args) => new Promise((resolve) => {
+            childProcess.execFile(file, args, (error, stdout, stderr) => {
+                const code = (error as { code?: unknown } | null)?.code;
+                resolve({stdout: String(stdout), stderr: String(stderr), exitCode: error ? (typeof code === 'number' ? code : 1) : 0});
+            });
+        }),
+    };
+}
+
+/**
+ * The gate of a suite that runs the real server: [load] loads the production modules; a missing prerequisite skips the
+ * suite and says why, or fails it under `HEXANA_REQUIRE_LSP_TESTS=1`.
+ */
+export function requireRealServer(context: Mocha.Context, suite: string, proof: string, load: () => void): void {
+    const problems: string[] = [];
+    try {
+        load();
+    } catch (error) {
+        problems.push(`the production modules did not load (${(error as Error).message.split('\n')[0]})`);
+    }
+    if (!process.env.HEXANA_TEST_JAVA_HOME) {
+        problems.push('HEXANA_TEST_JAVA_HOME is not set (a Java 22 or later home)');
+    }
+    const serverLib = path.join(extensionDir(), 'server', 'lib');
+    if (!fs.existsSync(serverLib)) {
+        problems.push(`${serverLib} does not exist (run :vscode-plugin:assembleExtensionAssets)`);
+    }
+    if (problems.length > 0) {
+        const text = `${proof} cannot run: ${problems.join('; ')}`;
+        if (process.env.HEXANA_REQUIRE_LSP_TESTS === '1') {
+            throw new Error(`${text}. HEXANA_REQUIRE_LSP_TESTS=1 makes this a failure.`);
+        }
+        console.log(`[${suite}] SKIPPED: ${text}`);
+        context.skip();
+    }
 }
