@@ -26,6 +26,7 @@ object SvmImageHeapReader {
      * Success means that exactly one of the layouts tried fits, that the walk went through the whole section, and that at most 10%
      * of the section belongs to no object. It also means that the walk reached every recognized hub that something in the section
      * refers to. A hub is recognized if its header points to the hub of `java.lang.Class` and its name is readable.
+     * A name with characters outside Latin-1 is either rejected, and then the objects of that type are not counted, or garbled.
      *
      * Success does not mean that the counts are right, because damage to the file is not always detected. For example, a wrong array
      * length can make the array cover the objects after it, and the read can then succeed without counting them.
