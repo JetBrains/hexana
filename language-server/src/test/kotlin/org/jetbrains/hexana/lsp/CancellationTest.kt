@@ -1,18 +1,57 @@
 package org.jetbrains.hexana.lsp
 
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.put
 import org.jetbrains.hexana.lsp.LspTestSupport.openDoc
 import org.jetbrains.hexana.lsp.LspTestSupport.readRange
 import org.jetbrains.hexana.lsp.LspTestSupport.tab
 import org.jetbrains.hexana.lsp.LspTestSupport.timed
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CancellationTest {
+    @Test
+    fun `an open cancelled while it runs leaves no document behind`() {
+        LspTempDir().use { dir ->
+            val opening = CountDownLatch(1)
+            val cancelled = CountDownLatch(1)
+            val releases = AtomicInteger()
+            // Holds the first open at its last step before the document is registered.
+            val factory = ProviderFactory { kind, head, path, fileSize, source ->
+                opening.countDown()
+                check(cancelled.await(10, TimeUnit.SECONDS)) { "the open was never cancelled" }
+                ProviderFactory.DEFAULT.create(kind, head, path, fileSize, source)
+            }
+            val config = testConfig(providerFactory = factory, onMappingReleased = { releases.incrementAndGet() })
+            startServer(config).use { client ->
+                val file = dir.patternFile()
+                val (id, reply) = client.request("hexana/open", buildJsonObject { put("path", file.toString()) })
+                assertTrue(opening.await(10, TimeUnit.SECONDS), "the open never started")
+                client.cancel(id)
+                // Messages are read in order and this one is answered by the reader, so its reply means the cancel took effect.
+                assertEquals(-32601, client.call("hexana/noSuchMethod").err().code)
+                cancelled.countDown()
+
+                assertEquals(-32800, reply.get(10, TimeUnit.SECONDS).err().code)
+                assertEquals(0, client.server.openMappingCount(), "the cancelled open must release its mapping")
+                assertEquals(1, releases.get(), "the mapping is released once")
+                assertEquals("documentNotFound", client.docRequest("hexana/close", "d1").err().kind, "the document must be forgotten")
+
+                // The cancelled open got as far as taking the first id, and the server still opens documents.
+                val docId = client.openDoc(file)
+                assertEquals("d2", docId)
+                client.readRange(docId, 0, 16).ok()
+            }
+        }
+    }
+
     @Test
     fun `cancelling a search of a 3 GiB file answers -32800 within 2 s and the next request works`() {
         LspTempDir().use { dir ->

@@ -285,7 +285,26 @@ class HexanaLanguageServer(val config: ServerConfig = ServerConfig()) {
 
     // ---- hexana/open and hexana/close -------------------------------------------------------------
 
-    private suspend fun open(params: JsonObject): JsonElement = withContext(Dispatchers.IO) {
+    private suspend fun open(params: JsonObject): JsonElement {
+        var registered: DocumentSession? = null
+        try {
+            return openDocument(params) { registered = it }
+        } catch (t: Throwable) {
+            // withContext can throw a cancellation after the document was registered. The client never gets
+            // the id, so nobody else would close it.
+            registered?.let {
+                documents.remove(it.docId)
+                it.close(except = null)
+            }
+            throw t
+        }
+    }
+
+    /** Maps and registers the document; [onRegistered] gets it as soon as it is in [documents]. */
+    private suspend fun openDocument(
+        params: JsonObject,
+        onRegistered: (DocumentSession) -> Unit,
+    ): JsonElement = withContext(Dispatchers.IO) {
         if (config.testHooks.delayOpenMs > 0) delay(config.testHooks.delayOpenMs)
         val path = Path.of(params.string("path")).toAbsolutePath().normalize()
         val stamp = try {
@@ -307,7 +326,9 @@ class HexanaLanguageServer(val config: ServerConfig = ServerConfig()) {
             val kind = resolveBinaryProviderKind(head, fileName)
             val label = formatLabel(kind, generation, path, fileName)
             val docId = "d${nextDocId.getAndIncrement()}"
-            documents[docId] = DocumentSession(docId, path, fileName, kind, stamp, generation, services, rootJob)
+            val session = DocumentSession(docId, path, fileName, kind, stamp, generation, services, rootJob)
+            documents[docId] = session
+            onRegistered(session)
             buildJsonObject {
                 put("docId", docId)
                 put("fileName", fileName)
