@@ -88,14 +88,19 @@ version is in `common.json` of the GraalVM tag.
 ### What the images contain
 
 - Objects and type names of the GraalVM runtime (`com.oracle.svm.*`, `jdk.graal.compiler.*` or `org.graalvm.compiler.*`) and of the JDK
-  class library, including the currency tables of `java.util.Currency`. Both projects are published under GPL-2.0 with the Classpath
-  Exception.
+  class library, including the currency tables of `java.util.Currency`, the word boundary tables of `sun.text.RuleBasedBreakIterator` and
+  the root and English locale data in `sun.util.resources` and `sun.text.resources`. Both projects are published under GPL-2.0 with the
+  Classpath Exception.
 - Objects of `org.graalvm.collections` and `org.graalvm.nativeimage`, which are part of the GraalVM SDK and under UPL-1.0.
 - Data that OpenJDK takes from Unicode, so three of its third-party notices are included:
   - `icu.md`: nearly all of the normalization data `nfc.nrm` and `nfkc.nrm` is in both images, in `ce-25` with swapped byte order.
-  - `unicode.md`: the character property tables of `java.lang.CharacterData*`, generated from the Unicode Character Database.
-  - `cldr.md`: the locale list and time zone identifiers of `sun.util.cldr`. Translated names and date patterns were searched for by
-    sample and not found.
+  - `unicode.md`: the character property tables of `java.lang.CharacterData*`, generated from the Unicode Character Database, and the
+    complete character name file `java/lang/uniName.dat`, zlib-compressed.
+  - `cldr.md`: the locale list and time zone identifiers of `sun.util.cldr`, and the root and English CLDR locale data: names of languages,
+    scripts, regions, currencies, time zones and months, and date patterns.
+
+  The locale data of the JDK and of CLDR is gzip-compressed, in `byte[]` objects that belong to
+  `com.oracle.svm.core.jdk.localization.bundles.CompressedBundle`. A plain text search of the image does not find it.
 - Time zone rules from the IANA database, whose source files say that they are in the public domain.
 - `.data`: the VM identity strings, option names and error messages of the runtime.
 
