@@ -54,7 +54,7 @@ internal object SvmHeapSectionLocator {
         val loadCommands = MachOParser.parseLoadCommands(bytes, header) ?: return null
         return MachOParser.parseSegments(bytes, header, loadCommands)
             ?.flatMap { it.sections }
-            ?.firstOrNull { it.segmentName == "__SVM_HEAP" && it.name == "__svm_heap" }
+            ?.firstOrNull { it.name == "__svm_heap" }
             ?.contentRange
     }
 

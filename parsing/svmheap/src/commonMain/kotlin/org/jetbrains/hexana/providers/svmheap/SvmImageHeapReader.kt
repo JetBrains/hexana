@@ -9,8 +9,9 @@ import org.jetbrains.hexana.parsing.common.NativeParseSuccess
 /**
  * Reads the image heap of a GraalVM native image without debug info or a known GraalVM version.
  *
- * Experimental. It is tested on Linux aarch64 images built by GraalVM CE 21 and 25 with the serial GC. Mach-O and PE, compressed
- * references and optional identity hashes are tested on synthetic heaps only.
+ * Experimental. The tests use Linux aarch64 images built by GraalVM CE 21 and 25 with the serial GC, and synthetic heaps for Mach-O,
+ * PE, compressed references and optional identity hashes. Apart from PE, these were also checked by hand on macOS arm64 images of
+ * GraalVM 17 to 25.
  *
  * Images built without isolates or with G1 are not supported. Custom heap chunk sizes are untested on real images: the chunk size
  * usually sets the distance from the heap base to the section, and only distances of 0, 4, 16 and 64 KiB and powers of two from

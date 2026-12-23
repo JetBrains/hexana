@@ -193,6 +193,8 @@ class SvmImageHeapReaderTest {
             assertReads(SvmHeapBuilder(spec), container = { elfImage(it) })
             assertReads(SvmHeapBuilder(spec), container = { machOImage(it) })
         }
+        val heap = SvmHeapBuilder(SvmHeapSpec.WIDE).build()
+        assertFails("svmheap.section_not_found", machOImage(heap, sectionName = "__const").bytes)
     }
 
     @Test
