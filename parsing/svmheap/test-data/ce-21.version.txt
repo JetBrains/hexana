@@ -1,0 +1,6 @@
+native-image 21.0.2 2024-01-16
+GraalVM Runtime Environment GraalVM CE 21.0.2+13.1 (build 21.0.2+13-jvmci-23.1-b30)
+Substrate VM GraalVM CE 21.0.2+13.1 (build 21.0.2+13, serial gc)
+Linux aarch64
+VM identity string: .data
+image: ghcr.io/graalvm/native-image-community@sha256:faed0fd6809b138254bdd6c7046e56894f4d9566ecbc7b0952aab43e65e16e0e

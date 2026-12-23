@@ -8,6 +8,7 @@
 - `parsing:elf` owns ELF structures and parsing.
 - `parsing:macho` owns Mach-O and universal Mach-O structures and parsing.
 - `parsing:pe` owns PE image, COFF object, COFF object relocation, and COFF archive structures and parsing.
+- `parsing:svmheap` is an experimental probe that counts objects per type in the image heap of GraalVM native images. No product uses it.
 - `parsing/native-fixtures` owns committed native parser fixture binaries plus reproducible C/C++ source inputs and Docker tooling for refreshing them.
 
 ## Parser Contract
