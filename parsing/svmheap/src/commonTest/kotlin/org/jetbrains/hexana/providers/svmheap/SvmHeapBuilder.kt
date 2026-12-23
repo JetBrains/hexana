@@ -4,7 +4,10 @@ import org.jetbrains.hexana.parsing.common.NativeByteRange
 
 internal enum class HubField { Name, NameCopy, Encoding, EncodingCopy, TypeId, ZeroInt, ComponentType }
 
-/** Object layout to synthesize. The three presets are the layouts named in the design. */
+/**
+ * Object layout to synthesize. The presets are 8-byte headers and references, compressed references with a fixed place for the
+ * identity hash, and compressed references with an optional identity hash.
+ */
 internal data class SvmHeapSpec(
     val headerBytes: Int,
     val reservedHeaderBits: Int,
