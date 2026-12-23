@@ -1,0 +1,9 @@
+headerBytes=8
+reservedHeaderBits=3
+referenceBytes=8
+referenceShift=0
+heapBaseGap=524288
+classHubOffset=3197904
+hubNameOffset=40
+hubLayoutEncodingOffset=64
+arrayLengthOffset=12
