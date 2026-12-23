@@ -36,27 +36,38 @@ internal fun elfImage(heap: ByteArray, sectionName: String = ".svm_heap", fileTy
     return ContainerImage(bytes, ELF_HEAP_START)
 }
 
-internal fun machOImage(heap: ByteArray, fileType: Int = 2): ContainerImage {
-    val heapStart = 0x100
+/** An arm64 Mach-O file whose heap section is not the first one in `__DATA`, as in images that GraalVM links. */
+internal fun machOImage(heap: ByteArray, fileType: Int = 2, sectionName: String = "__svm_heap"): ContainerImage {
+    val dataStart = 0x200
+    val heapStart = 0x280
+    val dataAddress = 0x100004000
     val bytes = ByteArray(heapStart + heap.size)
+    val commandSize = 72 + 2 * 80
     bytes.putInt(0, 0xFEEDFACF.toInt())
     bytes.putInt(4, 0x0100000C)
     bytes.putInt(12, fileType)
     bytes.putInt(16, 1)
-    bytes.putInt(20, 72 + 80)
+    bytes.putInt(20, commandSize)
     val segment = 32
     bytes.putInt(segment, 0x19)
-    bytes.putInt(segment + 4, 72 + 80)
-    "__SVM_HEAP".encodeToByteArray().copyInto(bytes, segment + 8)
-    bytes.putUnsigned(segment + 32, heap.size.toLong(), 8)
-    bytes.putUnsigned(segment + 40, heapStart.toLong(), 8)
-    bytes.putUnsigned(segment + 48, heap.size.toLong(), 8)
-    bytes.putInt(segment + 64, 1)
-    val section = segment + 72
-    "__svm_heap".encodeToByteArray().copyInto(bytes, section)
-    "__SVM_HEAP".encodeToByteArray().copyInto(bytes, section + 16)
-    bytes.putUnsigned(section + 40, heap.size.toLong(), 8)
-    bytes.putInt(section + 48, heapStart)
+    bytes.putInt(segment + 4, commandSize)
+    "__DATA".encodeToByteArray().copyInto(bytes, segment + 8)
+    bytes.putUnsigned(segment + 24, dataAddress, 8)
+    bytes.putUnsigned(segment + 32, (bytes.size - dataStart).toLong(), 8)
+    bytes.putUnsigned(segment + 40, dataStart.toLong(), 8)
+    bytes.putUnsigned(segment + 48, (bytes.size - dataStart).toLong(), 8)
+    bytes.putInt(segment + 64, 2)
+
+    fun section(index: Int, name: String, start: Int, size: Int) {
+        val at = segment + 72 + index * 80
+        name.encodeToByteArray().copyInto(bytes, at)
+        "__DATA".encodeToByteArray().copyInto(bytes, at + 16)
+        bytes.putUnsigned(at + 32, dataAddress + start - dataStart, 8)
+        bytes.putUnsigned(at + 40, size.toLong(), 8)
+        bytes.putInt(at + 48, start)
+    }
+    section(0, "__data", start = dataStart, size = heapStart - dataStart)
+    section(1, sectionName, start = heapStart, size = heap.size)
     heap.copyInto(bytes, heapStart)
     return ContainerImage(bytes, heapStart)
 }
