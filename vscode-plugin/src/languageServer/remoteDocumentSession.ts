@@ -51,7 +51,7 @@ export interface RemoteDocumentSession {
     open(): Promise<SessionOpenOutcome>;
     /** Handles a webview message; true when the session consumed it. Anything it does not own returns false. */
     handleMessage(message: Posted): Promise<boolean>;
-    /** Cancels in-flight requests, sends `hexana/close`, and stops posting. */
+    /** Cancels in-flight requests (not an open: it is closed when it answers), sends `hexana/close`, stops posting. */
     dispose(): Promise<void>;
 }
 
@@ -166,7 +166,9 @@ class Session implements RemoteDocumentSession {
         if (postStatus) this.post({ type: "remote-status", phase: "opening", fileName });
         let open: { docId: string; fileName: string; fileSize: number; format: { label: string } };
         try {
-            open = await this.request("hexana/open", { path: uri.fsPath });
+            // No cancellation token: the server can register the document and still answer "cancelled", and nothing
+            // could close it then. A session disposed meanwhile closes it below.
+            open = await host.request<typeof open>("hexana/open", { path: uri.fsPath });
         } catch (error) {
             const failure = requestError(error);
             host.log(`hexana/open failed: ${failure.kind}: ${failure.message}`);
@@ -175,7 +177,7 @@ class Session implements RemoteDocumentSession {
             return { kind: "openFailed", error: shown };
         }
         if (this.disposed) {
-            await host.request("hexana/close", { docId: open.docId }).catch(() => undefined);
+            await this.close(open.docId);
             return { kind: "serving" };
         }
         this.docId = open.docId;
@@ -199,8 +201,16 @@ class Session implements RemoteDocumentSession {
     private async closeDocument(): Promise<void> {
         const docId = this.docId;
         this.docId = undefined;
-        if (docId) {
-            await this.options.host.request("hexana/close", { docId }).catch(() => undefined);
+        if (docId) await this.close(docId);
+    }
+
+    /** `hexana/close`. A failure is logged, also after dispose, and never fails the caller. */
+    private async close(docId: string): Promise<void> {
+        try {
+            await this.options.host.request("hexana/close", { docId });
+        } catch (error) {
+            const failure = requestError(error);
+            this.options.host.log(`hexana/close failed: ${failure.kind}: ${failure.message}`);
         }
     }
 

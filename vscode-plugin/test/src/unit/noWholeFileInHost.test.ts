@@ -22,6 +22,9 @@ import {
     SessionModule,
     startError,
     Posted,
+    extensionDir,
+    realProbe,
+    requireRealServer,
 } from './languageServerKit';
 import {LARGE_ELF_MARKER, LARGE_ELF_SIZE, LARGE_ELF_TEXT_OFFSET, writeLargeSparseElf} from '../elfFixture';
 import {installVscodeMock, VscodeMock} from './vscode-mock';
@@ -39,19 +42,6 @@ import {installVscodeMock, VscodeMock} from './vscode-mock';
 
 const PAGE = 64 * 1024;
 const GIB = 1024 * 1024 * 1024;
-
-/** `vscode-plugin/`: the first directory up from here whose package.json is the Hexana extension. */
-function extensionDir(): string {
-    for (let dir = __dirname; ; dir = path.dirname(dir)) {
-        const candidate = path.join(dir, 'package.json');
-        if (fs.existsSync(candidate) && JSON.parse(fs.readFileSync(candidate, 'utf8')).name === 'hexana-wasm') {
-            return dir;
-        }
-        if (path.dirname(dir) === dir) {
-            throw new Error('vscode-plugin/package.json not found');
-        }
-    }
-}
 
 /** A just-enough LSP client over a child process, standing in for vscode-languageclient in this test. */
 class StdioLanguageClient implements HexanaLanguageClient {
@@ -204,20 +194,6 @@ class StdioLanguageClient implements HexanaLanguageClient {
     }
 }
 
-function realProbe(): JavaProbe {
-    return {
-        env: process.env,
-        platform: process.platform,
-        isFile: (file) => fs.existsSync(file) && fs.statSync(file).isFile(),
-        exec: (file, args) => new Promise((resolve) => {
-            childProcess.execFile(file, args, (error, stdout, stderr) => {
-                const code = (error as { code?: unknown } | null)?.code;
-                resolve({stdout: String(stdout), stderr: String(stderr), exitCode: error ? (typeof code === 'number' ? code : 1) : 0});
-            });
-        }),
-    };
-}
-
 describe('no whole file in the host (real server)', function () {
     this.timeout(300_000);
 
@@ -229,31 +205,9 @@ describe('no whole file in the host (real server)', function () {
         this.timeout(120_000);
         vscode = installVscodeMock();
         clearLsModuleCache();
-        const required = process.env.HEXANA_REQUIRE_LSP_TESTS === '1';
-        const problems: string[] = [];
-
-        try {
+        requireRealServer(this, 'noWholeFileInHost', 'no-whole-file proof', () => {
             modules = {client: clientModule(), session: sessionModule(), java: javaRuntime()};
-        } catch (error) {
-            problems.push(`the production modules did not load (${(error as Error).message.split('\n')[0]})`);
-        }
-        const javaHome = process.env.HEXANA_TEST_JAVA_HOME;
-        if (!javaHome) {
-            problems.push('HEXANA_TEST_JAVA_HOME is not set (a Java 22 or later home)');
-        }
-        const serverLib = path.join(extensionDir(), 'server', 'lib');
-        if (!fs.existsSync(serverLib)) {
-            problems.push(`${serverLib} does not exist (run :vscode-plugin:assembleExtensionAssets)`);
-        }
-
-        if (problems.length > 0) {
-            const text = `no-whole-file proof cannot run: ${problems.join('; ')}`;
-            if (required) {
-                throw new Error(`${text}. HEXANA_REQUIRE_LSP_TESTS=1 makes this a failure.`);
-            }
-            console.log(`[noWholeFileInHost] SKIPPED: ${text}`);
-            this.skip();
-        }
+        });
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hexana-whole-file-'));
     });
 
