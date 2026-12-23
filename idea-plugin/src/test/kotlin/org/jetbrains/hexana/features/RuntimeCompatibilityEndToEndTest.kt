@@ -7,6 +7,7 @@ import org.jetbrains.hexana.shared.features.RuntimeTarget
 import org.jetbrains.hexana.shared.features.RuntimeTargets
 import org.jetbrains.hexana.shared.features.WasmFeatureCatalog
 import org.jetbrains.hexana.shared.features.WasmRuntimeCompatibility
+import org.jetbrains.hexana.shared.features.runtimeRequirements
 import org.jetbrains.hexana.wasm.analysis.WasmProposal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -197,5 +198,36 @@ class RuntimeCompatibilityEndToEndTest {
                 evaluated.statuses.size,
             )
         }
+    }
+
+    /**
+     * `Runs on R >= V.` is a promise, so on real data it may appear only when nothing is missing.
+     * No version is pinned here: a refreshed snapshot must not break this test.
+     */
+    @Test
+    fun `every pair of proposals gets an honest summary on every bundled runtime`() {
+        val catalog = WasmFeatureCatalog.bundled
+        val targets = catalog.runtimes.keys.map { RuntimeTarget(it) }
+        val subject = WasmRuntimeCompatibility(catalog, RuntimeTargets(targets))
+        var exact = 0
+
+        for (first in WasmProposal.entries) for (second in WasmProposal.entries) {
+            val used = setOf(first, second)
+            val requirements = runtimeRequirements(subject.evaluate(used))
+            assertEquals("runtimes for $used", targets.map { it.runtime }, requirements.map { it.runtime })
+            for (requirement in requirements) {
+                val summary = requirement.summary
+                assertTrue("blank summary for $used on ${requirement.runtime}", summary.isNotBlank())
+                if (!summary.startsWith("Runs on ${requirement.runtime} >= ")) continue
+                exact++
+                assertTrue("no version behind: $summary ($used)", requirement.minimumVersion != null)
+                assertTrue(
+                    "incomplete data behind: $summary ($used)",
+                    requirement.unsupported.isEmpty() && requirement.unknown.isEmpty() &&
+                        requirement.flagged.isEmpty() && requirement.unversioned.isEmpty(),
+                )
+            }
+        }
+        assertTrue("expected some runtime with a fully known minimum version", exact > 0)
     }
 }

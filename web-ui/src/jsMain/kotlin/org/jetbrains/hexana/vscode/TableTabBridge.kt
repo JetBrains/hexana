@@ -38,6 +38,7 @@ import org.jetbrains.hexana.shared.ColumnWidth
 import org.jetbrains.hexana.shared.GroupedTableTabDescriptor
 import org.jetbrains.hexana.shared.HexRange
 import org.jetbrains.hexana.shared.PredefinedFilter
+import org.jetbrains.hexana.shared.PrologueActionDescriptor
 import org.jetbrains.hexana.shared.RowSelectionData
 import org.jetbrains.hexana.shared.TableTabChildRows
 import org.jetbrains.hexana.shared.TableTabDescriptor
@@ -180,36 +181,15 @@ fun TableTabContent(
             property("margin-bottom", "8px")
             property("font-size", "12px")
         } }) {
-            descriptor.prologueText?.let { Text(it) }
-            descriptor.prologueActions.forEachIndexed { index, prologueAction ->
-                // Inline, so the links flow with the prose; a bullet keeps two apart.
-                Text(if (index == 0 && descriptor.prologueText == null) "" else if (index == 0) " " else " \u2022 ")
-                Span({
-                    // A link in everything but markup, so it has to say so and be reachable
-                    // from the keyboard: a Span with an onClick is invisible to Tab and to a
-                    // screen reader.
-                    attr("role", "link")
-                    tabIndex(0)
-                    style {
-                        property("cursor", "pointer")
-                        property("color", "var(--vscode-textLink-foreground, #3794ff)")
-                    }
-                    onClick { event ->
-                        event.stopPropagation()
-                        prologueAction.action()
-                    }
-                    onKeyDown { event ->
-                        val keyboardEvent = event.nativeEvent as? KeyboardEvent ?: return@onKeyDown
-                        // Enter and Space are what a native link and a native button answer to.
-                        if (keyboardEvent.key == "Enter" || keyboardEvent.key == " ") {
-                            keyboardEvent.preventDefault()
-                            keyboardEvent.stopPropagation()
-                            prologueAction.action()
-                        }
-                    }
-                }) {
-                    Text(prologueAction.label)
-                }
+            val prologueText = descriptor.prologueText
+            if (prologueText != null && '\n' in prologueText) {
+                ScrollablePrologueText(prologueText)
+                // Outside the scrolling text, so that they stay visible.
+                Div { PrologueLinks(descriptor.prologueActions) }
+            } else {
+                prologueText?.let { Text(it) }
+                // Inline, so the links flow with the prose.
+                PrologueLinks(descriptor.prologueActions, leading = if (prologueText == null) "" else " ")
             }
         }
     }
@@ -704,6 +684,68 @@ fun TableTabContent(
                 descriptor = descriptor,
                 onDismiss = { contextMenuState = null },
             )
+        }
+    }
+}
+
+/**
+ * Prologue text of several lines. `editor.css` limits its height; text that overflows the limit
+ * is a tab stop, which lets the browser scroll it with the keyboard.
+ */
+@Composable
+private fun ScrollablePrologueText(text: String) {
+    var element by remember { mutableStateOf<HTMLElement?>(null) }
+    var overflows by remember { mutableStateOf(false) }
+    // At the height limit a new text does not resize the block, so the observer alone would miss it.
+    LaunchedEffect(text, element) {
+        element?.let { overflows = it.scrollHeight > it.clientHeight }
+    }
+    Div({
+        classes("hexana-prologue-text")
+        if (overflows) tabIndex(0)
+        ref { block ->
+            element = block
+            val stopObserving = observeResize(block) { overflows = block.scrollHeight > block.clientHeight }
+            onDispose {
+                stopObserving()
+                element = null
+            }
+        }
+    }) {
+        Text(text)
+    }
+}
+
+/** The prologue's links in one row after [leading]; a bullet keeps two apart. */
+@Composable
+private fun PrologueLinks(actions: List<PrologueActionDescriptor>, leading: String = "") {
+    actions.forEachIndexed { index, prologueAction ->
+        Text(if (index == 0) leading else " \u2022 ")
+        Span({
+            // A link in everything but markup, so it has to say so and be reachable
+            // from the keyboard: a Span with an onClick is invisible to Tab and to a
+            // screen reader.
+            attr("role", "link")
+            tabIndex(0)
+            style {
+                property("cursor", "pointer")
+                property("color", "var(--vscode-textLink-foreground, #3794ff)")
+            }
+            onClick { event ->
+                event.stopPropagation()
+                prologueAction.action()
+            }
+            onKeyDown { event ->
+                val keyboardEvent = event.nativeEvent as? KeyboardEvent ?: return@onKeyDown
+                // Enter and Space are what a native link and a native button answer to.
+                if (keyboardEvent.key == "Enter" || keyboardEvent.key == " ") {
+                    keyboardEvent.preventDefault()
+                    keyboardEvent.stopPropagation()
+                    prologueAction.action()
+                }
+            }
+        }) {
+            Text(prologueAction.label)
         }
     }
 }

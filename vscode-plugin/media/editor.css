@@ -764,21 +764,44 @@ html, body {
     outline: 1px solid var(--vscode-editor-findMatchBorder, rgba(156, 183, 255, 0.8));
 }
 
-/* Tab content scrollbar */
-.hexana-tab-content::-webkit-scrollbar {
+/* Text of several lines above a table; a tab stop only while it overflows */
+.hexana-prologue-text {
+    white-space: pre-line;
+    max-height: 160px;
+    overflow-y: auto;
+    /* Room for the focus outline, which is inset; set without focus too, so that the text does not move.
+       border-box keeps the padding within max-height. */
+    box-sizing: border-box;
+    padding: 2px 3px;
+    /* VS Code sets scrollbar-color on html. Inherited, it would disable the ::-webkit-scrollbar rules
+       below, and a native overlay scrollbar hides itself. */
+    scrollbar-color: auto;
+}
+.hexana-prologue-text:focus {
+    outline: 1px solid var(--vscode-focusBorder, #007FD4);
+    outline-offset: -1px;
+}
+
+/* Tab content and prologue text scrollbars */
+.hexana-tab-content::-webkit-scrollbar,
+.hexana-prologue-text::-webkit-scrollbar {
     width: 10px;
 }
-.hexana-tab-content::-webkit-scrollbar-track {
+.hexana-tab-content::-webkit-scrollbar-track,
+.hexana-prologue-text::-webkit-scrollbar-track {
     background: var(--vscode-scrollbar-shadow, rgba(0, 0, 0, 0.1));
 }
-.hexana-tab-content::-webkit-scrollbar-thumb {
+.hexana-tab-content::-webkit-scrollbar-thumb,
+.hexana-prologue-text::-webkit-scrollbar-thumb {
     background: var(--vscode-scrollbarSlider-background, rgba(121, 121, 121, 0.4));
     border-radius: 4px;
 }
-.hexana-tab-content::-webkit-scrollbar-thumb:hover {
+.hexana-tab-content::-webkit-scrollbar-thumb:hover,
+.hexana-prologue-text::-webkit-scrollbar-thumb:hover {
     background: var(--vscode-scrollbarSlider-hoverBackground, rgba(100, 100, 100, 0.7));
 }
-.hexana-tab-content::-webkit-scrollbar-thumb:active {
+.hexana-tab-content::-webkit-scrollbar-thumb:active,
+.hexana-prologue-text::-webkit-scrollbar-thumb:active {
     background: var(--vscode-scrollbarSlider-activeBackground, rgba(191, 191, 191, 0.4));
 }
 

@@ -2,8 +2,14 @@ package org.jetbrains.hexana.ui.panel
 
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,9 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -61,10 +77,12 @@ import org.jetbrains.hexana.shared.RowTint
 import org.jetbrains.hexana.shared.TableTabChildRows
 import org.jetbrains.hexana.shared.TableTabDescriptor
 import org.jetbrains.hexana.ui.HexanaTheme
+import org.jetbrains.hexana.ui.SCROLLBAR_GUTTER
 import org.jetbrains.hexana.ui.components.Table
 import org.jetbrains.hexana.ui.components.TableCellValue
 import org.jetbrains.hexana.ui.components.TableColumn
 import org.jetbrains.hexana.ui.components.measureWidthMonospace
+import org.jetbrains.hexana.ui.scrollbarStyle
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
@@ -186,7 +204,9 @@ internal fun TableTabContent(
                 // Text cannot carry an inline link without an AnnotatedString. The link on
                 // its own line matches the paragraph-then-action shape used elsewhere.
                 Column(modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)) {
-                    descriptor.prologueText?.let { Text(it, fontSize = 13.sp) }
+                    descriptor.prologueText?.let {
+                        if ('\n' in it) ScrollablePrologueText(it) else Text(it, fontSize = 13.sp)
+                    }
                     for (prologueAction in descriptor.prologueActions) {
                         Link(prologueAction.label, onClick = prologueAction.action)
                     }
@@ -204,6 +224,71 @@ internal fun TableTabContent(
     if (descriptor.rowCount == 0 && !descriptor.alwaysShowSearch) return
 
     TableTabTable(descriptor, state, combinedLeading, activeFilter) { selectedFilterIndex = null }
+}
+
+private val MAX_PROLOGUE_TEXT_HEIGHT = 160.dp
+
+/** How far one press of an arrow key scrolls the prologue text; about one line. */
+private val PROLOGUE_SCROLL_STEP = 18.dp
+
+/**
+ * Prologue text of several lines. It grows up to [MAX_PROLOGUE_TEXT_HEIGHT], then scrolls and
+ * becomes a tab stop, so that a long text neither pushes the table away nor needs a mouse.
+ */
+@Composable
+private fun ScrollablePrologueText(text: String) {
+    val scrollState = rememberScrollState()
+    // maxValue is Int.MAX_VALUE until the first measurement.
+    val overflows = scrollState.maxValue in 1 until Int.MAX_VALUE
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scrollStep = with(LocalDensity.current) { PROLOGUE_SCROLL_STEP.toPx() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = MAX_PROLOGUE_TEXT_HEIGHT)
+            .then(
+                if (overflows && focused) Modifier.border(1.dp, JewelTheme.globalColors.outlines.focused) else Modifier
+            )
+            // verticalScroll handles the wheel only, not keys.
+            .onKeyEvent { event ->
+                if (!overflows || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return@onKeyEvent false
+                val delta = when (event.key) {
+                    Key.DirectionUp -> -scrollStep
+                    Key.DirectionDown -> scrollStep
+                    Key.PageUp -> -scrollState.viewportSize.toFloat()
+                    Key.PageDown -> scrollState.viewportSize.toFloat()
+                    Key.MoveHome -> -scrollState.value.toFloat()
+                    Key.MoveEnd -> (scrollState.maxValue - scrollState.value).toFloat()
+                    else -> return@onKeyEvent false
+                }
+                scrollState.dispatchRawDelta(delta)
+                true
+            }
+            .focusable(enabled = overflows, interactionSource = interactionSource)
+            // Keeps the text clear of the focus border; constant, so that focus does not move the text.
+            .padding(horizontal = 3.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text,
+            fontSize = 13.sp,
+            // The gutter is reserved even without a scrollbar: if it came and went with the
+            // scrollbar, it would change the wrapping that decides whether there is one.
+            modifier = Modifier.verticalScroll(scrollState).padding(end = SCROLLBAR_GUTTER),
+        )
+        if (overflows) {
+            // Sized by the text: a scrollbar filling the height itself would stretch the outer box.
+            Box(modifier = Modifier.matchParentSize()) {
+                VerticalScrollbar(
+                    adapter = rememberScrollbarAdapter(scrollState),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                    style = scrollbarStyle(),
+                )
+            }
+        }
+    }
 }
 
 /**

@@ -46,8 +46,10 @@ The module provides:
   `RuntimeTargets.kt` owns the `.hexana/runtimes.json` format and the `HEXANA_PROJECT_DIR`
   constant; `FeatureCatalogRefresh.kt` holds the pure TTL/fallback decisions each host's
   fetcher applies; `WasmRuntimeCompatibility.kt` turns detected `WasmProposal`s plus declared
-  targets into per-runtime verdicts. `WasmCompatibilityTableTab.kt` builds the Compatibility
-  tab from those verdicts. Every proposal maps to an upstream feature key through
+  targets into per-runtime verdicts; `RuntimeRequirement.kt` sums those verdicts up as the
+  minimum version line per runtime. `WasmCompatibilityTableTab.kt` builds the Compatibility
+  tab from both. A new proposal that lives only in a custom section also belongs in
+  `isCustomSectionOnly` in `RuntimeRequirement.kt`, because a runtime may ignore it. Every proposal maps to an upstream feature key through
   `WasmProposal.featureId`, pinned in both directions by `WasmFeatureCatalogTest`.
 - **Binary inspections** (`inspections/`, `ProblemsTableTab.kt`) — the one place a problem about a binary is decided.
   `BinaryProblem` (inspection id, stable `code`, `ProblemSeverity`, kind, message, optional byte range / `funcIdx`) is
