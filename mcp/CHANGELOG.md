@@ -10,8 +10,12 @@
   release artifacts.
 - Each public CLI product now ships its own README and a generated third-party notice covering the combined runtime
   dependencies of the public MCP server, `hexana-cli`, and `hexana-cli-script` distributions.
+- `disassemble_function` and `get_instructions_for_functions` decode the wide-arithmetic instructions `i64.add128`,
+  `i64.sub128`, `i64.mul_wide_s` and `i64.mul_wide_u`.
 
 ### Changed
+- `get_function_call_graph` memory writes report `memoryOffset` as a 64-bit number and add `memoryIndex` for a non-zero
+  memory. `query_artifacts` trace records carry `memoryIndex` too.
 - The third-party notice shipped in every MCP and CLI bundle now also lists the Rust crates of the embedded Wasm modules and the upstream NOTICE and licence texts, and the native bundles name the GraalVM Community runtime they embed.
 - `hexana-mcp` logs through `slf4j-simple` instead of logback (stderr only, as before). A logged exception now prints its stack trace on stderr, and log lines read `INFO message` instead of `INFO  hexana-mcp - message`.
 - `hexana-mcp` is now MCP-only and exposes exactly `stdio`, `http`, `doctor`, `version`, and `help`. Direct
@@ -20,6 +24,11 @@
 - The standalone MCP runtime and R8 package no longer include split CLI implementation or Wasm-printer dependencies.
 - Standalone MCP profile names are now `default`, `advanced`, and `scripting`. The 29-tool default profile is the runtime and generated-registration default; the 18 advanced-only tools and the single scripting tool are disjoint. Legacy `production`, `full`, and `debug` aliases are rejected.
 - MCP tool schemas now use schema version 3 and advertise bounded list inputs such as `indices.maxItems` for clients that validate requests before calling tools.
+
+### Fixed
+- Instruction text keeps the full 64-bit offset of memory64 loads and stores and shows their memory index when it is
+  not 0.
+- `list_memory` reports a 32-bit memory limit of 2^31 or more as an unsigned value instead of a negative number.
 
 ## 0.4.0 - 2026-07-06
 
