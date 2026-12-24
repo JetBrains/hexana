@@ -165,12 +165,12 @@ object LspTestSupport {
         }
     }
 
-    /** The real server as a child process: [jvmArgs], the test classpath, `MainKt --stdio`. */
-    fun spawnServer(vararg jvmArgs: String): Process {
+    /** The real server as a child process: [jvmArgs], the test classpath, `MainKt --stdio`; its stderr goes to [stderr]. */
+    fun spawnServer(vararg jvmArgs: String, stderr: ProcessBuilder.Redirect = ProcessBuilder.Redirect.INHERIT): Process {
         val java = ProcessHandle.current().info().command().orElseThrow { IllegalStateException("no java command") }
         val command = listOf(java, *jvmArgs, "-cp", System.getProperty("java.class.path"), "org.jetbrains.hexana.lsp.MainKt", "--stdio")
         return ProcessBuilder(command)
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .redirectError(stderr)
             .start()
     }
 

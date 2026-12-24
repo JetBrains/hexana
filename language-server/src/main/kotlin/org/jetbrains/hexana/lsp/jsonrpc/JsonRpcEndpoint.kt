@@ -116,6 +116,9 @@ class JsonRpcEndpoint(private val output: OutputStream, private val scope: Corou
         running[id.toString()]?.cancel()
     }
 
+    /** Number of requests that [cancel] can still reach. */
+    internal fun runningCount(): Int = running.size
+
     companion object {
         /** The `id` of a reply to a message whose id could not be read. */
         val NO_ID: JsonElement = JsonNull

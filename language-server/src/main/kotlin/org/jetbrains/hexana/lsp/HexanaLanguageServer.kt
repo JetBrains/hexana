@@ -23,7 +23,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.jetbrains.hexana.io.LargeBytes
@@ -123,8 +122,12 @@ class HexanaLanguageServer(val config: ServerConfig = ServerConfig()) {
                 }
             } catch (e: Exception) {
                 log("input closed: ${e.message}")
+            } catch (e: Error) {
+                // Logged before the exit code is set: the process may exit right after that.
+                log("reader failed: ${e.stackTraceToString()}")
+            } finally {
+                exitCode.complete(1)
             }
-            exitCode.complete(1)
         }
         val code = try {
             exitCode.get()
@@ -181,7 +184,7 @@ class HexanaLanguageServer(val config: ServerConfig = ServerConfig()) {
         private fun notification(method: String, params: JsonElement?) {
             when (method) {
                 "exit" -> exitCode.complete(if (state == State.ShutdownRequested) 0 else 1)
-                "\$/cancelRequest" -> params?.jsonObject?.get("id")?.let(rpc::cancel)
+                "\$/cancelRequest" -> ((params as? JsonObject)?.get("id") as? JsonPrimitive)?.let(rpc::cancel)
                 // Releasing a mapping can wait for readers of its arena, so it never runs on the reader thread.
                 "workspace/didChangeWatchedFiles" ->
                     if (state == State.Running) scope.launch(Dispatchers.IO) { watchedFilesChanged(params) }
