@@ -16,10 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - .NET `.resources` files open with "Header" and "Resources" tabs listing every entry with its decoded value; resource sets embedded in an assembly expand in its ".NET Metadata → Resources" tab. Scripts read the entries through `binary.raw.parsedResources`.
 - PDB debug symbols open with their tabs: Windows PDBs ("PDB", "Streams", "Modules", "Source Files", "Section Contributions") and .NET Portable PDBs ("Portable PDB", "Documents", "Streams", "Tables"). The parser Worker reports them as `pdb` and `portable-pdb`.
 - .NET assemblies with an embedded Portable PDB (`-debug:embedded`) show ILDasm-style `.line` directives in "IL Disassembly" and a "Source" column in "Methods".
+- The wide-arithmetic instructions `i64.add128`, `i64.sub128`, `i64.mul_wide_s` and `i64.mul_wide_u` are decoded and shown in the "WAT (virtualized)" tab, and the proposal is detected.
+- 64-bit memories and tables (memory64): the "WAT (virtualized)" tab shows memory offsets above 2^31, the memory index of loads and stores, and the `i64`, `shared` and page-size parts of memory and table limits.
 
 ### Fixed
 
 - Android `resources.arsc`, Apache Parquet and Arrow files no longer fail with "Failed to parse the file in the Worker": the parser Worker produced a format the Window's protocol did not accept, and dropped the whole presentation.
+- A 32-bit table or memory limit of 2^31 or more (such as an imported table with maximum `0xffffffff`) is shown unsigned in the "WAT (virtualized)" tab instead of as a negative number.
 
 ## [0.1.1] - 2026-08-28
 
