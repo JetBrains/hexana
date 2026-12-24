@@ -115,4 +115,26 @@ class JsonRpcEndpointTest {
         dispatcher.runAll()
         assertReplied(7, RpcCodes.REQUEST_CANCELLED)
     }
+
+    @Test
+    fun `no request stays registered after it completes, fails or is cancelled`() {
+        val handlers = listOf<suspend () -> JsonElement>(
+            { JsonPrimitive(7) },
+            { throw RpcException(RpcCodes.INVALID_PARAMS, "bad") },
+            { error("unexpected") },
+            { awaitCancellation() },
+        )
+        handlers.forEachIndexed { i, handler -> rpc.launchRequest(JsonPrimitive(i), "test", handler) }
+        assertEquals(handlers.size, rpc.runningCount())
+        dispatcher.runAll()
+        assertEquals(1, rpc.runningCount(), "only the request that waits is still running")
+        rpc.cancel(JsonPrimitive(handlers.lastIndex))
+        dispatcher.runAll()
+        assertEquals(0, rpc.runningCount())
+
+        rpc.launchRequest(id, "test") { JsonPrimitive(7) }
+        rpc.cancel(id)
+        dispatcher.runAll()
+        assertEquals(0, rpc.runningCount(), "a request cancelled before it is dispatched must be forgotten too")
+    }
 }
