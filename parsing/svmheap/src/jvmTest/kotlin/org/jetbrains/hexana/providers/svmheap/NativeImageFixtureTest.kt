@@ -13,7 +13,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-class Ce21FixtureTest : NativeImageFixtureTest("ce-21") {
+class Ce21FixtureTest : NativeImageFixtureTest("ce-21", Totals(97352, 913, 48032, typesHash = 1532194309)) {
     @Test
     fun `uses eight byte references`() {
         val layout = heap().layout
@@ -21,13 +21,22 @@ class Ce21FixtureTest : NativeImageFixtureTest("ce-21") {
     }
 }
 
-class Ce25FixtureTest : NativeImageFixtureTest("ce-25")
+class Ce25FixtureTest : NativeImageFixtureTest("ce-25", Totals(88411, 963, 507640, typesHash = 1209895259))
+
+data class Totals(val objectCount: Long, val typeCount: Int, val unattributedBytes: Long, val typesHash: Int)
 
 /**
  * Images written by real GraalVM builds, see `test-data/README.md`. A missing fixture is a failure, not a skip: synthetic heaps
  * alone do not prove that the reader understands real images.
  */
-abstract class NativeImageFixtureTest(private val fixture: String) {
+abstract class NativeImageFixtureTest(private val fixture: String, private val totals: Totals) {
+    /** The hash covers every type name, count and size, see `test-data/README.md`. */
+    @Test
+    fun `reads the same totals as before`() {
+        val heap = heap()
+        assertEquals(totals, Totals(heap.objectCount, heap.types.size, heap.unattributedBytes, heap.types.hashCode()))
+    }
+
     @Test
     fun `counts fixture marker objects`() {
         val types = heap().types.associateBy { it.typeName }
@@ -66,19 +75,23 @@ abstract class NativeImageFixtureTest(private val fixture: String) {
     }
 
     protected fun heap(): SvmImageHeap {
-        val bytes = GZIPInputStream(fixtureFile("elf.gz").inputStream()).use { it.readBytes() }
-        val result = SvmImageHeapReader.read(bytes.toCommonByteBuffer())
+        val result = SvmImageHeapReader.read(fixtureImage(fixture).toCommonByteBuffer())
         return assertIs<NativeParseSuccess<SvmImageHeap>>(result, "${result.diagnostics}").value
     }
 
-    private fun fixtureFile(extension: String): File {
-        val file = File("test-data/$fixture.$extension")
-        assertTrue(file.isFile, "Missing fixture $file, see test-data/README.md")
-        return file
-    }
+    private fun fixtureFile(extension: String): File = fixtureFile(fixture, extension)
 
     private fun assertWithinHalfPercent(what: String, expected: Long, actual: Long) =
         assertTrue(abs(expected - actual) * 200 <= expected, "$what: expected $expected within 0.5%, got $actual")
+}
+
+internal fun fixtureImage(fixture: String): ByteArray =
+    GZIPInputStream(fixtureFile(fixture, "elf.gz").inputStream()).use { it.readBytes() }
+
+private fun fixtureFile(fixture: String, extension: String): File {
+    val file = File("test-data/$fixture.$extension")
+    assertTrue(file.isFile, "Missing fixture $file, see test-data/README.md")
+    return file
 }
 
 class NativeImageReaderTest {

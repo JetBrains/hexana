@@ -9,13 +9,14 @@ import org.jetbrains.hexana.parsing.common.nativeParseSuccess
  * Counts objects by walking the section from object to object. Counting every word that looks like a header would also count
  * `Class` constants in fields, which can have the same bits.
  */
-internal class SvmHeapWalker(private val section: SvmHeapSection, calibration: SvmHeapCalibration) {
+internal class SvmHeapWalker(private val section: SvmHeapSection, private val calibration: SvmHeapCalibration) {
     private val layout = calibration.layout
     private val hubs = calibration.hubs
     private val hashAfterFields: Set<SvmHub> = findTypesWithHashAfterFields()
 
     fun walk(): NativeParseResult<SvmImageHeap> {
         val totals = HashMap<String, Totals>()
+        val referenceCheck = SvmHeapReferenceCheck(section, calibration)
         val enclosedHubs = hubs.keys.toMutableSet()
         var reachedHubs = 0
         var unattributedBytes = 0L
@@ -38,11 +39,13 @@ internal class SvmHeapWalker(private val section: SvmHeapSection, calibration: S
             if (hub == null || size == NO_SIZE) {
                 // The last step can be shorter: nothing requires the section size to be a multiple of 8.
                 val step = minOf(8L, section.size - position)
+                referenceCheck.markUnattributed(position)
                 unattributedBytes += step
                 position += step
                 continue
             }
             endGap()
+            referenceCheck.markObject(position)
             if (position in hubs) reachedHubs++
             totals.getOrPut(hub.name, ::Totals).add(size)
             position += size
@@ -56,6 +59,9 @@ internal class SvmHeapWalker(private val section: SvmHeapSection, calibration: S
                 "Reached $reachedHubs of ${realHubs.size} hubs. $unattributedBytes of ${section.size} bytes belong to no object, " +
                     "the largest run is $largestGapSize bytes at section offset $largestGapStart.",
             )
+        }
+        referenceCheck.findReferenceInsideObject()?.let { message ->
+            return nativeParseFailure(code = "svmheap.reference_inside_object", message = message, range = section.range)
         }
         val types = totals
             .map { (name, total) -> SvmTypeStatistics(name, total.count, total.bytes) }
