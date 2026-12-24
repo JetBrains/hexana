@@ -10,9 +10,10 @@ import java.io.File
 
 class DwarfIndexTest : UsefulTestCase() {
 
-    private fun loadWasmResource(relativePath: String): ByteArray {
-        val resourceDir = File("../wasmParser/src/commonTest/resources")
-        val file = File(resourceDir, relativePath)
+    private fun loadWasmResource(relativePath: String): ByteArray =
+        loadFile(File("../wasmParser/src/commonTest/resources", relativePath))
+
+    private fun loadFile(file: File): ByteArray {
         assertTrue("Test resource must exist: ${file.absolutePath}", file.exists())
         return file.readBytes()
     }
@@ -26,7 +27,7 @@ class DwarfIndexTest : UsefulTestCase() {
         val headers = with(lineSection) { buffer.scanLineTable() }
         val result = mutableSetOf<String>()
         for (header in headers) {
-            result.addAll(buffer.extractFileNames(header, lineSection))
+            result.addAll(buffer.extractFileNames(header))
         }
         return result
     }
@@ -49,6 +50,13 @@ class DwarfIndexTest : UsefulTestCase() {
         val fileNames = extractAllFileNames(loadWasmResource("c/utf8-c.dwarf5.wasm"))
         assertTrue("Should extract file names from DWARF V5 data", fileNames.isNotEmpty())
         assertTrue("Should contain utf8.c", fileNames.any { it.endsWith("utf8.c") })
+    }
+
+    fun testV5DwarfFileNamesInDebugStr() {
+        val fileNames = extractAllFileNames(
+            loadFile(File("../debugInfo/dwarf-fixtures/test-data/wasm32/operand-stack.wasm"))
+        )
+        assertEquals(setOf("src/operand-stack.wat"), fileNames)
     }
 
     fun testNoDwarfSections() {

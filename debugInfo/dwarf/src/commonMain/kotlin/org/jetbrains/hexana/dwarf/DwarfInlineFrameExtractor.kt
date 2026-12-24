@@ -321,10 +321,11 @@ class DwarfInlineFrameExtractor(private val dwarfAccessor: DwarfAccessor) {
     }
 
     /**
-     * Resolves a DWARF v4 line-program file index to a source file path.
+     * Resolves a line-program file index to a source file path.
      * In DWARF v4 the file table is 1-based; index 0 means the primary source file.
+     * In DWARF v5 it is 0-based. DWARF64 v5 line tables are not supported.
      */
-    private fun resolveFileName(header: DwarfLineUnitHeader<*>, fileIndex: Int): String? {
+    private fun CommonByteBuffer.resolveFileName(header: DwarfLineUnitHeader<*>, fileIndex: Int): String? {
         return when (header) {
             is DwarfLineUnitHeader.Dwarf32LineUnitHeader.V4 -> {
                 val idx = if (fileIndex < 1) return null else fileIndex - 1
@@ -344,9 +345,8 @@ class DwarfInlineFrameExtractor(private val dwarfAccessor: DwarfAccessor) {
                 }
                 dwarfPath(directory, entry.fileName)
             }
-            // DWARF v5 file name resolution requires reading .debug_line_str;
-            // not yet supported here.
-            else -> null
+            is DwarfLineUnitHeader.Dwarf32LineUnitHeader.V5 -> dwarf5FilePath(header, fileIndex)
+            is DwarfLineUnitHeader.Dwarf64LineUnitHeader.V5 -> null
         }
     }
 

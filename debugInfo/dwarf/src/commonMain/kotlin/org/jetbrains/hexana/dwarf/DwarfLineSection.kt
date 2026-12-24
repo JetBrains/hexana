@@ -201,6 +201,22 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
         val value: Any
     )
 
+    /**
+     * Reads one directory or file entry value. String forms that [dwarfString] does not resolve are still
+     * consumed with their exact size, so the rest of the header is read from the right position.
+     *
+     * Matches on the form code because [Form] names 0x27 `strx4` and 0x28 `strx8`, while the standard
+     * (DWARF 5, section 7.5.6) defines them as `strx3` and `strx4`. These forms are not added to [readForm]:
+     * it also serves `.debug_info`, whose readers would take a `strx` index for a `.debug_str` offset.
+     */
+    private fun CommonByteBuffer.readLineEntryValue(form: Form, unit: DwarfUnit): Any = when (form.value.toInt()) {
+        0x1a -> getULEB128() // DW_FORM_strx
+        0x1d -> getIntLE().toUInt() // DW_FORM_strp_sup, a DWARF32 offset
+        0x27 -> ByteArray(3).also { get(it, 0, 3) } // DW_FORM_strx3
+        0x28 -> getIntLE().toUInt() // DW_FORM_strx4
+        else -> readForm(form, unit)
+    }
+
     fun CommonByteBuffer.readDwarfLine32V5Header(unitOffset: Int, unitSize: UInt): DwarfLineUnitHeader<UInt> {
         val addressSize = get().toUByte()
         val segmentSelectorSize = get().toUByte()
@@ -226,7 +242,7 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
             directoryEntryFormats.map {
                 val form = findForm(it.form.toUShort()) ?: throw IllegalArgumentException("Unsupported form: ${it.form}")
                 val formatName = findLineNumberHeaderEntryFormatName(it.contentType.toUShort()) ?: throw IllegalArgumentException("Unsupported format name: ${it.contentType}")
-                Entry(formatName, form, readForm(form, unit))
+                Entry(formatName, form, readLineEntryValue(form, unit))
             }
         }
         val fileNameEntryFormatCount = get().toUByte()
@@ -236,7 +252,7 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
             fileNameEntryFormats.map {
                 val form = findForm(it.form.toUShort()) ?: throw IllegalArgumentException("Unsupported form: ${it.form}")
                 val formatName = findLineNumberHeaderEntryFormatName(it.contentType.toUShort()) ?: throw IllegalArgumentException("Unsupported format name: ${it.contentType}")
-                Entry(formatName, form, readForm(form, unit))
+                Entry(formatName, form, readLineEntryValue(form, unit))
             }
         }
         // DWARF v5 line table headers include address_size and

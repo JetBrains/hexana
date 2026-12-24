@@ -141,7 +141,7 @@ private fun dwarf32V4LineTableHeaderBody(
     add(0x00) // file_names terminator
 }.map { it.toByte() }.toByteArray()
 
-private fun dwarfSetAddressProgram(address: ULong): ByteArray =
+internal fun dwarfSetAddressProgram(address: ULong): ByteArray =
     byteArrayOf(
         0x00, // extended opcode marker
         0x09, // opcode byte + 8 address bytes
@@ -157,14 +157,14 @@ private fun dwarfSetAddressProgram(address: ULong): ByteArray =
         0x01, // DW_LNS_copy
     )
 
-private fun uint32(value: Int): List<Int> = listOf(
+internal fun uint32(value: Int): List<Int> = listOf(
     value and 0xff,
     (value shr 8) and 0xff,
     (value shr 16) and 0xff,
     (value shr 24) and 0xff,
 )
 
-private fun MutableList<Int>.addStringZ(value: String) {
+internal fun MutableList<Int>.addStringZ(value: String) {
     value.encodeToByteArray().forEach { add(it.toUByte().toInt()) }
     add(0)
 }
