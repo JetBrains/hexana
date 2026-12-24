@@ -8,6 +8,8 @@
 - Both CLI products are published as native `macos-arm64` and `linux-x64` packages with R8-obfuscated JDK 21 JVM
   fallback archives. A separate CLI downloads manifest and index describes these artifacts independently from MCP
   release artifacts.
+- `inspect_binary` and the `hexana-wasm-tools` commands `validate-and-explain` and `metadata-audit` report component
+  canonical definitions, start functions and values that cannot be decoded.
 - Each public CLI product now ships its own README and a generated third-party notice covering the combined runtime
   dependencies of the public MCP server, `hexana-cli`, and `hexana-cli-script` distributions.
 - `disassemble_function` and `get_instructions_for_functions` decode the wide-arithmetic instructions `i64.add128`,
@@ -23,12 +25,15 @@
   their split CLI products where applicable; MCP protocol tools, including `run_binary_script`, are unchanged.
 - The standalone MCP runtime and R8 package no longer include split CLI implementation or Wasm-printer dependencies.
 - Standalone MCP profile names are now `default`, `advanced`, and `scripting`. The 29-tool default profile is the runtime and generated-registration default; the 18 advanced-only tools and the single scripting tool are disjoint. Legacy `production`, `full`, and `debug` aliases are rejected.
+- Scripts see `implements` and `externalId` on a component's `binary.raw` imports and exports.
 - MCP tool schemas now use schema version 3 and advertise bounded list inputs such as `indices.maxItems` for clients that validate requests before calling tools.
 
 ### Fixed
 - Instruction text keeps the full 64-bit offset of memory64 loads and stores and shows their memory index when it is
   not 0.
 - `list_memory` reports a 32-bit memory limit of 2^31 or more as an unsigned value instead of a negative number.
+- Component tools now read imports and exports that carry name attributes, and `list_component_surface` and the
+  component compatibility tools report the full version when a name has a version suffix.
 
 ## 0.4.0 - 2026-07-06
 
