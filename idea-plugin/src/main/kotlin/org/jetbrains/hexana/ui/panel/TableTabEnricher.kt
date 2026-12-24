@@ -45,6 +45,7 @@ import org.jetbrains.hexana.wasm.components.ComponentPrimitiveValueType
 import org.jetbrains.hexana.wasm.components.ComponentValueIdxType
 import org.jetbrains.hexana.wasm.components.ComponentValueType
 import org.jetbrains.hexana.wasm.components.LabelValueType
+import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.wasm.sections.WasmFunctionExportRecordEntry
 import org.jetbrains.hexana.wasm.sections.WasmI32Type
 import org.jetbrains.hexana.wasm.sections.WasmI64Type
@@ -501,7 +502,7 @@ private fun enrichComponentExportsTab(
             tooltipProvider = { index ->
                 val export = exports.getOrNull(index) ?: return@RowActionDescriptor null
                 if (isWasiCliRunExport(export) || isComponentFunctionExport(export, provider)) {
-                    "Run '${export.exportName}'"
+                    "Run '${export.fullName}'"
                 } else null
             },
             action = { index ->
@@ -534,7 +535,7 @@ private fun runWasiCliComponent(
     project: Project,
     export: org.jetbrains.hexana.wasm.components.WasmComponentExport,
 ) {
-    val dialog = ProgramArgsDialog(project, export.exportName, isComponentModel = true)
+    val dialog = ProgramArgsDialog(project, export.fullName, isComponentModel = true)
     if (!dialog.showAndGet()) return
     val result = dialog.result ?: return
     runWasmConfiguration(project, file, "", dialog.programArgs, "", result.engine, result.mode)

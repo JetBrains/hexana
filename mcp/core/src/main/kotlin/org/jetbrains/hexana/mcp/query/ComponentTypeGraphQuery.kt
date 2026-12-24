@@ -136,7 +136,8 @@ private fun ComponentDefType.family() = when (this) {
 private fun ComponentDefType.spec(): GraphSpec = when (this) {
     is ComponentAliasedType -> GraphSpec(ComponentTypeNodeKind.ALIAS, ComponentTypeNodeAttributes(sort = alias.componentSort.label(), coreSort = alias.componentSort.coreLabel()),
         { graphChildren(child("target", 0) { alias.aliasTarget.spec() }) })
-    is ComponentImportedType -> GraphSpec(ComponentTypeNodeKind.IMPORTED, ComponentTypeNodeAttributes(name = import.importName, version = import.version),
+    is ComponentImportedType -> GraphSpec(ComponentTypeNodeKind.IMPORTED,
+        ComponentTypeNodeAttributes(name = import.fullName, version = import.fullVersion),
         { graphChildren(child("extern", 0) { import.externDescription.spec() }) })
     is ComponentPrimitiveType -> GraphSpec(primitiveKind(), ComponentTypeNodeAttributes(primitive = primitiveName()))
     is ComponentPrimitiveValueType -> GraphSpec(type.primitiveKind(), ComponentTypeNodeAttributes(primitive = type.primitiveName()))

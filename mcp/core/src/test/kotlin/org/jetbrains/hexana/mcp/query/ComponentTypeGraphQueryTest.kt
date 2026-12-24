@@ -44,6 +44,20 @@ class ComponentTypeGraphQueryTest {
     }
 
     @Test
+    fun `imported type reports the full name and version`() {
+        fun imported(name: String, versionSuffix: String?) =
+            ComponentImportedType(WasmComponentImport(0, 1, name, versionSuffix, ComponentExternInstance(0u)))
+        val graph = componentTypeGraph(
+            listOf(imported("wasi:http/types@0.2", ".6"), imported("a:b/c@1.0.0", null), imported("plain", null)),
+        )
+
+        assertEquals(
+            listOf("wasi:http/types@0.2.6" to "0.2.6", "a:b/c@1.0.0" to null, "plain" to null),
+            graph.nodes.filter { it.kind.name == "IMPORTED" }.map { it.attributes.name to it.attributes.version },
+        )
+    }
+
+    @Test
     fun `maps every primitive definition and value relationship family`() {
         val primitives = listOf<ComponentPrimitiveType>(
             ComponentPrimitiveBoolType, ComponentPrimitiveS8Type, ComponentPrimitiveU8Type, ComponentPrimitiveS16Type,

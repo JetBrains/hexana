@@ -37,6 +37,7 @@ import org.jetbrains.hexana.shared.scripting.ScriptApiReference
 import org.jetbrains.hexana.shared.TabPriority
 import org.jetbrains.hexana.shared.TableTabsProviderRegistry
 import org.jetbrains.hexana.shared.withDexRevealInSmali
+import org.jetbrains.hexana.wasm.components.fullName
 import org.w3c.dom.HTMLElement
 import org.w3c.dom.events.Event
 
@@ -401,7 +402,7 @@ fun HexanaPanel(
     val programArgsPending = pendingRun.programArgsExport
     if (programArgsPending != null) {
         ProgramArgsDialog(
-            exportName = programArgsPending.exportName,
+            exportName = programArgsPending.fullName,
             isComponent = true,
             onConfirm = { result ->
                 host.runExport(

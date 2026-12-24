@@ -449,10 +449,10 @@ private fun LegendItem(color: Color, label: String) {
 
 // --- Graph model ---
 
-private enum class NodeKind { IMPORT, MODULE, NESTED_COMPONENT, CORE_INSTANCE, INSTANCE, EXPORT }
+internal enum class NodeKind { IMPORT, MODULE, NESTED_COMPONENT, CORE_INSTANCE, INSTANCE, EXPORT }
 
 /** Where a double-click on a graph node takes the user. */
-private sealed interface GraphNavigation {
+internal sealed interface GraphNavigation {
     /** Select the entity's own bytes in the hex view (imports, exports). */
     data class HexRange(val offset: Int, val size: Int) : GraphNavigation
 
@@ -465,7 +465,7 @@ private sealed interface GraphNavigation {
     ) : GraphNavigation
 }
 
-private data class GraphNode(
+internal data class GraphNode(
     val id: String,
     val kind: NodeKind,
     val label: String,
@@ -480,13 +480,13 @@ private data class GraphNode(
     val navigation: GraphNavigation? = null,
 )
 
-private data class GraphEdge(
+internal data class GraphEdge(
     val fromId: String,
     val toId: String,
     val label: String? = null,
 )
 
-private data class DependencyGraph(
+internal data class DependencyGraph(
     val nodes: Map<String, GraphNode>,
     val edges: List<GraphEdge>,
 )
@@ -672,7 +672,7 @@ private fun groupSharedDependencies(
     }
 }
 
-private fun buildDependencyGraph(provider: WasmComponentBinaryProvider): DependencyGraph {
+internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): DependencyGraph {
     val nodes = mutableMapOf<String, GraphNode>()
     val edges = mutableListOf<GraphEdge>()
 
@@ -687,9 +687,8 @@ private fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depende
             is ComponentExternComponent -> "component"
             is ComponentExternInstance -> "instance"
         }
-        val version = if (imp.version != null) "@${imp.version}" else ""
         nodes[id] = GraphNode(
-            id, NodeKind.IMPORT, imp.importName + version, kindLabel,
+            id, NodeKind.IMPORT, imp.fullName, kindLabel,
             navigation = GraphNavigation.HexRange(imp.offset, imp.size),
         )
     }
@@ -781,9 +780,8 @@ private fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depende
             ComponentSort.Component -> "component"
             ComponentSort.Instance -> "instance"
         }
-        val version = if (exp.version != null) "@${exp.version}" else ""
         nodes[id] = GraphNode(
-            id, NodeKind.EXPORT, exp.exportName + version, sortLabel,
+            id, NodeKind.EXPORT, exp.fullName, sortLabel,
             navigation = GraphNavigation.HexRange(exp.offset, exp.size),
         )
 

@@ -32,8 +32,9 @@
 - Instruction text keeps the full 64-bit offset of memory64 loads and stores and shows their memory index when it is
   not 0.
 - `list_memory` reports a 32-bit memory limit of 2^31 or more as an unsigned value instead of a negative number.
-- Component tools now read imports and exports that carry name attributes, and `list_component_surface` and the
-  component compatibility tools report the full version when a name has a version suffix.
+- Component tools now read imports and exports that carry name attributes, and `query_binary`,
+  `list_component_surface` and the component compatibility tools report the full version when a name has a version
+  suffix.
 
 ## 0.4.0 - 2026-07-06
 

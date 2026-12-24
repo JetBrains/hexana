@@ -108,6 +108,7 @@ import org.jetbrains.hexana.wasm.components.ValueBoundValue
 import org.jetbrains.hexana.wasm.components.ValueInstanceInlineExport
 import org.jetbrains.hexana.wasm.components.WasmComponentCoreModuleType
 import org.jetbrains.hexana.wasm.components.WasmComponentCoreType
+import org.jetbrains.hexana.wasm.components.fullName
 
 /**
  * WAT-style one-line renderings for component-model constructs, used by the
@@ -151,7 +152,7 @@ fun componentDefTypeWat(type: ComponentDefType): String = when (type) {
     is ComponentDefValueType -> componentDefValueTypeWat(type)
     is ComponentAliasedType -> componentAliasDefWat(type.alias)
     is ComponentImportedType ->
-        "(import \"${type.import.importName}${type.import.version.orEmpty()}\" ${componentExternDescriptionWat(type.import.externDescription)})"
+        "(import \"${type.import.fullName}\" ${componentExternDescriptionWat(type.import.externDescription)})"
     is ComponentRoutineType -> componentRoutineTypeWat(type)
     is ComponentType -> "(component ${type.cd.joinBounded(::componentDeclarationWat)})"
     is ComponentInstanceType -> "(instance ${type.cd.joinBounded(::instanceDeclarationWat)})"
@@ -269,16 +270,16 @@ private fun aliasWat(sortName: String, target: AliasTarget): String = when (targ
 
 private fun componentDeclarationWat(decl: org.jetbrains.hexana.wasm.components.ComponentDeclaration): String = when (decl) {
     is ComponentImportDeclaration ->
-        "(import \"${decl.id.importName}${decl.id.versionSuffix.orEmpty()}\" ${componentExternDescriptionWat(decl.id.ed)})"
+        "(import \"${decl.id.fullName}\" ${componentExternDescriptionWat(decl.id.ed)})"
     is ComponentInstanceDeclaration -> instanceDeclarationWat(decl.id)
     is ImportDeclaration ->
-        "(import \"${decl.importName}${decl.versionSuffix.orEmpty()}\" ${componentExternDescriptionWat(decl.ed)})"
+        "(import \"${decl.fullName}\" ${componentExternDescriptionWat(decl.ed)})"
 }
 
 /** [InstanceDeclaration] is an open interface; unknown implementors degrade to a comment. */
 private fun instanceDeclarationWat(decl: InstanceDeclaration): String = when (decl) {
     is ExportDeclaration ->
-        "(export \"${decl.exportName}${decl.versionSuffix.orEmpty()}\" ${componentExternDescriptionWat(decl.ed)})"
+        "(export \"${decl.fullName}\" ${componentExternDescriptionWat(decl.ed)})"
     is ComponentAliasDef -> componentAliasDefWat(decl)
     is ComponentDefType -> "(type ${componentDefTypeWat(decl)})"
     is WasmComponentCoreType -> coreTypeWat(decl)
