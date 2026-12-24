@@ -35,6 +35,8 @@
 - Component tools now read imports and exports that carry name attributes, and `query_binary`,
   `list_component_surface` and the component compatibility tools report the full version when a name has a version
   suffix.
+- Crash resolution and the SARIF output of `hexana-cli-script` report source locations for DWARF 5 modules that keep
+  file names in `.debug_str`, such as the output of `wasm-tools parse --generate-dwarf lines`.
 
 ## 0.4.0 - 2026-07-06
 

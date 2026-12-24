@@ -1,7 +1,6 @@
 package org.jetbrains.hexana.dwarf
 
 import org.jetbrains.hexana.io.CommonByteBuffer
-import org.jetbrains.hexana.io.crossSectionOperation
 
 
 data class LineRow(val offset: ULong, val line: Int, val column: Int, val file: Int, val endSequence: Boolean = false)
@@ -100,9 +99,9 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
                     val file = fileEntry.fileName
                     val directory = when(val dirIndex = fileEntry.dirIndex) {
                         0 -> compDir ?: ""
-                        else -> header.includeDirectories[dirIndex - 1]
+                        else -> header.includeDirectories.getOrNull(dirIndex - 1) ?: ""
                     }
-                    SourceLocation(dwarfPath(directory, file), state.line, state.column)
+                    SourceLocation(dwarfSourcePath(directory, file), state.line, state.column)
                 }
             }
             is DwarfLineUnitHeader.Dwarf64LineUnitHeader.V4 -> {
@@ -110,37 +109,17 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
                     val file = fileEntry.fileName
                     val directory = when (val dirIndex = fileEntry.dirIndex) {
                         0 -> compDir ?: ""
-                        else -> header.includeDirectories[dirIndex - 1]
+                        else -> header.includeDirectories.getOrNull(dirIndex - 1) ?: ""
                     }
-                    SourceLocation(dwarfPath(directory, file), state.line, state.column)
+                    SourceLocation(dwarfSourcePath(directory, file), state.line, state.column)
                 }
 
             }
             is DwarfLineUnitHeader.Dwarf32LineUnitHeader.V5 -> {
-                val fileEntry = header.fileNames[state.file]
-                val directoryIndex = fileEntry.find { it.formatName == LineNumberHeaderEntryFormatName.DW_LNCT_directory_index }?.let {
-                    it.value as Long
-                } ?: return null
-                val fileNameOff = fileEntry.find { it.formatName == LineNumberHeaderEntryFormatName.DW_LNCT_path }?.let { pathEntry ->
-                    pathEntry.value as Int
-                } ?: return null
-                val directoryEntry = header.directories[directoryIndex.toInt()]
-                val directoryNameIndex = directoryEntry.find { it.formatName == LineNumberHeaderEntryFormatName.DW_LNCT_path }?.let { it.value as Int } ?: return null
-                val debugLineStr = dwarfAccessor.section(".debug_line_str") ?: return null
-                val (directoryName, fileName) = with(debugLineStr) {
-                    crossSectionOperation {
-                        position(this@with.contentOffset + directoryNameIndex)
-                        val a = readStringZ()
-                        position(this@with.contentOffset + fileNameOff)
-                        val b = readStringZ()
-                        a to b
-                    }
-                }
-                SourceLocation(dwarfPath(directoryName, fileName), state.line, state.column)
+                val path = dwarf5FilePath(header, state.file) ?: return null
+                SourceLocation(path, state.line, state.column)
             }
-            is DwarfLineUnitHeader.Dwarf64LineUnitHeader.V5 -> {
-                TODO()
-            }
+            is DwarfLineUnitHeader.Dwarf64LineUnitHeader.V5 -> null
         }
     }
 
@@ -249,17 +228,7 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
 
     private fun CommonByteBuffer.resolveStringAttribute(die: DebugInformationEntry, attr: Attribute): String? {
         val field = die.attributes.find { it.attribute.name == attr } ?: return null
-        return when (field.value) {
-            is String -> field.value
-            else -> {
-                val debugStrSection = dwarfAccessor.debugStrSection() ?: return null
-                val strOffset = field.intValue ?: return null
-                crossSectionOperation {
-                    position(debugStrSection.contentOffset + strOffset)
-                    readStringZ()
-                }
-            }
-        }
+        return dwarfString(field.attribute.form, field.value, dwarfAccessor)
     }
 
     private fun CommonByteBuffer.readAddress(df: DieField, addressSize: Int, addrBase: Int = 0): ULong? {
@@ -289,19 +258,9 @@ private data class AddressRange(val start: ULong, val endExclusive: ULong) {
 }
 
 private val DieField.unsignedValue: ULong?
-    get() = when (val v = value) {
-        is ULong -> v
-        is UInt -> v.toULong()
-        is UShort -> v.toULong()
-        is UByte -> v.toULong()
-        is Long -> v.takeIf { it >= 0 }?.toULong()
-        is Int -> v.takeIf { it >= 0 }?.toULong()
-        is Short -> v.takeIf { it >= 0 }?.toULong()
-        is Byte -> v.takeIf { it >= 0 }?.toULong()
-        else -> null
-    }
+    get() = dwarfUnsignedValue(value)
 
-private fun dwarfPath(directory: String, file: String): String {
+internal fun dwarfSourcePath(directory: String, file: String): String {
     val normalizedFile = file.replace('\\', '/')
     if (normalizedFile.isAbsoluteDwarfPath()) return normalizedFile
     val normalizedDirectory = directory.replace('\\', '/')
