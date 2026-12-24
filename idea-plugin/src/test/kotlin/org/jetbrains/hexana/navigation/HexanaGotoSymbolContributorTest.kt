@@ -155,6 +155,23 @@ class HexanaGotoSymbolContributorTest : BasePlatformTestCase() {
         assertEquals(emptyList<String>(), versionedKeys.filter { it in names })
     }
 
+    /** `w` has a value type in the form wasm-tools writes (`02 73`, no bound byte); `q` comes after it. */
+    fun testWasmComponentValueExportsSurface() {
+        val component = intArrayOf(
+            0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00,
+            0x0b, 0x0f, 0x02,
+            0x00, 0x01, 0x77, 0x02, 0x00, 0x01, 0x02, 0x73, // (export "w" (value 0) (value string))
+            0x00, 0x01, 0x71, 0x02, 0x01, 0x00, // (export "q" (value 1))
+        ).map { it.toByte() }.toByteArray()
+        val vfile = myFixture.tempDirFixture.createFile("value-exports.wasm")
+        WriteAction.runAndWait<Throwable> { vfile.setBinaryContent(component) }
+
+        val labels = listOf("w", "q").associateWith { key ->
+            findItems(key).filter { "value-exports.wasm" in it.presentation!!.locationString!! }.map { it.presentation!!.presentableText }
+        }
+        assertEquals(mapOf("w" to listOf("w"), "q" to listOf("q")), labels)
+    }
+
     fun testWasmModuleExportSurfaces() {
         myFixture.copyFileToProject("simple.wasm")
 

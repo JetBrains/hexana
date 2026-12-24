@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Component Model files whose imports or exports carry name attributes (such as a version suffix), or that build component instances from inline exports, no longer fail to parse, and those instances are read correctly in the "Dependencies" graph.
+- Component values that are imported, exported or declared in a type are now also decoded in the form `wasm-tools` writes, when their type is a primitive or has type index 2 or more. A value that equals another value is shown as `eq`, not as a type.
 - Android `resources.arsc`, Apache Parquet and Arrow files no longer fail with "Failed to parse the file in the Worker": the parser Worker produced a format the Window's protocol did not accept, and dropped the whole presentation.
 - A 32-bit table or memory limit of 2^31 or more (such as an imported table with maximum `0xffffffff`) is shown unsigned in the "WAT (virtualized)" tab instead of as a negative number.
 - The "Debug Info" tab shows source lines of ELF and Mach-O files whose DWARF 5 line tables keep file names in `.debug_str`.

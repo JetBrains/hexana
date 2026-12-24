@@ -37,7 +37,7 @@ private fun typeBoundLabel(bound: TypeBound): String = when (bound) {
 }
 
 private fun valueBoundLabel(bound: ValueBound): String = when (bound) {
-    is ValueBoundType -> "Type(${bound.idx})"
+    is ValueBoundType -> "Eq(${bound.idx})"
     is ValueBoundValue -> "Value(${componentValueTypeLabel(bound.type)})"
 }
 

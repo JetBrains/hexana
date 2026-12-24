@@ -417,11 +417,28 @@ fun CommonByteBuffer.typeBound(): TypeBound {
     }
 }
 
+/**
+ * Reads the value case of `externtype` after its `0x02` byte, in either of two forms:
+ * - Binary.md at 96da1d4f: `valuebound ::= 0x00 i:<valueidx> | 0x01 t:<valtype>`;
+ * - wasm-tools 1.245.1: a bare `t:<valtype>` without the bound byte, read as [ValueBoundValue].
+ *
+ * A bound begins only with `0x00` or `0x01`, so any other first byte of a `valtype` belongs to the second form.
+ * Type indices 0 and 1 in the second form look like a bound and are always read as one. The section then usually
+ * fails to decode, but if the bytes happen to fit, the entry is misread without a failure.
+ */
 fun CommonByteBuffer.valueBound(): ValueBound {
-    return when(get()) {
-        0x00.toByte() -> ValueBoundType(consumeUnsignedUInt())
-        0x01.toByte() -> ValueBoundValue(componentValueType())
-        else -> throw WasmParseException("Unsupported component value bound discriminator")
+    val offset = position()
+    return when (val first = get().toInt() and 0xff) {
+        0x00 -> ValueBoundType(consumeUnsignedUInt())
+        0x01 -> ValueBoundValue(componentValueType())
+        // A valtype index is signed, so the one-byte values from 0x40 are negative and not an index.
+        in 0x02..0x3f, 0x64, in 0x73..0xff -> {
+            position(offset)
+            ValueBoundValue(componentValueType())
+        }
+        else -> throw WasmParseException(
+            "Unsupported component value bound 0x${first.toString(16)} at offset 0x${offset.toString(16)}",
+        )
     }
 }
 

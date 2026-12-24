@@ -226,7 +226,7 @@ fun componentExternDescriptionWat(desc: ComponentExternDescription): String = wh
         is TypeBoundSubResource -> "(type (sub resource))"
     }
     is ComponentExternValueBound -> when (val bound = desc.bound) {
-        is ValueBoundType -> "(value (type ${bound.idx}))"
+        is ValueBoundType -> "(value (eq ${bound.idx}))"
         is ValueBoundValue -> "(value ${componentValueTypeWat(bound.type)})"
     }
     is ComponentExternComponent -> "(component ${desc.idx})"

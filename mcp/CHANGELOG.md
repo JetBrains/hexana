@@ -37,6 +37,9 @@
   suffix.
 - Crash resolution and the SARIF output of `hexana-cli-script` report source locations for DWARF 5 modules that keep
   file names in `.debug_str`, such as the output of `wasm-tools parse --generate-dwarf lines`.
+- Component values that are imported, exported or declared in a type are now also decoded in the form `wasm-tools`
+  writes, when their type is a primitive or has type index 2 or more. The `externDescription` text and the generated
+  component WAT show a value that equals another value as `eq`, not as a type.
 
 ## 0.4.0 - 2026-07-06
 
