@@ -35,6 +35,7 @@ class ComponentFixturesDecodeTest {
         "component/logger.wasm",
         "component/cm-gaps/canon-all.wasm",
         "component/cm-gaps/core-types.wasm",
+        "component/cm-gaps/value-bounds.wasm",
         "wasm-component-experiment-2/plugin_cat.wasm",
         "wasm-component-experiment-2/plugin_echo.wasm",
         "wasm-component-experiment-2/plugin_greet.wasm",
@@ -141,6 +142,51 @@ class ComponentFixturesDecodeTest {
             checkComponent(buffer, wasmComponent, path, totals)
             topLevelCanonCounts[path]?.let { assertEquals(it, totals.canon, "$path top-level canon entries") }
         }
+    }
+
+    /**
+     * Component values as wasm-tools writes them, without the bound byte of Binary.md. Expected entries from
+     * `value-bounds.wat`; the component keeps all its types, imports and exports.
+     */
+    @Test
+    fun `value-bounds keeps every type import and export`() = runTest {
+        val buffer = resourceAsByteBuffer("component/cm-gaps/value-bounds.wasm")
+        val component = assertIs<WasmParseSuccess>(WasmParser().parse(buffer)).wasmModule as WasmComponent
+
+        fun valueType(description: ComponentExternDescription?): ComponentValueType =
+            assertIs<ValueBoundValue>(assertIs<ComponentExternValueBound>(description).bound).type
+
+        val typesSection = component.sections.filterIsInstance<WasmComponentTypesSection>().single()
+        val (types, typesFailure) = with(typesSection) { buffer.scanTypesPartial() }
+        assertNull(typesFailure)
+        assertEquals(6, types.size)
+        val declarations = assertIs<ComponentType>(types[4]).cd
+        assertEquals(2, declarations.size)
+        val cv = assertIs<ComponentImportDeclaration>(declarations[0]).id
+        assertEquals("cv", cv.importName)
+        assertPrimitive(ComponentPrimitiveString, valueType(cv.ed))
+        val cw = assertIs<ExportDeclaration>(assertIs<ComponentInstanceDeclaration>(declarations[1]).id)
+        assertEquals("cw", cw.exportName)
+        assertPrimitive(ComponentPrimitiveU32Type, valueType(cw.ed))
+        val ix = assertIs<ExportDeclaration>(assertIs<ComponentInstanceType>(types[5]).cd.single())
+        assertEquals("ix", ix.exportName)
+        assertPrimitive(ComponentPrimitiveString, valueType(ix.ed))
+
+        val importSection = component.sections.filterIsInstance<WasmComponentImportSection>().single()
+        val (imports, importsFailure) = with(importSection) { buffer.scanPartial() }
+        assertNull(importsFailure)
+        assertEquals(listOf("v", "r", "f"), imports.map { it.importName })
+        assertPrimitive(ComponentPrimitiveString, valueType(imports[0].externDescription))
+        assertTypeIdx(2u, valueType(imports[1].externDescription))
+        assertEquals(3u, assertIs<ComponentExternType>(imports[2].externDescription).idx)
+
+        val exportSection = component.sections.filterIsInstance<WasmComponentExportSection>().single()
+        val (exports, exportsFailure) = with(exportSection) { buffer.scanPartial() }
+        assertNull(exportsFailure)
+        assertEquals(listOf("w", "q"), exports.map { it.exportName })
+        assertPrimitive(ComponentPrimitiveString, valueType(exports[0].externDescription))
+        assertNull(exports[1].externDescription)
+        assertEquals(listOf(0u, 1u), exports.map { it.sortIndex.index })
     }
 
     /**

@@ -1,13 +1,17 @@
 package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.io.toCommonByteBuffer
+import org.jetbrains.hexana.wasm.components.ComponentExternValueBound
 import org.jetbrains.hexana.wasm.components.ComponentMapType
 import org.jetbrains.hexana.wasm.components.ComponentPrimitiveString
 import org.jetbrains.hexana.wasm.components.ComponentPrimitiveU32Type
 import org.jetbrains.hexana.wasm.components.ComponentPrimitiveValueType
 import org.jetbrains.hexana.wasm.components.ComponentSyncFuncResourceType
 import org.jetbrains.hexana.wasm.components.ComponentUnionType
+import org.jetbrains.hexana.wasm.components.ComponentValueIdxType
 import org.jetbrains.hexana.wasm.components.LabelValueType
+import org.jetbrains.hexana.wasm.components.ValueBoundType
+import org.jetbrains.hexana.wasm.components.ValueBoundValue
 import org.jetbrains.hexana.wasm.components.WasmCanonSection
 import org.jetbrains.hexana.wasm.components.componentDefType
 import kotlin.test.Test
@@ -152,5 +156,30 @@ class WasmComponentWatTextTest {
         // resourcetype ::= 0x3f t:<core:valtype> f?:<core:funcidx>?   (0x00 = no dtor)
         val type = byteArrayOf(0x3f, 0x7f, 0x00).toCommonByteBuffer().componentDefType()
         assertEquals("(resource (rep i32))", componentDefTypeWat(type))
+    }
+
+    // ---- component values: table label and WAT text ----
+
+    @Test
+    fun value_equal_to_another_value_renders_eq() {
+        // valuebound ::= 0x00 i:<valueidx>   (eq i): i is a value index, not a type index
+        val equal = ComponentExternValueBound(ValueBoundType(0u))
+        assertEquals("Extern(Value(Eq(0)))", componentExternDescriptionLabel(equal))
+        assertEquals("(value (eq 0))", componentExternDescriptionWat(equal))
+    }
+
+    @Test
+    fun value_of_a_type_renders_the_type() {
+        val typed = ComponentExternValueBound(ValueBoundValue(string))
+        assertEquals("Extern(Value(Value(String)))", componentExternDescriptionLabel(typed))
+        assertEquals("(value string)", componentExternDescriptionWat(typed))
+    }
+
+    @Test
+    fun value_of_an_indexed_type_renders_the_type_index() {
+        // valuebound ::= 0x01 t:<valtype>; valtype ::= i:<typeidx>   (value i): i is a type index
+        val indexed = ComponentExternValueBound(ValueBoundValue(ComponentValueIdxType(2u)))
+        assertEquals("Extern(Value(Value(Type(2))))", componentExternDescriptionLabel(indexed))
+        assertEquals("(value $#type2)", componentExternDescriptionWat(indexed))
     }
 }

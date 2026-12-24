@@ -30,7 +30,7 @@ class WasmIndex : FileBasedIndexExtension<String, Collection<WitDeclaration>>() 
 
     override fun getValueExternalizer() = CollectionDataExternalizer(WitDeclarationExternalizer)
 
-    override fun getVersion(): Int = 4
+    override fun getVersion(): Int = 5
 
     override fun getIndexer() = DataIndexer<String, Collection<WitDeclaration>, FileContent> { content ->
         buildMap<String, MutableCollection<WitDeclaration>> {
