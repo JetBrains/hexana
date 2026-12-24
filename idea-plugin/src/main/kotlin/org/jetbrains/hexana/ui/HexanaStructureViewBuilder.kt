@@ -19,6 +19,7 @@ import org.jetbrains.hexana.shared.isInternalName
 import org.jetbrains.hexana.ui.panel.runWasmExportedFunction
 import org.jetbrains.hexana.wasm.components.WasmComponentExportSection
 import org.jetbrains.hexana.wasm.components.WasmComponentImportSection
+import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.wasm.sections.WasmFunctionExportRecordEntry
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.Icon
@@ -346,7 +347,7 @@ private fun buildWasmElements(provider: WasmBinaryProvider, editor: HexanaFileEd
 }
 
 
-private fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, editor: HexanaFileEditor): List<HexanaStructureElement> {
+internal fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, editor: HexanaFileEditor?): List<HexanaStructureElement> {
     val wasmComponent = provider.wasmModule ?: return emptyList()
 
     // Group sections by name; collect section ranges and section instances for lazy children building
@@ -383,7 +384,7 @@ private fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, ed
                             exportBase += parsed.size
                             parsed.mapIndexedTo(result) { i, exp ->
                                 HexanaStructureElement(
-                                    name = "${exp.exportName} (ComponentExport ${baseIndex + i})",
+                                    name = "${exp.fullName} (ComponentExport ${baseIndex + i})",
                                     range = IntRange(exp.offset, exp.offset + exp.size - 1),
                                     icon = AllIcons.Nodes.Property,
                                     editor = editor,
@@ -396,7 +397,7 @@ private fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, ed
                             importBase += parsed.size
                             parsed.mapIndexedTo(result) { i, imp ->
                                 HexanaStructureElement(
-                                    name = "${imp.importName} (ComponentImport ${baseIndex + i})",
+                                    name = "${imp.fullName} (ComponentImport ${baseIndex + i})",
                                     range = IntRange(imp.offset, imp.offset + imp.size - 1),
                                     icon = AllIcons.Nodes.Property,
                                     editor = editor,

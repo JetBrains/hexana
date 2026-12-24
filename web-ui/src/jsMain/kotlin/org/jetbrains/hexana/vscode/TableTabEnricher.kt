@@ -6,6 +6,7 @@ import org.jetbrains.hexana.providers.WasmBinaryProvider
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.shared.*
 import org.jetbrains.hexana.shared.inspections.selectionIn
+import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.wasm.sections.WasmFunctionExportRecordEntry
 import org.jetbrains.hexana.wasm.sections.WasmValueType
 
@@ -220,7 +221,7 @@ private fun enrichComponentExportsTab(
             tooltipProvider = { index ->
                 val export = exports.getOrNull(index) ?: return@RowActionDescriptor null
                 if (isWasiCliRunExportName(export.exportName) || isComponentFunctionExport(export, provider)) {
-                    "Run '${export.exportName}'"
+                    "Run '${export.fullName}'"
                 } else null
             },
             action = { index ->

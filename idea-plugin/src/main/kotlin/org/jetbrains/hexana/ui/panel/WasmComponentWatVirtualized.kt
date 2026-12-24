@@ -41,6 +41,7 @@ import org.jetbrains.hexana.wasm.components.WasmComponentTypesSection
 import org.jetbrains.hexana.wasm.components.WasmCoreInstanceSection
 import org.jetbrains.hexana.wasm.components.WasmInstanceSection
 import org.jetbrains.hexana.wasm.components.WasmValueSection
+import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.wasm.sections.WasmSection
 import org.jetbrains.hexana.wasm.sections.WasmSectionCustom
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
@@ -248,20 +249,20 @@ internal fun buildComponentWatChunks(provider: WasmComponentBinaryProvider): Com
             is WasmComponentImportSection -> recordSection(
                 section, "component.import",
                 scan = { with(section) { provider.bytes.scanPartial() } },
-                elementName = { _, r -> r.importName },
+                elementName = { _, r -> r.fullName },
                 elementOffset = { it.offset.toLong() },
                 elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
-                wat = { "(import \"${it.importName}${it.version.orEmpty()}\" ${componentExternDescriptionWat(it.externDescription)})" },
+                wat = { "(import \"${it.fullName}\" ${componentExternDescriptionWat(it.externDescription)})" },
             )
             is WasmComponentExportSection -> recordSection(
                 section, "component.export",
                 scan = { with(section) { provider.bytes.scanPartial() } },
-                elementName = { _, r -> r.exportName },
+                elementName = { _, r -> r.fullName },
                 elementOffset = { it.offset.toLong() },
                 elementRange = { it.offset.toLong()..(it.offset.toLong() + it.size - 1) },
                 wat = { record ->
                     buildString {
-                        append("(export \"${record.exportName}${record.version.orEmpty()}\" ")
+                        append("(export \"${record.fullName}\" ")
                         append(componentSortIndexWat(record.sortIndex))
                         record.externDescription?.let { append(" ").append(componentExternDescriptionWat(it)) }
                         append(")")

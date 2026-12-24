@@ -33,7 +33,7 @@ import kotlin.math.min
 
 // --- Graph model ---
 
-private enum class NodeKind { IMPORT, MODULE, NESTED_COMPONENT, CORE_INSTANCE, INSTANCE, EXPORT }
+internal enum class NodeKind { IMPORT, MODULE, NESTED_COMPONENT, CORE_INSTANCE, INSTANCE, EXPORT }
 
 /** Serializable presentation boundary for dependency-graph data produced outside the Web UI. */
 data class ComponentDependencyGraphNodeData(
@@ -71,7 +71,7 @@ data class ComponentDependencyGraphEdgeData(
     val label: String? = null,
 )
 
-private data class GraphNode(
+internal data class GraphNode(
     val id: String,
     val kind: NodeKind,
     val label: String,
@@ -81,20 +81,20 @@ private data class GraphNode(
     val navigation: ComponentGraphNavigation? = null,
 )
 
-private data class GraphEdge(
+internal data class GraphEdge(
     val fromId: String,
     val toId: String,
     val label: String? = null,
 )
 
-private data class DependencyGraph(
+internal data class DependencyGraph(
     val nodes: Map<String, GraphNode>,
     val edges: List<GraphEdge>,
 )
 
 // --- Graph building ---
 
-private fun buildDependencyGraph(provider: WasmComponentBinaryProvider): DependencyGraph {
+internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): DependencyGraph {
     val nodes = mutableMapOf<String, GraphNode>()
     val edges = mutableListOf<GraphEdge>()
 
@@ -108,9 +108,8 @@ private fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depende
             is ComponentExternComponent -> "component"
             is ComponentExternInstance -> "instance"
         }
-        val version = if (imp.version != null) "@${imp.version}" else ""
         nodes[id] = GraphNode(
-            id, NodeKind.IMPORT, imp.importName + version, kindLabel,
+            id, NodeKind.IMPORT, imp.fullName, kindLabel,
             navigation = ComponentGraphNavigation.HexRange(imp.offset, imp.size),
         )
     }
@@ -199,9 +198,8 @@ private fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depende
             ComponentSort.Component -> "component"
             ComponentSort.Instance -> "instance"
         }
-        val version = if (exp.version != null) "@${exp.version}" else ""
         nodes[id] = GraphNode(
-            id, NodeKind.EXPORT, exp.exportName + version, sortLabel,
+            id, NodeKind.EXPORT, exp.fullName, sortLabel,
             navigation = ComponentGraphNavigation.HexRange(exp.offset, exp.size),
         )
 

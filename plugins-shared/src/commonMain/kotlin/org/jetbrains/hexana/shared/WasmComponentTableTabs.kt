@@ -2,6 +2,7 @@ package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.providers.BinaryProvider
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.wasm.components.fullName
 
 /**
  * [TableTabsProvider] for component-model Wasm binaries.
@@ -37,7 +38,7 @@ private fun componentExportsTab(provider: WasmComponentBinaryProvider): TableTab
                 widthBehavior = ColumnWidth.Measured(UNIVERSAL_QUALIFIED_NAME_MEASURE),
             ) { index ->
                 val record = exports[index]
-                CellValue(record.exportName + (record.version ?: ""))
+                CellValue(record.fullName)
             },
             ColumnDescriptor(
                 name = "Sort Index",
@@ -73,7 +74,7 @@ private fun componentImportsTab(provider: WasmComponentBinaryProvider): TableTab
                 name = "Name",
                 widthBehavior = ColumnWidth.Measured(UNIVERSAL_QUALIFIED_NAME_MEASURE),
             ) { index ->
-                CellValue(imports[index].importName + (imports[index].version ?: ""))
+                CellValue(imports[index].fullName)
             },
             ColumnDescriptor(
                 name = "Extern Description",

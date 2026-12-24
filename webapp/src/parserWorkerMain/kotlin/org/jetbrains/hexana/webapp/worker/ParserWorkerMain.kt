@@ -61,6 +61,7 @@ import org.jetbrains.hexana.wasm.components.InlineInstanceExpression
 import org.jetbrains.hexana.wasm.components.CorruptInstanceCoreExpression
 import org.jetbrains.hexana.wasm.components.ModuleInstanceCoreExpression
 import org.jetbrains.hexana.wasm.components.UnknownInstanceCoreExpression
+import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.webapp.MAX_RANGE_LABEL_CHARS
 import org.jetbrains.hexana.webapp.ParserWorkerComponentGraph
 import org.jetbrains.hexana.webapp.ParserWorkerComponentGraphEdge
@@ -1129,12 +1130,12 @@ private fun componentPresentation(
         ranges = provider.structureRanges.mapNotNull { it.toWorkerRange(inputBytes) },
         tables = buildList {
             addTable("Imports", listOf("Name", "Extern Description"), imports.map { item ->
-                row(listOf(componentName(item.importName, item.version), componentExternDescriptionLabel(item.externDescription)), item.offset, item.size)
+                row(listOf(item.fullName, componentExternDescriptionLabel(item.externDescription)), item.offset, item.size)
             })
             addTable("Exports", listOf("Name", "Sort Index", "Extern Description"), exports.map { item ->
                 row(
                     listOf(
-                        componentName(item.exportName, item.version),
+                        item.fullName,
                         componentSortIndexLabel(item.sortIndex) ?: "",
                         item.externDescription?.let(::componentExternDescriptionLabel) ?: "",
                     ),
@@ -1205,7 +1206,7 @@ private fun componentGraph(provider: WasmComponentBinaryProvider): ParserWorkerC
         nodes += ParserWorkerComponentGraphNode(
             "import:$index",
             "import",
-            componentName(item.importName, item.version),
+            item.fullName,
             componentExternDescriptionLabel(item.externDescription),
             offset = item.offset,
             size = item.size,
@@ -1267,7 +1268,7 @@ private fun componentGraph(provider: WasmComponentBinaryProvider): ParserWorkerC
         nodes += ParserWorkerComponentGraphNode(
             id,
             "export",
-            componentName(export.exportName, export.version),
+            export.fullName,
             componentSortIndexLabel(export.sortIndex) ?: "",
             offset = export.offset,
             size = export.size,
@@ -1279,9 +1280,6 @@ private fun componentGraph(provider: WasmComponentBinaryProvider): ParserWorkerC
     val nodeIds = nodes.mapTo(mutableSetOf()) { it.id }
     return ParserWorkerComponentGraph(nodes, edges.filter { it.fromId in nodeIds && it.toId in nodeIds })
 }
-
-private fun componentName(name: String, version: String?): String =
-    if (version == null) name else "$name@$version"
 
 private fun postError(
     workerScope: dynamic,

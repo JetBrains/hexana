@@ -35,6 +35,8 @@ import org.jetbrains.hexana.providers.pe.PeImportLibrary
 import org.jetbrains.hexana.providers.pe.PeSection
 import org.jetbrains.hexana.wasm.components.WasmComponentExport
 import org.jetbrains.hexana.wasm.components.WasmComponentImport
+import org.jetbrains.hexana.wasm.components.fullName
+import org.jetbrains.hexana.wasm.components.fullVersion
 import org.jetbrains.hexana.wasm.sections.WasmExternalType
 import org.jetbrains.hexana.wasm.sections.WasmExportRecordEntry
 import org.jetbrains.hexana.wasm.sections.WasmFunctionExportRecordEntry
@@ -403,10 +405,10 @@ private fun WasmImportRecord.toRecord(index: Int, detail: String): BinaryRecordR
 private fun WasmComponentImport.toRecord(index: Int): BinaryRecordResult =
     BinaryRecordResult(
         kind = "import",
-        name = importName,
-        summary = "component import[$index] `$importName`",
+        name = fullName,
+        summary = "component import[$index] `$fullName`",
         location = BinaryRecordLocationResult(index = index, fileOffset = offset.toLong(), size = size.toLong()),
-        attributes = listOfNotNull(version?.let { attr("version", it) }),
+        attributes = listOfNotNull(fullVersion?.let { attr("version", it) }),
     )
 
 private fun PeBinaryProvider.peImportRecords(
@@ -493,10 +495,10 @@ private fun WasmExportRecordEntry.toRecord(index: Int, detail: String): BinaryRe
 private fun WasmComponentExport.toRecord(index: Int): BinaryRecordResult =
     BinaryRecordResult(
         kind = "export",
-        name = exportName,
-        summary = "component export[$index] `$exportName`",
+        name = fullName,
+        summary = "component export[$index] `$fullName`",
         location = BinaryRecordLocationResult(index = index, fileOffset = offset.toLong(), size = size.toLong()),
-        attributes = listOfNotNull(version?.let { attr("version", it) }),
+        attributes = listOfNotNull(fullVersion?.let { attr("version", it) }),
     )
 
 private fun PeBinaryProvider.peExportRecords(

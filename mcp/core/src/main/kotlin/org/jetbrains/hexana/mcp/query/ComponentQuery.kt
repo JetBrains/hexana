@@ -26,6 +26,7 @@ import org.jetbrains.hexana.shared.isRuntimeImport
 import org.jetbrains.hexana.shared.splitNameAndVersion
 import org.jetbrains.hexana.wasm.components.WasmComponentExport
 import org.jetbrains.hexana.wasm.components.WasmComponentImport
+import org.jetbrains.hexana.wasm.components.fullName
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
@@ -220,7 +221,7 @@ fun WasmComponentBinaryProvider.checkComponentCompatibility(
     }
 
     val required = imports
-        .filterNot { isRuntimeImport(it.fullName()) }
+        .filterNot { isRuntimeImport(it.fullName) }
         .map { it.importRef() }
     val resolved = resolveImports(required, resolvedIndex)
     val matches = resolved.matches
@@ -327,7 +328,7 @@ fun WasmComponentBinaryProvider.checkComponentCompatibilityExplicit(
     }
     val components = classified.mapNotNull { it.component }
     val required = imports
-        .filterNot { isRuntimeImport(it.fullName()) }
+        .filterNot { isRuntimeImport(it.fullName) }
         .map { it.importRef() }
     val index = ComponentScanIndex(
         components = components,
@@ -534,10 +535,9 @@ private fun WasmComponentExport.surfaceEntry(): ComponentSurfaceEntryResult {
 }
 
 private fun WasmComponentImport.importRef(): ComponentImportRef {
-    val name = fullName()
-    val split = splitComponentName(importName, version)
+    val split = splitComponentName(fullName)
     return ComponentImportRef(
-        fullName = name,
+        fullName = fullName,
         baseName = split.baseName,
         matchKey = componentMatchKey(split.baseName),
         version = split.version,
@@ -546,9 +546,9 @@ private fun WasmComponentImport.importRef(): ComponentImportRef {
 }
 
 private fun WasmComponentExport.exportRef(path: String): ComponentExportRef {
-    val split = splitComponentName(exportName, version)
+    val split = splitComponentName(fullName)
     return ComponentExportRef(
-        fullName = fullName(),
+        fullName = fullName,
         baseName = split.baseName,
         matchKey = componentMatchKey(split.baseName),
         version = split.version,
@@ -558,19 +558,10 @@ private fun WasmComponentExport.exportRef(path: String): ComponentExportRef {
     )
 }
 
-private fun WasmComponentImport.fullName(): String = combineComponentName(importName, version)
-
-private fun WasmComponentExport.fullName(): String = combineComponentName(exportName, version)
-
-private fun combineComponentName(name: String, version: String?): String =
-    if (version.isNullOrBlank()) name else name + version
-
 private data class ComponentNameParts(val baseName: String, val version: String)
 
-// The binary version-suffix attribute is a suffix of a name that already carries a version
-// ("wasi:http/types@0.2" + ".6"), so split the combined name, not the suffix alone.
-private fun splitComponentName(name: String, version: String?): ComponentNameParts {
-    val (baseName, parsedVersion) = splitNameAndVersion(combineComponentName(name, version))
+private fun splitComponentName(fullName: String): ComponentNameParts {
+    val (baseName, parsedVersion) = splitNameAndVersion(fullName)
     return ComponentNameParts(baseName, parsedVersion.removePrefix("@"))
 }
 
@@ -1089,7 +1080,7 @@ private fun readPreviousImport(
     val previous = resolveOptionalProjectPath(previousPath, projectRoot) ?: return null
     val provider = readComponentProvider(previous, allowedFilePolicy, limits, rejectOversized = true) ?: return null
     return provider.imports
-        .filterNot { isRuntimeImport(it.fullName()) }
+        .filterNot { isRuntimeImport(it.fullName) }
         .map { it.importRef() }
         .firstOrNull { it.matchKey == failingImport.matchKey }
 }

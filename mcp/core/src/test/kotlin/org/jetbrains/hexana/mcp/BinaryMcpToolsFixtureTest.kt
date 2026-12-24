@@ -166,6 +166,36 @@ class BinaryMcpToolsFixtureTest {
     }
 
     @Test
+    fun queryBinaryReportsFullComponentNameAndVersion() {
+        fun name(value: String) = encodeU32(value.length) + value.encodeToByteArray()
+        // externname ::= 0x02 name 1 attribute (0x01 version-suffix) | 0x00 name
+        val suffixed = byteArrayOf(0x02) + name("wasi:http/types@0.2") + byteArrayOf(0x01, 0x01) + name(".6")
+        val plain = byteArrayOf(0x00) + name("a:b/c@1.0.0")
+        val importTail = byteArrayOf(0x05, 0x00) // (instance (type 0))
+        val exportTail = byteArrayOf(0x05, 0x00, 0x00) // (instance 0), no extern type
+        val component = componentHeader() +
+            componentSection(10, byteArrayOf(2) + suffixed + importTail + plain + importTail) +
+            componentSection(11, byteArrayOf(2) + suffixed + exportTail + plain + exportTail)
+
+        for (kind in listOf("import", "export")) {
+            val records = service.queryBinary(
+                input = BinaryInput.RawBytes(component),
+                operation = "${kind}s",
+                query = emptyList(),
+                offset = 0,
+                limit = 10,
+                detail = "evidence",
+                maxBytes = 2_000,
+            ).records
+
+            assertEquals(listOf("wasi:http/types@0.2.6", "a:b/c@1.0.0"), records.map { it.name })
+            assertEquals("component $kind[0] `wasi:http/types@0.2.6`", records[0].summary)
+            assertEquals(listOf("version" to "0.2.6"), records[0].attributes.map { it.name to it.value })
+            assertTrue(records[1].attributes.isEmpty())
+        }
+    }
+
+    @Test
     fun queryBinaryAndFocusedFunctionToolsReportPaginationAndOmissions() {
         val symbolsPage = service.queryBinary(
             input = BinaryInput.FilePath(nativeFixture("pe/sample.coff").toString()),

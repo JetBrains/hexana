@@ -1,11 +1,13 @@
 package org.jetbrains.hexana.navigation
 
 import com.intellij.navigation.NavigationItem
+import com.intellij.openapi.application.WriteAction
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.Processor
 import com.intellij.util.indexing.FindSymbolParameters
 import org.jetbrains.hexana.WasmFileType
+import org.jetbrains.hexana.ui.versionSuffixComponent
 import java.nio.file.Path
 
 class HexanaGotoSymbolContributorTest : BasePlatformTestCase() {
@@ -128,6 +130,29 @@ class HexanaGotoSymbolContributorTest : BasePlatformTestCase() {
             pres.locationString!!.startsWith("export · ")
         )
         assertTrue(binaryItem.canNavigate())
+    }
+
+    fun testWasmComponentExportLabelsCarryTheFullVersionAndKeysNone() {
+        val component = versionSuffixComponent(
+            listOf("wasi:http/types@0.2" to ".6", "a:b/c@1.0.0" to null, "plain" to null, "a:b/unversioned" to "1.2.3"),
+        )
+        val vfile = myFixture.tempDirFixture.createFile("versions.wasm")
+        WriteAction.runAndWait<Throwable> { vfile.setBinaryContent(component) }
+
+        val expected = mapOf(
+            "wasi:http/types" to "wasi:http/types @0.2.6",
+            "a:b/c" to "a:b/c @1.0.0",
+            "plain" to "plain",
+            // Invalid: a suffix needs a version in the name. It must not end up in the key.
+            "a:b/unversioned" to "a:b/unversioned @1.2.3",
+        )
+        val labels = expected.keys.associateWith { key ->
+            findItems(key).filter { "versions.wasm" in it.presentation!!.locationString!! }.map { it.presentation!!.presentableText }
+        }
+        assertEquals(expected.mapValues { listOf(it.value) }, labels)
+        val names = collectNames()
+        val versionedKeys = listOf("wasi:http/types@0.2", "wasi:http/types@0.2.6", "a:b/unversioned1.2.3")
+        assertEquals(emptyList<String>(), versionedKeys.filter { it in names })
     }
 
     fun testWasmModuleExportSurfaces() {

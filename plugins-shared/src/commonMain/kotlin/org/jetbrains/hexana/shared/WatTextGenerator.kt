@@ -2,6 +2,7 @@ package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.providers.WasmBinaryProvider
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.wasm.sections.*
 
 fun generateCoreWat(provider: WasmBinaryProvider): String = buildString {
@@ -78,13 +79,13 @@ fun generateComponentWat(provider: WasmComponentBinaryProvider): String = buildS
 
     val imports = provider.imports
     for (imp in imports) {
-        appendLine("  (import \"${imp.importName}\" ${componentExternDescriptionLabel(imp.externDescription)})")
+        appendLine("  (import \"${imp.fullName}\" ${componentExternDescriptionLabel(imp.externDescription)})")
     }
 
     val exports = provider.exports
     for (exp in exports) {
         val descStr = exp.externDescription?.let { " ${componentExternDescriptionLabel(it)}" } ?: ""
-        appendLine("  (export \"${exp.exportName}\"$descStr)")
+        appendLine("  (export \"${exp.fullName}\"$descStr)")
     }
 
     val modules = provider.modules
