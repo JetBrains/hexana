@@ -50,6 +50,122 @@ never replaces a committed fixture. Use it for a check through `HEXANA_NATIVE_IM
 | `ce-21` | yes: same layout, 97352 objects, 913 types, `typesHash=1532194309` |
 | `ce-25` | yes: same layout, 88411 objects, 963 types, `typesHash=1209895259` |
 
+## Damage detection
+
+An array with a too large length covers the objects after it, and the walk does not count them. The reader reports
+`svmheap.reference_inside_object` if a reference points inside an object. Elements of object arrays are references. A slot (one offset in
+all objects of one hub) holds references if at least 95% of its distinct non-null values point to an object start. One value inside an
+object is therefore only reported next to at least 19 that point to a start.
+
+### Detected damage
+
+Each row is 2000 random arrays with one changed length each, fixed seeds. Changes that alignment hides are drawn again. "Wrong counts" are
+reads that succeed with wrong counts without the check.
+
+| Damage | `ce-21` caught / wrong counts | `ce-25` caught / wrong counts |
+|---|---|---|
+| Length + 1 element | 1915 / 1999 (95.8%) | 1900 / 1992 (95.4%) |
+| Longer by 1 to 24 bytes, at least one element | 1981 / 2000 (99.1%) | 1956 / 1995 (98.0%) |
+| Longer by 25 to 4096 bytes, at least one element | 1984 / 2000 (99.2%) | 1963 / 1981 (99.1%) |
+| One flipped bit in the length | 1012 / 1814 (55.8%) | 1005 / 1750 (57.4%) |
+| Shorter | 24 / 2000 (1.2%) | 2 / 1999 (0.1%) |
+
+The rest of each 2000 fails with another code. Shortened arrays leave bytes without an owner and rarely cause a reference into an object. A
+flipped bit makes many lengths shorter.
+
+Why "length + 1 element" was missed, counted once by a separate probe on the same arrays:
+
+| Reason | `ce-21` | `ce-25` |
+|---|---|---|
+| Only slots with fewer than 20 distinct targets refer to the covered object | 60 | 51 |
+| Nothing refers to the covered object | 22 | 36 |
+| The array covers only bytes without an owner | 2 | 4 |
+| Other | 0 | 1 |
+
+### Remaining risk: a valid image could be rejected
+
+Slots with other data, such as function pointers, can hold values that look like references. If such a slot mostly points to object starts
+by chance, and at least once inside an object, the reader rejects a valid image. The message names the type and the offset of the slot.
+
+- **Real images.** The rule judged 103 valid images and rejected none: Linux arm64 and amd64 and macOS arm64, 4-byte and 8-byte references,
+  built by GraalVM 17 to 25. For 12 of them the limit for bytes without an owner had to be lifted first, because the reader rejects them
+  with `svmheap.walk_incomplete`. This check used a limit of 90%. A slot that passes 95% also passes 90%, so 95% cannot reject more
+  images. The 91 images that need no lifted limit were read again with 95%, and all are accepted.
+- **Other address layouts.** Each image fixes one distance between code and heap. A probe adds the same random multiple of 8 to every value
+  in all slots that are not 100% exact, 20,000 times per image, and counts how often the rule rejects the image. Share of rejected shifts,
+  average / worst image, for shifts in both directions:
+
+  | Images | up to 1 MiB | up to the section size |
+  |---|---|---|
+  | 37 ELF | 0.06% / 0.9% | 0.4% / 1.9% |
+  | 62 Mach-O | 0.15% / 1.9% | 0.6% / 2.7% |
+
+  The 4 other ELF images, which were built for this check, are not in this table or the next one.
+
+  The worst ELF images at 1 MiB are from GraalVM CE 25 for amd64 and have 8-byte references. The worst Mach-O images have 4-byte
+  references. The risk is not tied to one reference size.
+- **Not checked.** PE images, images with G1, and a comparison with a build histogram on amd64.
+
+The shares compare rules. They are not probabilities for real images.
+
+### Why the limit is 95%
+
+A higher limit rejects fewer valid images and misses more damage. "Shift" is the share of rejected shifts of up to 1 MiB on the 37 ELF
+and the 62 Mach-O images, average / worst image.
+
+| Limit | Length + 1 element caught, `ce-21` / `ce-25` | Shift, ELF | Shift, Mach-O |
+|---|---|---|---|
+| 90% | 97.1% / 96.0% | 0.39% / 7.1% | 0.28% / 3.0% |
+| **95% (used)** | **95.8% / 95.4%** | **0.06% / 0.9%** | **0.15% / 1.9%** |
+| 99% | 89.0% / 88.8% | 0.003% / 0.08% | 0.004% / 0.2% |
+
+The limit applies to distinct values because function pointers repeat. The next table shows the shift probe on the two fixtures with other
+rules, for shifts in the given range, where "section" is the section size (about 7.5 MiB). Each cell is `ce-21` / `ce-25`, the number of
+rejections out of 20,000. A limit of 95% implies a minimum of 19 exact values.
+
+| Rule (minimum exact, minimum share) | ±64 KiB | ±1 MiB | ± section |
+|---|---|---|---|
+| Words 10, 90% | 34 / 15 | 709 / 178 | 1028 / 721 |
+| Distinct 10, 50% | 0 / 0 | 1468 / 1093 | 1585 / 1602 |
+| Distinct 10, 75% | 0 / 0 | 0 / 736 | 3 / 267 |
+| Distinct 5, 90% | 0 / 0 | 0 / 0 | 0 / 2 |
+| Distinct 10, 90% | 0 / 0 | 0 / 0 | 0 / 2 |
+| Distinct 20, 90% | 0 / 0 | 0 / 0 | 0 / 2 |
+| **Distinct, 95% (used)** | **0 / 0** | **0 / 0** | **0 / 1** |
+
+### Why not every word that points inside an object is an error
+
+Valid images have thousands of words that only look like such references. Measured once by a separate probe:
+
+| Source of the word | `ce-21` | `ce-25` |
+|---|---|---|
+| Vtable tail of `java.lang.Class` hubs | 13612 | 14946 |
+| Fields of instances (method and function pointers, packed ints) | 1261 | 1234 |
+| Primitive arrays, including `CFunctionPointer[]` | 528 | 526 |
+| Fixed fields of hubs | 13 | 34 |
+| Bytes outside objects | 5 | 2 |
+| Elements of object arrays | 0 | 0 |
+
+### Read time
+
+Median of 101 reads after 20 warm-up reads, one thread. Each number is the median of three runs, with and without the check in turn.
+Darwin 27.2.0 on aarch64, OpenJDK 21.0.7. Other programs were running on the machine. Three earlier pairs were discarded
+because the load was too high.
+
+| Fixture | Without the check | With the check | Difference |
+|---|---|---|---|
+| `ce-21` | 32.6 ms | 40.3 ms | +7.7 ms (24%) |
+| `ce-25` | 21.4 ms | 26.7 ms | +5.3 ms (25%) |
+
+### Measuring again
+
+```bash
+HEXANA_HEAP_DAMAGE=1 ./gradlew :parsing:svmheap:jvmTest --tests '*HeapDamageTest*' --rerun --info
+HEXANA_HEAP_DAMAGE=1 ./gradlew :parsing:svmheap:jvmTest --tests '*HeapReadTimeTest*' --rerun --info
+```
+
+The probes are not part of the tests.
+
 ## Licences
 
 This section records what the files contain and where the licence texts come from. It is not a legal assessment. The texts are in

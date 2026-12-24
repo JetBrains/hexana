@@ -188,6 +188,167 @@ class SvmImageHeapReaderTest {
     }
 
     @Test
+    fun `reports array element that points inside an object`() {
+        for (spec in LAYOUTS) {
+            assertFails(INSIDE_OBJECT, elfImage(heapWithCoveredObject(spec) { objectArray(it) }).bytes)
+        }
+    }
+
+    @Test
+    fun `reports field that points inside an object`() {
+        // Exactly 95% of the values point to an object start.
+        for (spec in LAYOUTS) {
+            assertFails(INSIDE_OBJECT, elfImage(heapWithCoveredObject(spec) { holders(objects(19) + it) }).bytes)
+        }
+    }
+
+    @Test
+    fun `reports first hub field that points inside an object`() {
+        for (spec in LAYOUTS) {
+            val builder = SvmHeapBuilder(spec)
+            repeat(40) { builder.type("example.Type$it", encoding = 2) }
+            // The hubs refer to these copies of their names, and nothing else does.
+            val arrays = listOf("example.Type1", "example.Type2").map { name -> builder.array("[B", 8).also { builder.string(name) } }
+            builder.instance(OBJECT)
+            val nameOffset = assertReads(builder, "$spec").layout.hubNameOffset
+
+            val heap = builder.build()
+            val stringSize = (builder.bytesOf(STRING) / builder.countOf(STRING)).toInt()
+            for (array in arrays) heap.putInt(array + spec.arrayLengthOffset, 8 + stringSize)
+            val result = assertIs<NativeParseFailure>(SvmImageHeapReader.read(elfImage(heap).bytes.toCommonByteBuffer()), "$spec")
+            val diagnostic = result.diagnostics.single()
+            assertEquals(INSIDE_OBJECT, diagnostic.code)
+            assertEquals(
+                "A reference in java.lang.Class at offset $nameOffset " +
+                    "(section offset ${builder.hubOffset("example.Type1") + nameOffset}) points inside an object. " +
+                    "The size of an object is probably wrong.",
+                diagnostic.message,
+            )
+        }
+    }
+
+    @Test
+    fun `accepts field with too few targets to judge`() {
+        // One target less than in the test above: 94.7%.
+        for (spec in LAYOUTS) {
+            assertReads(holderHeap(spec) { objects(18) + positionsInsideObject(1) }, "$spec")
+        }
+    }
+
+    @Test
+    fun `accepts field that rarely points to an object start`() {
+        for (spec in LAYOUTS) {
+            assertReads(holderHeap(spec) { objects(37) + positionsInsideObject(2) }, "$spec")
+            assertReads(holderHeap(spec) { objects(2) + positionsInsideObject(10) }, "$spec")
+        }
+    }
+
+    @Test
+    fun `does not take a repeated value for a reference`() {
+        // Function pointers repeat, so one value that hits an object start by chance does so in many instances.
+        for (spec in LAYOUTS) {
+            assertReads(holderHeap(spec) { repeated(objects(1), 30) + positionsInsideObject(1) }, "$spec")
+            assertReads(holderHeap(spec) { repeated(objects(18), 5) + positionsInsideObject(1) }, "$spec")
+        }
+    }
+
+    @Test
+    fun `counts a repeated wrong target once`() {
+        for (spec in LAYOUTS) {
+            val heap = heapWithCoveredObject(spec) { covered -> holders(objects(19) + repeated(listOf(covered), 5)) }
+            assertFails(INSIDE_OBJECT, elfImage(heap).bytes)
+        }
+    }
+
+    @Test
+    fun `ignores null fields when judging a slot`() {
+        for (spec in LAYOUTS) {
+            val heap = heapWithCoveredObject(spec) { covered -> holders(objects(19) + covered + List(20) { null }) }
+            assertFails(INSIDE_OBJECT, elfImage(heap).bytes)
+        }
+    }
+
+    @Test
+    fun `other values speak against a reference field`() {
+        for (spec in LAYOUTS) {
+            val outside = heapWithCoveredObject(spec) { covered -> holders(objects(19) + covered + OUTSIDE + (OUTSIDE + 8)) }
+            assertSucceeds(outside, "$spec")
+        }
+        for (spec in LAYOUTS.filter { it.referenceBytes == 8 }) {
+            // The lower halves alone are two more object starts.
+            var last = emptyList<Int>()
+            val upperHalves = heapWithCoveredObject(spec) { covered -> last = holders(objects(19) + covered + objects(2)).takeLast(2) }
+            for (holder in last) upperHalves.putInt(holder + align(spec.instanceFieldsStart, 8) + 4, 1)
+            assertSucceeds(upperHalves, "$spec")
+        }
+    }
+
+    @Test
+    fun `ignores array elements that point to no object`() {
+        for (spec in LAYOUTS) {
+            val builder = SvmHeapBuilder(spec)
+            val gap = builder.size
+            builder.gap(16)
+            builder.objectArray(gap, gap + 8, OUTSIDE, builder.hubOffset(CLASS))
+            // Only unshifted references can be unaligned.
+            if (spec.referenceShift == 0) builder.objectArray(builder.hubOffset(STRING) + 12)
+            builder.array(OBJECT_ARRAY, 3)
+            builder.array("[B", 9000)
+            assertReads(builder, "$spec")
+        }
+    }
+
+    @Test
+    fun `ignores words that look like references in primitive arrays and vtables`() {
+        for (spec in LAYOUTS) {
+            val builder = SvmHeapBuilder(spec)
+            val targets = builder.objects(19) + builder.positionsInsideObject(1)
+            val hubs = targets.indices.map { "example.Virtual$it" }
+            for (name in hubs) builder.type(name, encoding = 2, vtableLength = 4)
+            builder.array("[I", targets.size * spec.referenceBytes / 4) { bytes, base ->
+                targets.forEachIndexed { i, target -> with(builder) { bytes.putReference(base + i * spec.referenceBytes, target) } }
+            }
+            assertReads(builder, "$spec", container = { heap ->
+                hubs.forEachIndexed { i, name ->
+                    with(builder) { heap.putReference(hubOffset(name) + hubBase, targets[i]) }
+                }
+                elfImage(heap)
+            })
+        }
+    }
+
+    @Test
+    fun `ignores identity hash after array elements`() {
+        val spec = SvmHeapSpec.OPTIONAL_HASH
+        // The hash fills the padding after an odd number of elements and makes the array longer after an even number.
+        for (length in 1..2) {
+            val builder = SvmHeapBuilder(spec)
+            val inside = builder.positionsInsideObject(1).single()
+            val array = builder.objectArray(*builder.objects(length).toIntArray())
+            val hash = array + align(spec.byteArrayBase, spec.referenceBytes) + length * spec.referenceBytes
+            assertReads(builder, "length $length", container = { heap ->
+                with(builder) { heap.putReference(hash, inside) }
+                elfImage(heap)
+            })
+        }
+    }
+
+    @Test
+    fun `ignores identity hash after instance fields`() {
+        val spec = SvmHeapSpec.OPTIONAL_HASH
+        val builder = SvmHeapBuilder(spec)
+        val hashes = builder.objects(19) + builder.positionsInsideObject(1)
+        val holders = builder.holders(List(hashes.size) { null })
+        builder.instance(OBJECT)
+        assertReads(builder, container = { heap ->
+            holders.forEachIndexed { i, holder ->
+                with(builder) { heap.putReference(holder + spec.instanceFieldsStart + spec.referenceBytes, hashes[i]) }
+            }
+            elfImage(heap)
+        })
+    }
+
+    @Test
     fun `locates heap section in ELF and Mach-O images`() {
         for (spec in PRESETS) {
             assertReads(SvmHeapBuilder(spec), container = { elfImage(it) })
@@ -251,7 +412,7 @@ class SvmImageHeapReaderTest {
 
     @Test
     fun `malformed heap never throws`() {
-        for (spec in PRESETS) {
+        for (spec in LAYOUTS) {
             val heap = populated(spec).build()
             for (length in 0 until heap.size step 8) {
                 assertResultOrDiagnostic(elfImage(heap.copyOf(length)).bytes, "section of $length bytes")
@@ -312,6 +473,48 @@ class SvmImageHeapReaderTest {
         assertFails("svmheap.walk_incomplete", elfImage(heap).bytes)
     }
 
+    /**
+     * A heap where the length of a `byte[]` is too large, so that the array covers exactly the next object. Only the objects added by
+     * [refer], which gets the offset of the covered object, refer to it. The heap reads correctly before the damage.
+     */
+    private fun heapWithCoveredObject(spec: SvmHeapSpec, refer: SvmHeapBuilder.(covered: Int) -> Unit): ByteArray {
+        val builder = SvmHeapBuilder(spec)
+        val array = builder.array("[B", 8)
+        val covered = builder.instance(OBJECT)
+        val coveredSize = builder.size - covered
+        builder.refer(covered)
+        builder.instance(OBJECT)
+        assertReads(builder, "$spec")
+        return builder.build().also { it.putInt(array + spec.arrayLengthOffset, 8 + coveredSize) }
+    }
+
+    /** An undamaged heap with one `example.Holder` for each value from [targets]. */
+    private fun holderHeap(spec: SvmHeapSpec, targets: SvmHeapBuilder.() -> List<Int>): SvmHeapBuilder = SvmHeapBuilder(spec).apply {
+        holders(targets())
+        instance(OBJECT)
+    }
+
+    /** One instance per target, all of a type with a single reference field. */
+    private fun SvmHeapBuilder.holders(targets: List<Int?>): List<Int> {
+        instanceType("example.Holder", HeapField.Null)
+        return targets.map { target -> instance("example.Holder", target?.let { HeapField.Reference(it) } ?: HeapField.Null) }
+    }
+
+    private fun SvmHeapBuilder.objects(count: Int): List<Int> = List(count) { instance(OBJECT) }
+
+    /** [count] different aligned positions inside one array. */
+    private fun SvmHeapBuilder.positionsInsideObject(count: Int): List<Int> {
+        val array = array("[B", count * 8)
+        return List(count) { array + 8 * (it + 1) }
+    }
+
+    private fun repeated(targets: List<Int>, times: Int): List<Int> = List(times) { targets }.flatten()
+
+    private fun assertSucceeds(heap: ByteArray, message: String) {
+        val result = SvmImageHeapReader.read(elfImage(heap).bytes.toCommonByteBuffer())
+        assertIs<NativeParseSuccess<SvmImageHeap>>(result, "$message ${result.diagnostics}")
+    }
+
     private fun assertFails(code: String, builder: SvmHeapBuilder) = assertFails(code, elfImage(builder.build()).bytes)
 
     private fun assertFails(code: String, bytes: ByteArray) {
@@ -335,12 +538,21 @@ class SvmImageHeapReaderTest {
 
     private companion object {
         val PRESETS = listOf(SvmHeapSpec.WIDE, SvmHeapSpec.NARROW, SvmHeapSpec.OPTIONAL_HASH)
+
+        /** The presets and a 4-byte header with 8-byte references, where the first reference slot does not directly follow the header. */
+        val LAYOUTS = PRESETS + SvmHeapSpec.WIDE.copy(headerBytes = 4)
+
+        const val INSIDE_OBJECT = "svmheap.reference_inside_object"
+
+        /** An aligned offset after the end of every synthetic heap. */
+        const val OUTSIDE = 1 shl 28
         val DIAGNOSTICS = setOf(
             "svmheap.unsupported_container",
             "svmheap.section_not_found",
             "svmheap.layout_not_recognized",
             "svmheap.layout_ambiguous",
             "svmheap.walk_incomplete",
+            INSIDE_OBJECT,
         )
     }
 }

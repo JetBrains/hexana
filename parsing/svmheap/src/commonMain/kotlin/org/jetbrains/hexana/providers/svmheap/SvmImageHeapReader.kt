@@ -22,15 +22,19 @@ object SvmImageHeapReader {
      * Locates the heap section, calibrates the layout and counts objects per type.
      *
      * Fails with one of `svmheap.unsupported_container`, `svmheap.section_not_found`, `svmheap.layout_not_recognized`,
-     * `svmheap.layout_ambiguous` or `svmheap.walk_incomplete`.
+     * `svmheap.layout_ambiguous`, `svmheap.walk_incomplete` or `svmheap.reference_inside_object`.
      *
      * Success means that exactly one of the layouts tried fits, that the walk went through the whole section, and that at most 10%
      * of the section belongs to no object. It also means that the walk reached every recognized hub that something in the section
      * refers to. A hub is recognized if its header points to the hub of `java.lang.Class` and its name is readable.
      * A name with characters outside Latin-1 is either rejected, and then the objects of that type are not counted, or garbled.
      *
-     * Success does not mean that the counts are right, because damage to the file is not always detected. For example, a wrong array
-     * length can make the array cover the objects after it, and the read can then succeed without counting them.
+     * Finally, no recognized reference points inside an object. Elements of object arrays are references. A field is recognized as one
+     * if at least 95% of its different non-null values point to object starts. One wrong value is therefore only reported next to at
+     * least 19 right ones. In a valid image, a field with other data could pass this limit by chance, and the read would then fail.
+     *
+     * Success does not mean that the counts are right, because damage to the file is not always detected. Most arrays with a too large
+     * length are, because they cover objects that something refers to. Arrays with a too small length usually are not.
      */
     fun read(bytes: CommonByteBuffer): NativeParseResult<SvmImageHeap> =
         when (val range = SvmHeapSectionLocator.locate(bytes)) {

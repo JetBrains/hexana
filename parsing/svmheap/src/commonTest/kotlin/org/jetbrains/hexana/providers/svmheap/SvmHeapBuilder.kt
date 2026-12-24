@@ -46,6 +46,9 @@ internal sealed interface HeapField {
 
     /** A `java.lang.Class` constant: a reference to the hub of [typeName]. */
     data class ClassConstant(val typeName: String) : HeapField
+
+    /** A reference to any section offset, also one where no object starts. */
+    data class Reference(val target: Int) : HeapField
     data object Null : HeapField
 }
 
@@ -76,7 +79,9 @@ internal class SvmHeapBuilder(
     private val stringOffsets = HashMap<String, Int>()
     private val writers = mutableListOf<(ByteArray) -> Unit>()
     private val hubFieldOffsets: List<Int>
-    private val hubBase: Int
+
+    /** Offset of the first vtable slot in a hub. */
+    val hubBase: Int
     private var objectIndex = 0
 
     var size: Int = 0
@@ -183,6 +188,11 @@ internal class SvmHeapBuilder(
         typeNames.forEachIndexed { i, name -> bytes.putReference(base + i * spec.referenceBytes, hubs.getValue(name).offset) }
     }
 
+    /** An `Object[]` with references to the section offsets [targets]. */
+    fun objectArray(vararg targets: Int): Int = array(OBJECT_ARRAY, targets.size) { bytes, base ->
+        targets.forEachIndexed { i, target -> bytes.putReference(base + i * spec.referenceBytes, target) }
+    }
+
     /** The entries of a map from class names to classes: name, class, name, class, and so on. */
     fun classMap(vararg typeNames: String): Int = array(OBJECT_ARRAY, typeNames.size * 2) { bytes, base ->
         typeNames.forEachIndexed { i, name ->
@@ -258,6 +268,7 @@ internal class SvmHeapBuilder(
     private fun ByteArray.putField(at: Int, field: HeapField) = when (field) {
         is HeapField.IntValue -> putInt(at, field.value)
         is HeapField.ClassConstant -> putReference(at, hubs.getValue(field.typeName).offset)
+        is HeapField.Reference -> putReference(at, field.target)
         HeapField.Null -> Unit
     }
 
@@ -267,7 +278,7 @@ internal class SvmHeapBuilder(
         putUnsigned(at, header, spec.headerBytes)
     }
 
-    private fun ByteArray.putReference(at: Int, targetOffset: Int) =
+    fun ByteArray.putReference(at: Int, targetOffset: Int) =
         putUnsigned(at, (spec.heapBaseGap + targetOffset) shr spec.referenceShift, spec.referenceBytes)
 
     companion object {
