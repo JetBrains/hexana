@@ -208,28 +208,32 @@ private fun enrichComponentExportsTab(
 ): TableTabDescriptor {
     if (!showRunButtons) return tab
 
-    val exports = provider.exports
-    val types = provider.types
+    val exports = decodedComponentExports(provider).entries
+    // Decided once per row: the answer needs a scan of the imports or of a nested component.
+    val canRun = exports.map { lazy { canRunComponentExport(it, provider) } }
 
     return TableTabDescriptor(
         name = tab.name,
         columns = tab.columns,
         rowCount = tab.rowCount,
+        prologueText = tab.prologueText,
+        emptyMessage = tab.emptyMessage,
         rowSelectionProvider = tab.rowSelectionProvider,
         rowAction = RowActionDescriptor(
             label = "Run",
             tooltipProvider = { index ->
                 val export = exports.getOrNull(index) ?: return@RowActionDescriptor null
-                if (isWasiCliRunExportName(export.exportName) || isComponentFunctionExport(export, provider)) {
+                if (canRun[index].value) {
                     "Run '${export.fullName}'"
                 } else null
             },
             action = { index ->
                 val export = exports.getOrNull(index) ?: return@RowActionDescriptor
-                val isWasiCliRun = isWasiCliRunExportName(export.exportName)
-                if (isWasiCliRun) {
+                if (!canRun[index].value) return@RowActionDescriptor
+                if (isWasiCliRunExport(export)) {
                     onPendingProgramArgs(export)
-                } else if (isComponentFunctionExport(export, provider)) {
+                } else {
+                    val types = componentTypesOrNull(provider) ?: return@RowActionDescriptor
                     val invokeName = resolveInvokeName(export, provider)
                     val funcType = resolveComponentFunctionType(export, provider)
                     val params = funcType?.params ?: emptyList()

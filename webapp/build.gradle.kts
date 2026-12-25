@@ -99,9 +99,10 @@ tasks.named<Copy>("jsTestProcessResources") {
     from(parserWorkerOutputDir) {
         include("parser-worker.js")
     }
-    // The real editor stylesheet and a .NET assembly, for the docked-tabs layout test.
+    // The real stylesheets and a .NET assembly, for the tests of layout and colours.
     into("layout-fixtures") {
         from(rootProject.file("vscode-plugin/media/editor.css"))
+        from(project.file("src/jsMain/resources/theme.css"))
         from(rootProject.file("parsing/native-fixtures/test-data/pe/sample-clr.exe"))
     }
     into("parser-worker-fixtures") {

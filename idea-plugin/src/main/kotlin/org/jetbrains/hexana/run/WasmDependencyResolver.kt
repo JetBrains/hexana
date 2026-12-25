@@ -1,6 +1,7 @@
 package org.jetbrains.hexana.run
 
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.GlobalSearchScope
@@ -12,7 +13,9 @@ import org.jetbrains.hexana.providers.WasmBinaryProviderSelector
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.nativebin.JVM_FILE_SYSTEM
 import org.jetbrains.hexana.shared.WasmDependencyResolver as SharedResolver
+import org.jetbrains.hexana.shared.decodedComponentExports
 import org.jetbrains.hexana.shared.splitNameAndVersion
+import org.jetbrains.hexana.toCommonByteBuffer
 import org.jetbrains.hexana.wit.processIndexEntries
 import java.io.File
 
@@ -81,33 +84,46 @@ internal object WasmDependencyResolver {
         return resolved + fsResolved
     }
 
+    /**
+     * Takes the first indexed file that exports the name and whose exports can all be read. The index
+     * also knows the readable exports of a file with an unreadable one, but those are for navigation:
+     * a dependency is never taken from a part of a list.
+     */
     private fun resolveViaIndex(
         names: List<String>,
         project: Project,
         excludeFile: VirtualFile?,
     ): Map<String, String> {
-        return ReadAction.compute<Map<String, String>, RuntimeException> {
-            val resolved = mutableMapOf<String, String>()
+        val candidates = ReadAction.compute<Map<String, List<VirtualFile>>, RuntimeException> {
             val scope = GlobalSearchScope.everythingScope(project)
-
-            for (name in names) {
+            names.associateWith { name ->
                 val (lookupName, _) = splitNameAndVersion(name)
-                var foundFile: VirtualFile? = null
-
-                processIndexEntries(WasmIndexId, lookupName, scope) { file, _ ->
-                    if (file != excludeFile) {
-                        foundFile = file
-                        false
-                    } else {
+                buildList {
+                    processIndexEntries(WasmIndexId, lookupName, scope) { file, _ ->
+                        if (file != excludeFile) add(file)
                         true
                     }
                 }
-
-                foundFile?.let { resolved[name] = it.path }
             }
-
-            resolved
         }
+
+        // Files are read outside the read action above, and each one at most once.
+        val complete = mutableMapOf<VirtualFile, Boolean>()
+        return buildMap {
+            for ((name, files) in candidates) {
+                files.firstOrNull { complete.getOrPut(it) { hasCompleteExports(it) } }?.let { put(name, it.path) }
+            }
+        }
+    }
+
+    /** False also for a file that cannot be opened or parsed. */
+    private fun hasCompleteExports(file: VirtualFile): Boolean = try {
+        val provider = file.toCommonByteBuffer()?.let { WasmComponentBinaryProvider(it) }
+        provider != null && provider.canProvideWasmModule() && decodedComponentExports(provider).complete
+    } catch (e: ProcessCanceledException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /**

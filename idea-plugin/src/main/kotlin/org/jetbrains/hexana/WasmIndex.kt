@@ -30,7 +30,7 @@ class WasmIndex : FileBasedIndexExtension<String, Collection<WitDeclaration>>() 
 
     override fun getValueExternalizer() = CollectionDataExternalizer(WitDeclarationExternalizer)
 
-    override fun getVersion(): Int = 5
+    override fun getVersion(): Int = 6
 
     override fun getIndexer() = DataIndexer<String, Collection<WitDeclaration>, FileContent> { content ->
         buildMap<String, MutableCollection<WitDeclaration>> {
@@ -39,7 +39,7 @@ class WasmIndex : FileBasedIndexExtension<String, Collection<WitDeclaration>>() 
                     as? WasmParseSuccess)?.let {
                 it.wasmModule as? WasmComponent
             }?.exportSection?.forEach {
-                val parsed = with(it) { buffer.scan() }
+                val parsed = with(it) { buffer.scanPartial().first }
                 parsed.forEach {
                     // The key is the encoded name without its version; a version suffix only completes the version.
                     val (name, encodedVersion) = splitNameAndVersion(it.exportName)

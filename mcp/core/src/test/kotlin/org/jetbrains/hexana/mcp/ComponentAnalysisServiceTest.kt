@@ -7,6 +7,7 @@ import org.jetbrains.hexana.mcp.query.ComponentDirectoryScanGuard
 import org.jetbrains.hexana.mcp.query.ComponentProviderFileAccessOverride
 import org.jetbrains.hexana.mcp.query.resolveComponentDependencies
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.wasm.sections.WasmParseException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -1006,6 +1007,28 @@ class ComponentAnalysisServiceTest {
         assertTrue(result.recommendation.orEmpty().contains("acme:reporting/sink@2.0.0"))
         assertTrue(result.summary.sortMismatchCount >= 1)
         assertTrue(result.summary.wrongInterfaceCount >= 1)
+    }
+
+    /** An incomplete list must fail here: it would read as "nothing else is imported" or "this export is missing". */
+    @Test
+    fun componentQueriesFailOnBrokenImportOrExportEntry() {
+        val project = temporaryFolder.root.toPath().toRealPath()
+        fun input(name: String, bytes: ByteArray) = WasmInput.FilePath(Files.write(project.resolve(name), bytes).toString())
+        val brokenImport = input("broken-import.wasm", PartialComponentSamples.IMPORTS)
+        val brokenExport = input("broken-export.wasm", PartialComponentSamples.EXPORTS)
+
+        assertFailsWith<WasmParseException> { service.listComponentSurface(brokenImport) }
+        assertFailsWith<WasmParseException> { service.listComponentSurface(brokenExport) }
+        assertFailsWith<WasmParseException> {
+            service.resolveComponentDependencies(brokenImport, project.toString(), listOf(project.toString()))
+        }
+        assertFailsWith<WasmParseException> {
+            service.checkComponentCompatibility(brokenImport, emptyList(), project.toString(), null, null)
+        }
+
+        val sound = input("sound.wasm", PartialComponentSamples.SOUND)
+        val result = service.checkComponentCompatibilityExplicit(sound, listOf(brokenExport.path))
+        assertEquals(listOf("malformed"), result.rejectedDependencies.map { it.reason })
     }
 
     private fun componentFixture(name: String): Path =

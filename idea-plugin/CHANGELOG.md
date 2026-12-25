@@ -33,6 +33,8 @@
 - **Component exports in Go to Symbol.** An export without a version was listed with its name twice (`plain @plain`); it is now listed once, as `plain`.
 - **Line breakpoints and source locations for DWARF 5 modules with names in `.debug_str`.** Modules built with `wasm-tools parse --generate-dwarf lines` had no source locations, and line breakpoints in Node.js and browser sessions never reached them. File names are now read in every form Hexana can resolve, and a name that cannot be read hides only its own lines instead of the line info of the whole file. `wasm-tools` 1.245.1 records line addresses one byte too low, so around one-byte instructions such as `nop` or `drop` the debugger can highlight the next line or stop one instruction early.
 - **Component values.** Component values that are imported, exported or declared in a type are now also decoded in the form `wasm-tools` writes, when their type is a primitive or has type index 2 or more. Go to Symbol finds the exports of such components. A value that equals another value is shown as `eq`, not as a type.
+- **Components with an unreadable import or export.** A component with an import or export that cannot be read now opens. Its tables leave out only that entry and the ones after it in the same section, and say so; the Problems tab names the offset. The readable exports of such a file can be found with Go to Symbol.
+- **Component dependencies.** Running a component no longer treats the component itself as one of its dependencies.
 
 ### Security
 

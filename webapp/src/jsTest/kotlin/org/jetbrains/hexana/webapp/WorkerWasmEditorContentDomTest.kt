@@ -472,6 +472,135 @@ class WorkerWasmEditorContentDomTest {
             finishWorkerDom(composition, root, resolve, reject, failure)
         }
     }
+
+    @Test
+    fun summaryMarksCountOfIncompleteImports(): Promise<Unit> =
+        withWorkerComponent(partialListResponse(importNames = listOf("a"), prologue = SOME_IMPORTS_TEXT)) { root ->
+            assertEquals("1 (incomplete)", workerSummaryValue(root, "Imports"))
+            assertEquals("1", workerSummaryValue(root, "Exports"))
+        }
+
+    @Test
+    fun summaryMarksCountWhenNoImportIsReadable(): Promise<Unit> =
+        withWorkerComponent(partialListResponse(importNames = emptyList(), empty = NO_IMPORTS_TEXT, graph = false)) { root ->
+            assertEquals("0 (incomplete)", workerSummaryValue(root, "Imports"))
+        }
+
+    @Test
+    fun summaryShowsPlainCountsOfReadableComponent(): Promise<Unit> =
+        withWorkerComponent(partialListResponse(importNames = listOf("a", "b"))) { root ->
+            assertEquals("2", workerSummaryValue(root, "Imports"))
+            assertEquals("1", workerSummaryValue(root, "Exports"))
+        }
+
+    @Test
+    fun dependenciesTabShowsTextOfIncompleteImports(): Promise<Unit> =
+        withWorkerComponent(partialListResponse(importNames = listOf("a"), prologue = SOME_IMPORTS_TEXT), "Dependencies") { root ->
+            assertNotNull(root.querySelector("canvas"))
+            assertTrue(SOME_IMPORTS_TEXT in root.textContent.orEmpty())
+        }
+
+    @Test
+    fun dependenciesTabExistsWithoutGraphWhenNoImportIsReadable(): Promise<Unit> =
+        withWorkerComponent(
+            partialListResponse(importNames = emptyList(), empty = NO_IMPORTS_TEXT, graph = false),
+            "Dependencies",
+        ) { root ->
+            assertTrue(NO_IMPORTS_TEXT in root.textContent.orEmpty())
+            assertTrue("No dependency graph available for this component." in root.textContent.orEmpty())
+        }
+
+    @Test
+    fun dependenciesTabOfReadableComponentHasNoText(): Promise<Unit> =
+        withWorkerComponent(partialListResponse(importNames = listOf("a", "b")), "Dependencies") { root ->
+            assertNotNull(root.querySelector("canvas"))
+            assertTrue("could be read" !in root.textContent.orEmpty())
+            assertTrue("could not be read" !in root.textContent.orEmpty())
+        }
+
+    @Test
+    fun readableComponentWithoutGraphHasNoDependenciesTab(): Promise<Unit> =
+        withWorkerComponent(partialListResponse(importNames = listOf("a", "b"), graph = false)) { root ->
+            assertNotNull(workerTab(root, "Imports"))
+            assertNull(workerTab(root, "Dependencies"))
+        }
+}
+
+private const val SOME_IMPORTS_TEXT = "Some imports could not be read. See the Problems tab."
+private const val NO_IMPORTS_TEXT = "No imports could be read. See the Problems tab."
+
+/** Renders a component [response], opens [tab] when given, and runs [assertion] on the result. */
+private fun withWorkerComponent(
+    response: BoundedParserWorkerSuccess,
+    tab: String? = null,
+    assertion: (HTMLElement) -> Unit,
+): Promise<Unit> = Promise { resolve, reject ->
+    val root = workerRoot()
+    var composition: Composition? = null
+    fun check(block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: Throwable) {
+            finishWorkerDom(composition, root, resolve, reject, failure)
+        }
+    }
+    check {
+        document.body?.appendChild(root)
+        composition = renderComposable(rootElementId = root.id) {
+            CompositionLocalProvider(LocalHost provides WorkerDomHost()) {
+                WorkerBackedWasmContent(
+                    fileName = "component.wasm",
+                    parentFileName = null,
+                    bytes = additionFixtureBytes(),
+                    response = response,
+                    capabilities = WebUiCapabilities(),
+                    legacyWasmTab = null,
+                    onLegacyWasmTabChanged = {},
+                    onLegacyWasmReparseRequested = {},
+                    legacyWasmProviderFactory = CountingLegacyProviderFactory(),
+                )
+            }
+        }
+        afterWorkerDomFrames {
+            check {
+                if (tab != null) assertNotNull(workerTab(root, tab), "tab $tab").click()
+                afterWorkerDomFrames {
+                    check {
+                        assertion(root)
+                        finishWorkerDom(composition, root, resolve, reject)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The value next to [metric] in the summary table of the Sections tab. */
+private fun workerSummaryValue(root: HTMLElement, metric: String): String? =
+    workerElements(root, "td").firstOrNull { it.textContent?.trim() == metric }?.nextElementSibling?.textContent?.trim()
+
+/** [componentResponse] with the given imports, the texts of an incomplete list, and one export. */
+private fun partialListResponse(
+    importNames: List<String>,
+    prologue: String? = null,
+    empty: String? = null,
+    graph: Boolean = true,
+): BoundedParserWorkerSuccess {
+    val response = componentResponse(partial = false)
+    val presentation = response.presentation
+    val imports = ParserWorkerTable(
+        id = "Imports",
+        records = importNames.map { ParserWorkerRecord(it, "func", offset = 8, size = 1) },
+        prologueText = prologue,
+        emptyMessage = empty,
+    )
+    return response.copy(
+        presentation = presentation.copy(
+            summary = presentation.summary.copy(importCount = importNames.size),
+            tables = listOf(imports, ParserWorkerTable("Exports", listOf(ParserWorkerRecord("run", "func", offset = 9, size = 1)))),
+            componentGraph = presentation.componentGraph.takeIf { graph },
+        ),
+    )
 }
 
 private class CountingLegacyProviderFactory : LegacyWasmProviderFactory {

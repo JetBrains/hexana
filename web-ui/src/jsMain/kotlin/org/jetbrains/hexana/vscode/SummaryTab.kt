@@ -11,6 +11,9 @@ import org.jetbrains.compose.web.dom.Text
 import org.jetbrains.hexana.providers.BinaryProvider
 import org.jetbrains.hexana.providers.WasmBinaryProvider
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.shared.decodedComponentExports
+import org.jetbrains.hexana.shared.decodedComponentImports
+import org.jetbrains.hexana.shared.entryCountLabel
 import org.jetbrains.hexana.wasm.analysis.GraalWebImageInfo
 import org.jetbrains.hexana.wasm.sections.WasmSection
 
@@ -91,8 +94,8 @@ private fun ComponentSummary(provider: WasmComponentBinaryProvider, selection: H
     }
 
     val sections = provider.wasmModule?.sections ?: emptyList()
-    val importCount = remember(provider) { provider.imports.size }
-    val exportCount = remember(provider) { provider.exports.size }
+    val importCount = remember(provider) { decodedComponentImports(provider).let { entryCountLabel(it.entries.size, it.complete) } }
+    val exportCount = remember(provider) { decodedComponentExports(provider).let { entryCountLabel(it.entries.size, it.complete) } }
     val moduleCount = remember(provider) { provider.modules.size }
 
     SummaryLayout(
@@ -118,11 +121,13 @@ private fun SummaryLayout(
             display(DisplayStyle.Flex)
             property("gap", "24px")
             property("align-items", "flex-start")
+            // In a narrow panel the card goes below the table instead of squeezing it.
+            property("flex-wrap", "wrap")
         }
     }) {
-        // Sections table – shrinks to fit available space
+        // Sections table – takes the space beside the card, or the whole row when it does not fit there
         Div({ style {
-            property("flex", "1 1 0%")
+            property("flex", "1 1 min-content")
             property("min-width", "0")
             property("overflow", "auto")
         } }) {
@@ -161,9 +166,19 @@ private fun SummarySectionsTable(sections: List<WasmSection>, selection: HexSele
         return
     }
 
+    // As narrow as the content allows, so that a docked panel shows all three columns.
+    val columnWidthsCh = remember(sections) {
+        listOf(
+            sections.maxOf { it.name.length }.coerceIn(12, 24),
+            sections.maxOf { offsetText(it).length }.coerceAtLeast(9),
+            sections.maxOf { sizeText(it).length }.coerceAtLeast(7),
+        )
+    }
+
     SearchableTable(
         headers = listOf("Section", "Offset", "Size"),
         columnAligns = listOf("left", "right", "right"),
+        columnWidthsCh = columnWidthsCh,
         defaultSortColumn = 1,
     ) {
         for (section in sections) {
@@ -183,12 +198,16 @@ private fun SummarySectionsTable(sections: List<WasmSection>, selection: HexSele
             ) {
                 Td({ classes("cell") }) { Text(section.name) }
                 Td({ classes("cell-right") }) {
-                    Text("0x${section.sectionOffset.toString(16)}")
+                    Text(offsetText(section))
                 }
                 Td({ classes("cell-right") }) {
-                    Text("${section.sectionSize} bytes")
+                    Text(sizeText(section))
                 }
             }
         }
     }
 }
+
+private fun offsetText(section: WasmSection): String = "0x${section.sectionOffset.toString(16)}"
+
+private fun sizeText(section: WasmSection): String = "${section.sectionSize} bytes"

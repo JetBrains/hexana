@@ -7,6 +7,7 @@ import com.intellij.openapi.util.Ref
 import com.intellij.openapi.vfs.isFile
 import com.intellij.psi.PsiElement
 import org.jetbrains.hexana.toCommonByteBuffer
+import org.jetbrains.hexana.wasm.sections.WasmParseException
 
 class WasmRunConfigurationProducer : LazyRunConfigurationProducer<WasmRunConfiguration>() {
 
@@ -34,9 +35,15 @@ class WasmRunConfigurationProducer : LazyRunConfigurationProducer<WasmRunConfigu
         configuration.wasmFilePath = file.path
         configuration.name = file.nameWithoutExtension
         configuration.workingDirectory = file.parent?.path ?: ""
-        val resolved = file.toCommonByteBuffer()
-            ?.let { WasmDependencyResolver.resolveDependencies(it, project, excludeFile = file) }
-            ?: emptyMap()
+        val resolved = try {
+            file.toCommonByteBuffer()
+                ?.let { WasmDependencyResolver.resolveDependencies(it, project, excludeFile = file) }
+                ?: emptyMap()
+        } catch (_: WasmParseException) {
+            // Dependencies are never resolved from a part of a list, so there is no configuration, as before.
+            // The platform asks on toolbar updates and would report the exception as a plugin error.
+            return false
+        }
         configuration.dependencies = resolved.map { (name, path) -> "$name=$path" }
         return true
     }

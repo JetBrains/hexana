@@ -30,6 +30,10 @@ import androidx.compose.ui.unit.sp
 import com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.hexana.HexViewStateHolder
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.shared.decodedComponentExports
+import org.jetbrains.hexana.shared.decodedComponentImports
+import org.jetbrains.hexana.shared.incompleteText
+import org.jetbrains.hexana.shared.nestedExportsLabel
 import org.jetbrains.hexana.wasm.components.*
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
@@ -48,8 +52,9 @@ private const val DOUBLE_CLICK_INTERVAL_MS = 400L
  * and nested components open in their own editor tab, imports and exports
  * select their bytes in the hex view. [file] is the editor's file, needed to
  * name and parent the nested tabs; without it nested binaries cannot be opened.
+ *
+ * When a part of the imports or exports cannot be read, a text above the graph says so.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun WasmComponentDependencyGraph(
     provider: WasmComponentBinaryProvider,
@@ -58,6 +63,29 @@ internal fun WasmComponentDependencyGraph(
 ) {
     val rawGraph = remember(provider) { buildDependencyGraph(provider) }
 
+    if (rawGraph.notes.isEmpty()) {
+        DependencyGraphView(rawGraph, provider, state, file)
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.padding(8.dp)) {
+                for (note in rawGraph.notes) Text(note, fontSize = 13.sp)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                DependencyGraphView(rawGraph, provider, state, file)
+            }
+        }
+    }
+}
+
+/** The graph itself with its legend, or a text when it has no nodes; fills the space it is given. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DependencyGraphView(
+    rawGraph: DependencyGraph,
+    provider: WasmComponentBinaryProvider,
+    state: HexViewStateHolder,
+    file: VirtualFile?,
+) {
     if (rawGraph.nodes.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             Text("No dependency graph available for this component.")
@@ -489,6 +517,8 @@ internal data class GraphEdge(
 internal data class DependencyGraph(
     val nodes: Map<String, GraphNode>,
     val edges: List<GraphEdge>,
+    /** One text for each list, imports or exports, of which the graph shows only the readable part. */
+    val notes: List<String> = emptyList(),
 )
 
 /** Minimum number of nodes sharing a prefix/property before they are grouped. */
@@ -675,9 +705,11 @@ private fun groupSharedDependencies(
 internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): DependencyGraph {
     val nodes = mutableMapOf<String, GraphNode>()
     val edges = mutableListOf<GraphEdge>()
+    val imports = decodedComponentImports(provider)
+    val exports = decodedComponentExports(provider)
 
     // Imports
-    provider.imports.forEachIndexed { i, imp ->
+    imports.entries.forEachIndexed { i, imp ->
         val id = "import:$i"
         val kindLabel = when (imp.externDescription) {
             is ComponentExternCoreType -> "core type"
@@ -706,9 +738,8 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
     provider.nestedComponents.forEachIndexed { i, nested ->
         // Edges name components by their component index space index, not the list position.
         val id = "component:${nested.componentIndex}"
-        val exportCount = provider.nestedComponentExports(i).size
         nodes[id] = GraphNode(
-            id, NodeKind.NESTED_COMPONENT, "component ${nested.componentIndex}", "$exportCount exports",
+            id, NodeKind.NESTED_COMPONENT, "component ${nested.componentIndex}", nestedExportsLabel(provider, i),
             navigation = GraphNavigation.NestedBinary(
                 i, isComponent = true, nested.section.contentOffset, nested.section.contentSize,
             ),
@@ -769,7 +800,7 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
     }
 
     // Exports
-    provider.exports.forEachIndexed { i, exp ->
+    exports.entries.forEachIndexed { i, exp ->
         val id = "export:$i"
         val sort = exp.sortIndex.sort
         val sortLabel = when (sort) {
@@ -801,7 +832,7 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
         }
     }
 
-    return DependencyGraph(nodes, edges)
+    return DependencyGraph(nodes, edges, listOfNotNull(imports.incompleteText("imports"), exports.incompleteText("exports")))
 }
 
 private fun coreSortLabel(sort: ComponentCoreSort): String = when (sort) {

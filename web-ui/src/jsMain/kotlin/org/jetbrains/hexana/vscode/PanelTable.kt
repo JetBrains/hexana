@@ -48,6 +48,8 @@ internal class TableSortState(
 fun SearchableTable(
     headers: List<String>,
     columnAligns: List<String> = emptyList(),
+    /** Column widths in `ch`; columns without one share the remaining width. */
+    columnWidthsCh: List<Int?> = emptyList(),
     defaultSortColumn: Int = headers.indexOf("ID").takeIf { it >= 0 } ?: -1,
     defaultSortDirection: SortDirection = SortDirection.ASC,
     alwaysShowSearch: Boolean = false,
@@ -161,6 +163,7 @@ fun SearchableTable(
             PanelTable(
                 headers = headers,
                 columnAligns = columnAligns,
+                columnWidthsCh = columnWidthsCh,
                 sortState = sortState,
                 onSortToggle = onSortToggle,
                 content = content,
@@ -367,6 +370,8 @@ private fun applySearchFilter(table: HTMLTableElement, query: String) {
 internal fun PanelTable(
     headers: List<String>,
     columnAligns: List<String> = emptyList(),
+    /** Column widths in `ch`; columns without one share the remaining width. */
+    columnWidthsCh: List<Int?> = emptyList(),
     sortState: TableSortState? = null,
     onSortToggle: ((columnIndex: Int) -> Unit)? = null,
     content: @Composable () -> Unit,
@@ -374,7 +379,7 @@ internal fun PanelTable(
     Table({
         classes("hexana-panel-table")
         // Narrower than this, the scrolling parent scrolls sideways instead of squeezing columns.
-        style { property("min-width", panelTableMinWidth(headers, emptyList())) }
+        style { property("min-width", panelTableMinWidth(headers, columnWidthsCh)) }
     }) {
         Thead {
             Tr({
@@ -397,6 +402,7 @@ internal fun PanelTable(
                         if (sortState != null && header.isNotEmpty()) classes("panel-th-sortable")
                         style {
                             property("text-align", align)
+                            columnWidthsCh.getOrNull(index)?.let { property("width", "${it}ch") }
                             if (sortState != null && header.isNotEmpty()) {
                                 property("cursor", "pointer")
                                 property("user-select", "none")

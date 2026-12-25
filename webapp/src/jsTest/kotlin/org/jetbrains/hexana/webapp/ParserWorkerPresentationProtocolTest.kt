@@ -635,6 +635,34 @@ class ParserWorkerPresentationProtocolTest {
         assertNull(decodeParserWorkerSuccess(wire, "request"))
     }
 
+    @Test
+    fun tableWithOnlyAnEmptyMessageRoundTrips() {
+        val table = ParserWorkerTable("Imports", emptyList(), emptyMessage = "No imports could be read. See the Problems tab.")
+
+        val decoded = decodeParserWorkerSuccess(
+            encodeBoundedParserWorkerSuccess("request", componentPresentation().copy(tables = listOf(table), componentGraph = null)),
+            "request",
+        )
+
+        assertEquals(listOf(table), decoded?.presentation?.tables)
+    }
+
+    /** The window reads "this list is incomplete" from these texts, so a large answer must not lose them. */
+    @Test
+    fun tableTextsSurviveTheByteLimit() {
+        val source = presentation(listOf(ParserWorkerRecord("0", "x".repeat(10_000)))).let { base ->
+            base.copy(tables = base.tables.map { it.copy(prologueText = "text above the rows", emptyMessage = "text without rows") })
+        }
+        val full = boundParserWorkerSuccess("request", source, Int.MAX_VALUE)
+        val cut = boundParserWorkerSuccess("request", source, full.wireBytes - 1)
+
+        assertEquals(listOf("byte_limit"), cut.partial.reasons)
+        val table = decodeBounded(cut)!!.presentation.tables.single()
+        assertEquals(0, table.records.size)
+        assertEquals("text above the rows", table.prologueText)
+        assertEquals("text without rows", table.emptyMessage)
+    }
+
     private fun record(index: Int): ParserWorkerRecord = ParserWorkerRecord(index.toString(), "record-$index")
 
     private fun presentation(records: List<ParserWorkerRecord>): ParserWorkerPresentation = representativePresentation().copy(

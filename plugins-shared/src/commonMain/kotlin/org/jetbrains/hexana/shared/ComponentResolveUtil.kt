@@ -18,8 +18,51 @@ fun isWasiCliRunExportName(name: String): Boolean =
 fun isWasiCliRunExport(export: WasmComponentExport): Boolean =
     WASI_CLI_RUN_PATTERN.matches(export.exportName)
 
+/**
+ * True when a readable export of [provider] is `wasi:cli/run` and can be run, see [canRunComponentExport].
+ * Exports that cannot be read are ignored.
+ */
 fun hasWasiCliRunExport(provider: WasmComponentBinaryProvider): Boolean =
-    provider.exports.any { isWasiCliRunExport(it) }
+    decodedComponentExports(provider).entries.any { isWasiCliRunExport(it) } && decodedComponentImports(provider).complete
+
+/**
+ * True when a view may offer to run [export]: it is `wasi:cli/run` or a function. Never throws.
+ *
+ * False when an import of [provider] cannot be read: starting a component resolves its dependencies from the
+ * complete import list, so such a start would always fail.
+ */
+fun canRunComponentExport(export: WasmComponentExport, provider: WasmComponentBinaryProvider): Boolean =
+    if (isWasiCliRunExport(export)) decodedComponentImports(provider).complete else canRunComponentFunction(export, provider)
+
+/** The types of [provider], or `null` when a section that defines types cannot be read in full. */
+fun componentTypesOrNull(provider: WasmComponentBinaryProvider): List<ComponentDefType>? =
+    try {
+        provider.types
+    } catch (_: Exception) {
+        null
+    }
+
+/**
+ * True when [export] is a function whose signature can be resolved, so that Hexana can offer to run it.
+ * False, never an exception, when the types of [provider], or the exports or types of the nested component
+ * that [export] comes from, cannot be read in full.
+ */
+fun canRunComponentFunction(export: WasmComponentExport, provider: WasmComponentBinaryProvider): Boolean {
+    return try {
+        if (!isComponentFunctionExport(export, provider) || componentTypesOrNull(provider) == null) return false
+        if (export.sortIndex.sort is ComponentSort.Instance) {
+            val instance = provider.instances.getOrNull(export.sortIndex.index.toInt())
+            if (instance is ComponentInstanceExpression) {
+                // Both throw when a part of the nested component cannot be read; the values are not needed here.
+                provider.nestedComponentExports(instance.index.toInt())
+                provider.nestedComponentTypes(instance.index.toInt())
+            }
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
 
 fun isComponentFunctionExport(export: WasmComponentExport, provider: WasmComponentBinaryProvider): Boolean {
     val sort = export.sortIndex.sort

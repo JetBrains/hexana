@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Android `resources.arsc`, Apache Parquet and Arrow files no longer fail with "Failed to parse the file in the Worker": the parser Worker produced a format the Window's protocol did not accept, and dropped the whole presentation.
 - A 32-bit table or memory limit of 2^31 or more (such as an imported table with maximum `0xffffffff`) is shown unsigned in the "WAT (virtualized)" tab instead of as a negative number.
 - The "Debug Info" tab shows source lines of ELF and Mach-O files whose DWARF 5 line tables keep file names in `.debug_str`.
+- A component with an import or export that cannot be read now opens. Its tables leave out only that entry and the ones after it in the same section, and say so; the Problems tab names the offset.
 
 ## [0.1.1] - 2026-08-28
 
