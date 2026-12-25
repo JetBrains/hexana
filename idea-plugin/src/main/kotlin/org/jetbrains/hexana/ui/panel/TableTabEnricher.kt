@@ -488,7 +488,9 @@ private fun enrichComponentExportsTab(
     file: VirtualFile,
     project: Project,
 ): TableTabDescriptor {
-    val exports = provider.exports
+    val exports = decodedComponentExports(provider).entries
+    // Decided once per row: the answer needs a scan of the imports or of a nested component.
+    val canRun = exports.map { lazy { canRunComponentExport(it, provider) } }
     // In-memory nested views have no disk path a run configuration could
     // execute — suppress run actions there (mirrors the VS Code bridge).
     val runnable = file !is HexanaBinaryVirtualFile
@@ -496,17 +498,20 @@ private fun enrichComponentExportsTab(
         name = tab.name,
         columns = tab.columns,
         rowCount = tab.rowCount,
+        prologueText = tab.prologueText,
+        emptyMessage = tab.emptyMessage,
         rowSelectionProvider = tab.rowSelectionProvider,
         rowAction = RowActionDescriptor(
             label = "Run",
             tooltipProvider = { index ->
                 val export = exports.getOrNull(index) ?: return@RowActionDescriptor null
-                if (isWasiCliRunExport(export) || isComponentFunctionExport(export, provider)) {
+                if (canRun[index].value) {
                     "Run '${export.fullName}'"
                 } else null
             },
             action = { index ->
                 val export = exports.getOrNull(index) ?: return@RowActionDescriptor
+                if (!canRun[index].value) return@RowActionDescriptor
                 if (isWasiCliRunExport(export)) {
                     runWasiCliComponent(file, project, export)
                 } else {
@@ -628,11 +633,13 @@ private fun enrichComponentImportsTab(
     provider: WasmComponentBinaryProvider,
     project: Project,
 ): TableTabDescriptor {
-    val imports = provider.imports
+    val imports = decodedComponentImports(provider).entries
     return TableTabDescriptor(
         name = tab.name,
         columns = tab.columns,
         rowCount = tab.rowCount,
+        prologueText = tab.prologueText,
+        emptyMessage = tab.emptyMessage,
         rowSelectionProvider = tab.rowSelectionProvider,
         contextMenuItems = listOf(
             RowContextMenuItemDescriptor(

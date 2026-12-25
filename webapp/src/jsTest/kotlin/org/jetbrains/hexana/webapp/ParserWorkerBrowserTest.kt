@@ -1,6 +1,11 @@
 package org.jetbrains.hexana.webapp
 
 import kotlinx.browser.window
+import org.jetbrains.hexana.io.toCommonByteBuffer
+import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.shared.TableTabDescriptor
+import org.jetbrains.hexana.shared.TableTabsContext
+import org.jetbrains.hexana.shared.TableTabsProviderRegistry
 import org.khronos.webgl.ArrayBuffer
 import org.khronos.webgl.Int8Array
 import org.khronos.webgl.Uint8Array
@@ -10,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val REAL_WORKER_TEST_TIMEOUT_MS = 10_000
@@ -353,6 +359,94 @@ class ParserWorkerBrowserTest {
         }
 
     @Test
+    fun realWorkerKeepsComponentWithBrokenImport(): Promise<Unit> =
+        assertPartialComponent("I", PartialComponentSamples.IMPORTS) { presentation ->
+            assertTable(presentation, "Imports", listOf("a"), prologue = "Some imports could not be read. See the Problems tab.")
+            assertTable(presentation, "Exports", listOf("a2", "b2", "c2"))
+            assertEquals(1, presentation.tables.single { it.id == "Modules" }.records.size)
+            assertEquals(listOf("a", "a2", "b2", "c2"), entryLabels(presentation))
+            assertSingleProblem(presentation, "ComponentImport", "import entry could not be decoded at offset 26")
+            assertEquals(26, problemRecords(presentation).single().offset)
+        }
+
+    @Test
+    fun realWorkerKeepsComponentWithBrokenExport(): Promise<Unit> =
+        assertPartialComponent("E", PartialComponentSamples.EXPORTS) { presentation ->
+            assertTable(presentation, "Exports", listOf("d"), prologue = "Some exports could not be read. See the Problems tab.")
+            assertSingleProblem(presentation, "ComponentExport", "export entry could not be decoded at offset 17")
+        }
+
+    @Test
+    fun realWorkerSaysThatNoImportIsReadable(): Promise<Unit> =
+        assertPartialComponent("Z", PartialComponentSamples.NO_IMPORT_READABLE) { presentation ->
+            assertTable(presentation, "Imports", emptyList(), empty = "No imports could be read. See the Problems tab.")
+            assertSingleProblem(presentation, "ComponentImport", "import entry could not be decoded at offset 11")
+        }
+
+    /** The problem starts where the file ends, so its row has no bytes to select. */
+    @Test
+    fun realWorkerSendsNoRangeForProblemAtTheEndOfTheFile(): Promise<Unit> =
+        assertPartialComponent("T", PartialComponentSamples.TRUNCATED) { presentation ->
+            assertTable(presentation, "Imports", listOf("a"), prologue = "Some imports could not be read. See the Problems tab.")
+            assertSingleProblem(presentation, "ComponentImport", "import entry could not be decoded at offset 17")
+            val problem = problemRecords(presentation).single()
+            assertEquals(null to null, problem.offset to problem.size)
+        }
+
+    @Test
+    fun realWorkerLabelsNestedComponentWithBrokenExport(): Promise<Unit> =
+        assertPartialComponent("N", PartialComponentSamples.NESTED) { presentation ->
+            assertTable(presentation, "Imports", listOf("f"))
+            assertTable(presentation, "Exports", listOf("f2", "i2"))
+            assertTrue("exports incomplete" in presentation.componentGraph?.nodes.orEmpty().map { it.sublabel })
+            assertNoProblems(presentation)
+        }
+
+    @Test
+    fun realWorkerNamesNoRunnableExportNextToBrokenImport(): Promise<Unit> =
+        assertPartialComponent("R", PartialComponentSamples.RUN_WITH_BROKEN_IMPORT) { presentation ->
+            assertNull(presentation.toolbar.runnableExportName)
+            assertTable(presentation, "Exports", listOf("wasi:cli/run@0.2.0", "g"))
+            assertSingleProblem(presentation, "ComponentImport", "import entry could not be decoded at offset 11")
+        }
+
+    @Test
+    fun realWorkerNamesWasiCliRunOfReadableComponent(): Promise<Unit> =
+        assertPartialComponent("C", PartialComponentSamples.RUN_READABLE) { presentation ->
+            assertEquals("wasi:cli/run", presentation.toolbar.runnableExportName)
+            assertTable(presentation, "Imports", listOf("f"))
+            assertTable(presentation, "Exports", listOf("wasi:cli/run@0.2.0", "g"))
+            assertNoProblems(presentation)
+        }
+
+    @Test
+    fun realWorkerNamesWasiCliRunNextToBrokenExport(): Promise<Unit> =
+        assertPartialComponent("X", PartialComponentSamples.RUN_WITH_BROKEN_EXPORT) { presentation ->
+            assertEquals("wasi:cli/run", presentation.toolbar.runnableExportName)
+            assertTable(
+                presentation, "Exports", listOf("wasi:cli/run@0.2.0"),
+                prologue = "Some exports could not be read. See the Problems tab.",
+            )
+            assertSingleProblem(presentation, "ComponentExport", "export entry could not be decoded at offset 34")
+        }
+
+    @Test
+    fun realWorkerNamesWasiCliRunNextToReadableImportAndBrokenExport(): Promise<Unit> =
+        assertPartialComponent("Y", PartialComponentSamples.RUN_WITH_IMPORT_AND_BROKEN_EXPORT) { presentation ->
+            assertEquals("wasi:cli/run", presentation.toolbar.runnableExportName)
+            assertTable(presentation, "Imports", listOf("f"))
+            assertSingleProblem(presentation, "ComponentExport", "export entry could not be decoded at offset 49")
+        }
+
+    @Test
+    fun realWorkerSendsNoTextAndNoProblemsForReadableComponent(): Promise<Unit> =
+        assertPartialComponent("S", PartialComponentSamples.SOUND) { presentation ->
+            assertTable(presentation, "Imports", listOf("a", "b"))
+            assertTable(presentation, "Exports", listOf("a2", "b2", "c2"))
+            assertNoProblems(presentation)
+        }
+
+    @Test
     fun realWorkerParsesNativeElfFixtureWithExactWorkerDerivedLabelAndTables(): Promise<Unit> =
         assertFixtureWorkerPresentation("sample.elf", "ELF") { presentation ->
             assertEquals("elf", presentation.format)
@@ -651,6 +745,75 @@ private fun assertRealWorkerPresentation(
     )
     controller.parse(input, 5_000, fileName)
 }
+
+/**
+ * Sends [bytes] to the real worker. Whatever the sample, its answer must agree with the tables which the other
+ * products build from the same bytes: rows, texts, counts and problem messages.
+ */
+private fun assertPartialComponent(
+    sample: String,
+    bytes: ByteArray,
+    assertion: (ParserWorkerPresentation) -> Unit,
+): Promise<Unit> = assertRealWorkerPresentation(binaryBuffer(bytes), "Component $sample") { presentation ->
+    assertEquals("wasm_component", presentation.format)
+    assertion(presentation)
+    assertAgreesWithSharedTables(presentation, bytes)
+}
+
+private fun assertAgreesWithSharedTables(presentation: ParserWorkerPresentation, bytes: ByteArray) {
+    val provider = WasmComponentBinaryProvider(bytes.toCommonByteBuffer())
+    val shared = TableTabsProviderRegistry.providers.flatMap { it.tableTabs(provider, TableTabsContext()) }.associateBy { it.name }
+    fun cells(tab: TableTabDescriptor?, column: String): List<String> {
+        if (tab == null) return emptyList()
+        val cell = tab.columns.single { it.name == column }.cellProvider
+        return List(tab.rowCount) { cell(it).representation }
+    }
+
+    for (name in listOf("Imports", "Exports")) {
+        val table = presentation.tables.singleOrNull { it.id == name }
+        val tab = shared[name]
+        assertEquals(cells(tab, "Name"), table?.records.orEmpty().map { it.values.first() }, "$name rows")
+        assertEquals(tab?.prologueText, table?.prologueText, "$name text above the rows")
+        assertEquals(tab?.emptyMessage, table?.emptyMessage, "$name text without rows")
+    }
+    assertEquals(shared["Imports"]?.rowCount ?: 0, presentation.summary.importCount)
+    assertEquals(shared["Exports"]?.rowCount ?: 0, presentation.summary.exportCount)
+    assertEquals(cells(shared["Problems"], "Message"), problemRecords(presentation).map { it.values.last() })
+}
+
+private fun assertTable(
+    presentation: ParserWorkerPresentation,
+    id: String,
+    names: List<String>,
+    prologue: String? = null,
+    empty: String? = null,
+) {
+    val table = presentation.tables.single { it.id == id }
+    assertEquals(names, table.records.map { it.values.first() }, "$id rows")
+    assertEquals(prologue, table.prologueText, "$id text above the rows")
+    assertEquals(empty, table.emptyMessage, "$id text without rows")
+}
+
+private fun assertSingleProblem(presentation: ParserWorkerPresentation, location: String, message: String) {
+    val table = presentation.tables.single { it.id == "Problems" }
+    assertEquals(listOf("Severity", "Kind", "Location", "Message"), table.columns)
+    assertEquals(listOf(location to message), table.records.map { it.values[2] to it.values[3] })
+    assertEquals(listOf(message), presentation.diagnostics.map { it.message })
+    assertTrue("diagnostics" in presentation.capabilities)
+}
+
+private fun assertNoProblems(presentation: ParserWorkerPresentation) {
+    assertTrue(problemRecords(presentation).isEmpty())
+    assertTrue(presentation.tables.none { it.id == "Problems" })
+    assertTrue(presentation.diagnostics.isEmpty())
+    assertFalse("diagnostics" in presentation.capabilities)
+}
+
+private fun problemRecords(presentation: ParserWorkerPresentation): List<ParserWorkerRecord> =
+    presentation.tables.singleOrNull { it.id == "Problems" }?.records.orEmpty()
+
+private fun entryLabels(presentation: ParserWorkerPresentation): List<String> =
+    presentation.componentGraph?.nodes.orEmpty().filter { it.kind == "import" || it.kind == "export" }.map { it.label }
 
 private fun assertFixtureWorkerPresentation(
     fixtureName: String,

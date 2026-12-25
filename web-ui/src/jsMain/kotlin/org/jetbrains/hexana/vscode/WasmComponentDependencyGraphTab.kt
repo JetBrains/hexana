@@ -19,6 +19,10 @@ import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.shared.decodedComponentExports
+import org.jetbrains.hexana.shared.decodedComponentImports
+import org.jetbrains.hexana.shared.incompleteText
+import org.jetbrains.hexana.shared.nestedExportsLabel
 import org.jetbrains.hexana.wasm.components.*
 import org.w3c.dom.CanvasRenderingContext2D
 import org.w3c.dom.CanvasTextAlign
@@ -90,6 +94,8 @@ internal data class GraphEdge(
 internal data class DependencyGraph(
     val nodes: Map<String, GraphNode>,
     val edges: List<GraphEdge>,
+    /** One text for each list, imports or exports, of which the graph shows only the readable part. */
+    val notes: List<String> = emptyList(),
 )
 
 // --- Graph building ---
@@ -97,8 +103,10 @@ internal data class DependencyGraph(
 internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): DependencyGraph {
     val nodes = mutableMapOf<String, GraphNode>()
     val edges = mutableListOf<GraphEdge>()
+    val imports = decodedComponentImports(provider)
+    val exports = decodedComponentExports(provider)
 
-    provider.imports.forEachIndexed { i, imp ->
+    imports.entries.forEachIndexed { i, imp ->
         val id = "import:$i"
         val kindLabel = when (imp.externDescription) {
             is ComponentExternCoreType -> "core type"
@@ -127,9 +135,8 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
     provider.nestedComponents.forEachIndexed { i, nested ->
         // Edges name components by their component index space index, not the list position.
         val id = "component:${nested.componentIndex}"
-        val exportCount = provider.nestedComponentExports(i).size
         nodes[id] = GraphNode(
-            id, NodeKind.NESTED_COMPONENT, "component ${nested.componentIndex}", "$exportCount exports",
+            id, NodeKind.NESTED_COMPONENT, "component ${nested.componentIndex}", nestedExportsLabel(provider, i),
             navigation = ComponentGraphNavigation.NestedBinary(
                 i, isComponent = true, nested.section.contentOffset, nested.section.contentSize,
             ),
@@ -187,7 +194,7 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
         }
     }
 
-    provider.exports.forEachIndexed { i, exp ->
+    exports.entries.forEachIndexed { i, exp ->
         val id = "export:$i"
         val sort = exp.sortIndex.sort
         val sortLabel = when (sort) {
@@ -218,7 +225,7 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
         }
     }
 
-    return DependencyGraph(nodes, edges)
+    return DependencyGraph(nodes, edges, listOfNotNull(imports.incompleteText("imports"), exports.incompleteText("exports")))
 }
 
 private fun coreSortLabel(sort: ComponentCoreSort): String = when (sort) {
@@ -1062,13 +1069,15 @@ fun DependencyGraphTabContent(
     DependencyGraphTabContent(remember(provider) { buildDependencyGraph(provider) }, onNavigate)
 }
 
+/** The graph of [nodes] and [edges], below one line for each of [notes], the texts that say what is missing from it. */
 @Composable
 fun DependencyGraphTabContent(
     nodes: List<ComponentDependencyGraphNodeData>,
     edges: List<ComponentDependencyGraphEdgeData>,
+    notes: List<String> = emptyList(),
     onNavigate: ((ComponentGraphNavigation) -> Unit)? = null,
 ) {
-    val rawGraph = remember(nodes, edges) {
+    val rawGraph = remember(nodes, edges, notes) {
         DependencyGraph(
             nodes.associate { node ->
                 val kind = checkNotNull(node.kind.toGraphNodeKind())
@@ -1078,6 +1087,7 @@ fun DependencyGraphTabContent(
                 )
             },
             edges.map { GraphEdge(it.fromId, it.toId, it.label) },
+            notes,
         )
     }
     DependencyGraphTabContent(rawGraph, onNavigate)
@@ -1118,7 +1128,36 @@ private fun DependencyGraphTabContent(
     rawGraph: DependencyGraph,
     onNavigate: ((ComponentGraphNavigation) -> Unit)?,
 ) {
+    if (rawGraph.notes.isEmpty()) {
+        DependencyGraphView(rawGraph, onNavigate)
+        return
+    }
+    Div({
+        style {
+            width(100.percent)
+            height(100.percent)
+            display(DisplayStyle.Flex)
+            flexDirection(FlexDirection.Column)
+        }
+    }) {
+        Div({
+            style {
+                property("padding", "8px")
+                property("font-size", "12px")
+            }
+        }) {
+            for (note in rawGraph.notes) Div { Text(note) }
+        }
+        DependencyGraphView(rawGraph, onNavigate)
+    }
+}
 
+/** The graph itself with its legend and zoom buttons, or a text when it has no nodes. */
+@Composable
+private fun DependencyGraphView(
+    rawGraph: DependencyGraph,
+    onNavigate: ((ComponentGraphNavigation) -> Unit)?,
+) {
     if (rawGraph.nodes.isEmpty()) {
         Div({ style { property("padding", "16px") } }) {
             Text("No dependency graph available for this component.")
@@ -1151,7 +1190,13 @@ private fun DependencyGraphTabContent(
     Div({
         style {
             width(100.percent)
-            height(100.percent)
+            if (rawGraph.notes.isEmpty()) {
+                height(100.percent)
+            } else {
+                // The space that the texts above leave.
+                property("flex", "1")
+                property("min-height", "0")
+            }
             display(DisplayStyle.Flex)
             flexDirection(FlexDirection.Column)
             property("position", "relative")

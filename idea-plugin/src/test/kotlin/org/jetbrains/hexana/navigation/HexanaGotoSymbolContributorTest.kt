@@ -7,6 +7,8 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.Processor
 import com.intellij.util.indexing.FindSymbolParameters
 import org.jetbrains.hexana.WasmFileType
+import org.jetbrains.hexana.WasmIndex
+import org.jetbrains.hexana.ui.PartialComponentSamples
 import org.jetbrains.hexana.ui.versionSuffixComponent
 import java.nio.file.Path
 
@@ -170,6 +172,19 @@ class HexanaGotoSymbolContributorTest : BasePlatformTestCase() {
             findItems(key).filter { "value-exports.wasm" in it.presentation!!.locationString!! }.map { it.presentation!!.presentableText }
         }
         assertEquals(mapOf("w" to listOf("w"), "q" to listOf("q")), labels)
+    }
+
+    fun testExportBeforeBrokenEntrySurfaces() {
+        val vfile = myFixture.tempDirFixture.createFile("partial-exports.wasm")
+        WriteAction.runAndWait<Throwable> { vfile.setBinaryContent(PartialComponentSamples.EXPORTS) }
+
+        val items = findItems("d").filter { "partial-exports.wasm" in it.presentation!!.locationString!! }
+        assertEquals(listOf("d"), items.map { it.presentation!!.presentableText })
+    }
+
+    /** Files indexed by version 5 have no readable exports of a partly broken component; they must be indexed again. */
+    fun testIndexVersionIsNewerThanTheStrictOne() {
+        assertTrue(WasmIndex().version > 5)
     }
 
     fun testWasmModuleExportSurfaces() {

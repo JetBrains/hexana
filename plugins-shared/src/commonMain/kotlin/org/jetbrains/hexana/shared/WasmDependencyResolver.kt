@@ -120,7 +120,8 @@ object WasmDependencyResolver {
      *
      * @param importNames the import names that need resolution
      * @param scanRoots   directories to scan for `.wasm` files
-     * @param excludePath the path of the main component (excluded from matching)
+     * @param excludePath the path of the main component (excluded from matching, and never read);
+     *   `/` and `\` count as the same separator
      * @param fs filesystem access
      * @return map of import name → resolved file path
      */
@@ -133,15 +134,18 @@ object WasmDependencyResolver {
         val needed = importNames.associateBy { splitNameAndVersion(it).first }
         val resolved = mutableMapOf<String, String>()
         val visited = mutableSetOf<String>()
-        excludePath?.let { visited.add(it) }
+        val excluded = excludePath?.let(::withForwardSlashes)
 
         val budget = ScanBudget()
         for (root in scanRoots) {
             if (resolved.size == needed.size || budget.exhausted) break
-            scanDirectory(root, needed, resolved, visited, fs, depth = 0, budget = budget)
+            scanDirectory(root, needed, resolved, visited, excluded, fs, depth = 0, budget = budget)
         }
         return resolved
     }
+
+    /** On Windows the IDE names files with `/`, while directory listings give `\`. */
+    private fun withForwardSlashes(path: String): String = path.replace('\\', '/')
 
     /** Mutable entry counter shared across a scan's roots; caps total work. */
     private class ScanBudget(var remaining: Int = MAX_SCAN_ENTRIES) {
@@ -205,11 +209,13 @@ object WasmDependencyResolver {
         return resolveTransitiveDependencies(directDeps, scanRoots, excludePath, fs)
     }
 
+    /** [excluded] is the path of the main component [withForwardSlashes]. */
     private fun scanDirectory(
         dir: String,
         needed: Map<String, String>,
         resolved: MutableMap<String, String>,
         visited: MutableSet<String>,
+        excluded: String?,
         fs: FileSystem,
         depth: Int,
         budget: ScanBudget,
@@ -228,8 +234,9 @@ object WasmDependencyResolver {
                 // Never descend into build-output / VCS trees: they hold no
                 // publishable dependencies but can be enormous (see SCAN_SKIP_DIRS).
                 if (entry.name in SCAN_SKIP_DIRS) continue
-                scanDirectory(fullPath, needed, resolved, visited, fs, depth + 1, budget)
+                scanDirectory(fullPath, needed, resolved, visited, excluded, fs, depth + 1, budget)
             } else if (entry.isFile && entry.name.endsWith(".wasm")) {
+                if (withForwardSlashes(fullPath) == excluded) continue
                 matchComponentExports(fullPath, needed, resolved, fs)
             }
         }

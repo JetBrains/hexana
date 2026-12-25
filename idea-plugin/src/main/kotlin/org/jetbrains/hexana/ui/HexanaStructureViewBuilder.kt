@@ -15,6 +15,8 @@ import org.jetbrains.hexana.providers.*
 import org.jetbrains.hexana.providers.elf.*
 import org.jetbrains.hexana.wasm.intRange
 import org.jetbrains.hexana.providers.WasmBinaryVirtualFileProvider
+import org.jetbrains.hexana.shared.DecodedEntries
+import org.jetbrains.hexana.shared.incompleteText
 import org.jetbrains.hexana.shared.isInternalName
 import org.jetbrains.hexana.ui.panel.runWasmExportedFunction
 import org.jetbrains.hexana.wasm.components.WasmComponentExportSection
@@ -375,11 +377,13 @@ internal fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, e
                 val result = mutableListOf<HexanaStructureElement>()
                 var exportBase = 0
                 var importBase = 0
+                var incompleteList: String? = null
                 for ((idx, info) in sectionInfos.withIndex()) {
                     val section = info.section
                     when {
                         section is WasmComponentExportSection -> {
-                            val parsed = try { with(section) { provider.bytes.scan() } } catch (_: Throwable) { emptyList() }
+                            val (parsed, failureOffset) = with(section) { provider.bytes.scanPartial() }
+                            if (failureOffset != null) incompleteList = "exports"
                             val baseIndex = exportBase
                             exportBase += parsed.size
                             parsed.mapIndexedTo(result) { i, exp ->
@@ -392,7 +396,8 @@ internal fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, e
                             }
                         }
                         section is WasmComponentImportSection -> {
-                            val parsed = try { with(section) { provider.bytes.scan() } } catch (_: Throwable) { emptyList() }
+                            val (parsed, failureOffset) = with(section) { provider.bytes.scanPartial() }
+                            if (failureOffset != null) incompleteList = "imports"
                             val baseIndex = importBase
                             importBase += parsed.size
                             parsed.mapIndexedTo(result) { i, imp ->
@@ -436,6 +441,9 @@ internal fun buildWasmComponentElements(provider: WasmComponentBinaryProvider, e
                         }
                     }
                 }
+                // One text per folder, after the readable entries of all its sections. It has no place in the file.
+                incompleteList?.let { DecodedEntries(result, complete = false).incompleteText(it) }
+                    ?.let { result.add(HexanaStructureElement(name = it, range = IntRange.EMPTY, icon = null)) }
                 result
             },
         )

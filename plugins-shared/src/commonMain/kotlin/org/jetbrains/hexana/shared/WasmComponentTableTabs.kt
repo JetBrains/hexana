@@ -27,8 +27,9 @@ class WasmComponentTableTabsProvider : TableTabsProvider {
 }
 
 private fun componentExportsTab(provider: WasmComponentBinaryProvider): TableTabDescriptor? {
-    val exports = provider.exports
-    if (exports.isEmpty()) return null
+    val decoded = decodedComponentExports(provider)
+    val exports = decoded.entries
+    if (exports.isEmpty() && decoded.complete) return null
 
     return TableTabDescriptor(
         name = "Exports",
@@ -60,12 +61,15 @@ private fun componentExportsTab(provider: WasmComponentBinaryProvider): TableTab
             val record = exports.getOrNull(index)
             record?.let { RowSelectionData(it.offset, it.size) }
         },
+        prologueText = decoded.prologueText("exports"),
+        emptyMessage = decoded.emptyMessage("exports"),
     )
 }
 
 private fun componentImportsTab(provider: WasmComponentBinaryProvider): TableTabDescriptor? {
-    val imports = provider.imports
-    if (imports.isEmpty()) return null
+    val decoded = decodedComponentImports(provider)
+    val imports = decoded.entries
+    if (imports.isEmpty() && decoded.complete) return null
 
     return TableTabDescriptor(
         name = "Imports",
@@ -89,6 +93,8 @@ private fun componentImportsTab(provider: WasmComponentBinaryProvider): TableTab
             val record = imports.getOrNull(index)
             record?.let { RowSelectionData(it.offset, it.size) }
         },
+        prologueText = decoded.prologueText("imports"),
+        emptyMessage = decoded.emptyMessage("imports"),
     )
 }
 

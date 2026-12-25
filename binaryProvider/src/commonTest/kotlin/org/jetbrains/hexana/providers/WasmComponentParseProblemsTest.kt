@@ -331,4 +331,41 @@ class WasmComponentParseProblemsTest {
         assertEquals(1, assertNotNull(provider.wasmModule).valueSection.size, "section 12 resolves to WasmValueSection")
         assertTrue(provider.parseProblems.isEmpty())
     }
+
+    @Test
+    fun broken_import_or_export_entry_is_one_problem_at_its_offset() {
+        assertEquals(listOf(26), problemOffsets(PartialComponentSamples.IMPORTS))
+        assertEquals(listOf(17), problemOffsets(PartialComponentSamples.EXPORTS))
+        assertEquals(listOf(11), problemOffsets(PartialComponentSamples.NO_IMPORT_READABLE))
+        assertEquals(listOf(17), problemOffsets(PartialComponentSamples.TRUNCATED))
+        assertEquals(listOf(11), problemOffsets(PartialComponentSamples.RUN_WITH_BROKEN_IMPORT))
+        assertEquals(listOf(34), problemOffsets(PartialComponentSamples.RUN_WITH_BROKEN_EXPORT))
+        assertEquals(listOf(49), problemOffsets(PartialComponentSamples.RUN_WITH_IMPORT_AND_BROKEN_EXPORT))
+        assertEquals(emptyList(), problemOffsets(PartialComponentSamples.RUN_READABLE))
+        assertEquals(emptyList(), problemOffsets(PartialComponentSamples.SOUND))
+        assertEquals(emptyList(), problemOffsets(PartialComponentSamples.NESTED), "problems of a nested component are its own")
+    }
+
+    /** The strict lists throw instead of returning the entries before the broken one. */
+    @Test
+    fun strict_lists_fail_on_broken_entry() {
+        val brokenImports = listOf(
+            PartialComponentSamples.IMPORTS,
+            PartialComponentSamples.NO_IMPORT_READABLE,
+            PartialComponentSamples.TRUNCATED,
+            PartialComponentSamples.RUN_WITH_BROKEN_IMPORT,
+        )
+        for (bytes in brokenImports) {
+            assertFailsWith<WasmParseException> { WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).imports }
+        }
+        assertFailsWith<WasmParseException> {
+            WasmComponentBinaryProvider(PartialComponentSamples.EXPORTS.toCommonByteBuffer()).exports
+        }
+        assertFailsWith<WasmParseException> {
+            WasmComponentBinaryProvider(PartialComponentSamples.NESTED.toCommonByteBuffer()).nestedComponentExports(0)
+        }
+    }
+
+    private fun problemOffsets(bytes: ByteArray): List<Int> =
+        WasmComponentBinaryProvider(bytes.toCommonByteBuffer()).parseProblems.map { it.byteOffset }
 }

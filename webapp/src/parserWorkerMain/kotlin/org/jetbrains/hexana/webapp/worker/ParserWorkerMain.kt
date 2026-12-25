@@ -44,9 +44,14 @@ import org.jetbrains.hexana.providers.sbom.CycloneDxParser
 import org.jetbrains.hexana.providers.sbom.extractSbomJson
 import org.jetbrains.hexana.shared.componentExternDescriptionLabel
 import org.jetbrains.hexana.shared.componentSortIndexLabel
+import org.jetbrains.hexana.shared.decodedComponentExports
+import org.jetbrains.hexana.shared.decodedComponentImports
+import org.jetbrains.hexana.shared.emptyMessage
 import org.jetbrains.hexana.shared.exportKindLabel
 import org.jetbrains.hexana.shared.fileTypeDescription
 import org.jetbrains.hexana.shared.hasWasiCliRunExport
+import org.jetbrains.hexana.shared.nestedExportsLabel
+import org.jetbrains.hexana.shared.prologueText
 import org.jetbrains.hexana.shared.TableTabChildRows
 import org.jetbrains.hexana.shared.TableTabDescriptor
 import org.jetbrains.hexana.shared.TableTabsContext
@@ -61,6 +66,8 @@ import org.jetbrains.hexana.wasm.components.InlineInstanceExpression
 import org.jetbrains.hexana.wasm.components.CorruptInstanceCoreExpression
 import org.jetbrains.hexana.wasm.components.ModuleInstanceCoreExpression
 import org.jetbrains.hexana.wasm.components.UnknownInstanceCoreExpression
+import org.jetbrains.hexana.wasm.components.WasmComponentExport
+import org.jetbrains.hexana.wasm.components.WasmComponentImport
 import org.jetbrains.hexana.wasm.components.fullName
 import org.jetbrains.hexana.webapp.MAX_RANGE_LABEL_CHARS
 import org.jetbrains.hexana.webapp.ParserWorkerComponentGraph
@@ -1048,9 +1055,7 @@ private fun corePresentation(provider: WasmBinaryProvider, inputBytes: Int, star
     val imports = provider.imports
     val exports = provider.exports
     val codeOffsets = provider.codeOffsets
-    // The shared inspections, as every other host lists them. No runtime targets: the webapp
-    // has no project directory to read them from.
-    val problems = inspectBinary(provider)
+    val problems = problemPresentation(provider, inputBytes)
     val proposals = provider.usedProposals.sortedBy { it.toString() }
     val graalWebImage = provider.graalWebImageInfo
     return ParserWorkerPresentation(
@@ -1082,14 +1087,10 @@ private fun corePresentation(provider: WasmBinaryProvider, inputBytes: Int, star
             addTable("Functions", listOf("Function", "Size"), codeOffsets.mapIndexed { index, item ->
                 row(listOf("func ${provider.importFuncCount + index}", "${item.size} bytes"), item.offset, item.size)
             })
-            addTable("Problems", listOf("Severity", "Kind", "Location", "Message"), problems.map { item ->
-                val range = item.byteRange
-                val cells = listOf(item.severity.label, item.kind, item.location.orEmpty(), item.message)
-                if (range == null) row(cells) else row(cells, range.offset.toInt(), range.size.toInt())
-            })
+            problems.table?.let(::add)
             addTable("Proposals", listOf("Proposal"), proposals.map { item -> row(listOf(item.toString())) })
         },
-        diagnostics = problems.map { item -> ParserWorkerDiagnostic(item.code, item.message) },
+        diagnostics = problems.diagnostics,
         legacyTabs = coreLegacyTabs(module),
         toolbar = ParserWorkerToolbar(
             runnableExportName = exports.filterIsInstance<WasmFunctionExportRecordEntry>()
@@ -1101,19 +1102,46 @@ private fun corePresentation(provider: WasmBinaryProvider, inputBytes: Int, star
     )
 }
 
+/** The problems of a binary: the Problems table, or `null` when there are none, and the same problems as diagnostics. */
+private class ProblemPresentation(val table: ParserWorkerTable?, val diagnostics: List<ParserWorkerDiagnostic>)
+
+/**
+ * The shared inspections of [provider], as every other host lists them. No runtime targets: the webapp
+ * has no project directory to read them from.
+ */
+private fun problemPresentation(provider: BinaryProvider, inputBytes: Int): ProblemPresentation {
+    val problems = inspectBinary(provider)
+    val records = problems.map { item ->
+        // The protocol drops a row whose range is empty or past the end; the message names the offset anyway.
+        val range = item.byteRange?.let { boundedInputRange(it.offset, it.size, inputBytes) }?.takeIf { it.second > 0 }
+        row(listOf(item.severity.label, item.kind, item.location.orEmpty(), item.message), range?.first, range?.second)
+    }
+    return ProblemPresentation(
+        table = if (records.isEmpty()) null
+        else ParserWorkerTable("Problems", records, listOf("Severity", "Kind", "Location", "Message")),
+        diagnostics = problems.map { item -> ParserWorkerDiagnostic(item.code, item.message) },
+    )
+}
+
 private fun componentPresentation(
     provider: WasmComponentBinaryProvider,
     inputBytes: Int,
     startedAt: Double,
 ): ParserWorkerPresentation? {
     val component = provider.wasmModule ?: return null
-    val imports = provider.imports
-    val exports = provider.exports
+    val decodedImports = decodedComponentImports(provider)
+    val decodedExports = decodedComponentExports(provider)
+    val imports = decodedImports.entries
+    val exports = decodedExports.entries
     val modules = provider.modules
-    val graph = componentGraph(provider)
+    val graph = componentGraph(provider, imports, exports)
+    val problems = problemPresentation(provider, inputBytes)
     return ParserWorkerPresentation(
         format = "wasm_component",
-        capabilities = listOf("summary", "structural_ranges", "tables", "component_dependency_graph"),
+        capabilities = buildList {
+            addAll(listOf("summary", "structural_ranges", "tables", "component_dependency_graph"))
+            if (problems.table != null) add("diagnostics")
+        },
         summary = ParserWorkerSummary(
             SCOPE_MARKER,
             true,
@@ -1129,10 +1157,14 @@ private fun componentPresentation(
         ),
         ranges = provider.structureRanges.mapNotNull { it.toWorkerRange(inputBytes) },
         tables = buildList {
-            addTable("Imports", listOf("Name", "Extern Description"), imports.map { item ->
+            val importRecords = imports.map { item ->
                 row(listOf(item.fullName, componentExternDescriptionLabel(item.externDescription)), item.offset, item.size)
-            })
-            addTable("Exports", listOf("Name", "Sort Index", "Extern Description"), exports.map { item ->
+            }
+            addTable(
+                "Imports", listOf("Name", "Extern Description"), importRecords,
+                decodedImports.prologueText("imports"), decodedImports.emptyMessage("imports"),
+            )
+            val exportRecords = exports.map { item ->
                 row(
                     listOf(
                         item.fullName,
@@ -1142,11 +1174,17 @@ private fun componentPresentation(
                     item.offset,
                     item.size,
                 )
-            })
+            }
+            addTable(
+                "Exports", listOf("Name", "Sort Index", "Extern Description"), exportRecords,
+                decodedExports.prologueText("exports"), decodedExports.emptyMessage("exports"),
+            )
             addTable("Modules", listOf("Data"), modules.mapIndexed { index, item ->
                 row(listOf("module $index @0x${item.contentOffset.toString(16)}"), item.contentOffset, item.contentSize)
             })
+            problems.table?.let(::add)
         },
+        diagnostics = problems.diagnostics,
         componentGraph = graph,
         legacyTabs = buildList {
             if (graph.nodes.any { it.kind == "nested_component" }) add("Components")
@@ -1178,8 +1216,12 @@ private fun MutableList<ParserWorkerTable>.addTable(
     id: String,
     columns: List<String>,
     records: List<ParserWorkerRecord>,
+    prologueText: String? = null,
+    emptyMessage: String? = null,
 ) {
-    if (records.isNotEmpty()) add(ParserWorkerTable(id, records, columns))
+    if (records.isNotEmpty() || emptyMessage != null) {
+        add(ParserWorkerTable(id, records, columns, prologueText = prologueText, emptyMessage = emptyMessage))
+    }
 }
 
 private fun row(
@@ -1199,10 +1241,14 @@ private fun row(
 private fun isWireSafeNumber(value: Double): Boolean =
     value.isFinite() && value >= -9_007_199_254_740_991.0 && value <= 9_007_199_254_740_991.0
 
-private fun componentGraph(provider: WasmComponentBinaryProvider): ParserWorkerComponentGraph {
+private fun componentGraph(
+    provider: WasmComponentBinaryProvider,
+    imports: List<WasmComponentImport>,
+    exports: List<WasmComponentExport>,
+): ParserWorkerComponentGraph {
     val nodes = mutableListOf<ParserWorkerComponentGraphNode>()
     val edges = mutableListOf<ParserWorkerComponentGraphEdge>()
-    provider.imports.forEachIndexed { index, item ->
+    imports.forEachIndexed { index, item ->
         nodes += ParserWorkerComponentGraphNode(
             "import:$index",
             "import",
@@ -1228,7 +1274,7 @@ private fun componentGraph(provider: WasmComponentBinaryProvider): ParserWorkerC
             "component:${nested.componentIndex}",
             "nested_component",
             "component ${nested.componentIndex}",
-            "${provider.nestedComponentExports(index).size} exports",
+            nestedExportsLabel(provider, index),
             offset = nested.section.contentOffset,
             size = nested.section.contentSize,
         )
@@ -1263,7 +1309,7 @@ private fun componentGraph(provider: WasmComponentBinaryProvider): ParserWorkerC
             is InlineInstanceExpression -> nodes += ParserWorkerComponentGraphNode(id, "instance", "instance $index", "inline exports")
         }
     }
-    provider.exports.forEachIndexed { index, export ->
+    exports.forEachIndexed { index, export ->
         val id = "export:$index"
         nodes += ParserWorkerComponentGraphNode(
             id,

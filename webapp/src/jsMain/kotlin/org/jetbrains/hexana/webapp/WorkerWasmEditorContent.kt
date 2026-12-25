@@ -14,6 +14,7 @@ import org.jetbrains.hexana.shared.PredefinedFilter
 import org.jetbrains.hexana.shared.RowSelectionData
 import org.jetbrains.hexana.shared.TableTabChildRows
 import org.jetbrains.hexana.shared.TableTabDescriptor
+import org.jetbrains.hexana.shared.entryCountLabel
 import org.jetbrains.hexana.shared.formatSize
 import org.jetbrains.hexana.providers.StructureRange
 import org.jetbrains.hexana.vscode.BinaryEditorContent
@@ -96,18 +97,22 @@ internal fun WorkerWasmEditorContent(
                 }
             })
         }
-        presentation.componentGraph?.let { graph ->
+        val graph = presentation.componentGraph
+        val graphNotes = listOfNotNull(presentation.incompleteText("Imports"), presentation.incompleteText("Exports"))
+        // A graph without nodes arrives as null; the tab still says why nothing is there.
+        if (graph != null || graphNotes.isNotEmpty()) {
             add(PanelTab("Dependencies", padding = false) { selection ->
                 WorkerWasmPartialPanel(response.partial) {
                     DependencyGraphTabContent(
-                        nodes = graph.nodes.map { node ->
+                        nodes = graph?.nodes.orEmpty().map { node ->
                             ComponentDependencyGraphNodeData(
                                 node.id, node.kind, node.label, node.sublabel, node.offset, node.size,
                             )
                         },
-                        edges = graph.edges.map { edge ->
+                        edges = graph?.edges.orEmpty().map { edge ->
                             ComponentDependencyGraphEdgeData(edge.fromId, edge.toId, edge.label)
                         },
+                        notes = graphNotes,
                         // Double-click opens embedded binaries in their own tab and
                         // selects the bytes of every other entity in the hex view.
                         onNavigate = { navigation ->
@@ -265,7 +270,7 @@ private fun WorkerWasmSummaryTab(
     selection: HexSelectionState,
 ) {
     SearchableTable(headers = listOf("Metric", "Value"), defaultSortColumn = -1) {
-        summaryRows(presentation.summary).forEach { (metric, value) ->
+        summaryRows(presentation).forEach { (metric, value) ->
             PanelTableRow {
                 Td({ classes("cell") }) { Text(metric) }
                 Td({ classes("cell") }) { Text(value) }
@@ -318,10 +323,19 @@ private fun WorkerWasmSummaryTab(
     }
 }
 
-private fun summaryRows(summary: ParserWorkerSummary): List<Pair<String, String>> = buildList {
+/**
+ * The text of the component table [tableId], `Imports` or `Exports`, or `null` for any other format. The Worker
+ * puts a text on these two tables only when a part of the list could not be read, so a text means "incomplete".
+ */
+private fun ParserWorkerPresentation.incompleteText(tableId: String): String? =
+    if (format != "wasm_component") null
+    else tables.firstOrNull { it.id == tableId }?.let { it.prologueText ?: it.emptyMessage }
+
+private fun summaryRows(presentation: ParserWorkerPresentation): List<Pair<String, String>> = buildList {
+    val summary = presentation.summary
     add("Sections" to summary.sectionCount.toString())
-    add("Imports" to summary.importCount.toString())
-    add("Exports" to summary.exportCount.toString())
+    add("Imports" to entryCountLabel(summary.importCount, presentation.incompleteText("Imports") == null))
+    add("Exports" to entryCountLabel(summary.exportCount, presentation.incompleteText("Exports") == null))
     if (summary.definedFunctionCount > 0) add("Functions" to summary.definedFunctionCount.toString())
     if (summary.codeBodyCount > 0) add("Code bodies" to summary.codeBodyCount.toString())
     if (summary.moduleCount > 0) add("Modules" to summary.moduleCount.toString())

@@ -3,6 +3,7 @@ package org.jetbrains.hexana.mcp.query
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.jetbrains.hexana.io.toCommonByteBuffer
+import org.jetbrains.hexana.mcp.PartialComponentSamples
 import org.jetbrains.hexana.mcp.model.components.ComponentTypeGraphResult
 import org.jetbrains.hexana.mcp.model.components.ComponentTypeGraphStage
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
@@ -10,6 +11,7 @@ import org.jetbrains.hexana.wasm.components.*
 import org.jetbrains.hexana.wasm.sections.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -358,6 +360,21 @@ class ComponentTypeGraphQueryTest {
         val result = WasmComponentBinaryProvider(byteArrayOf(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0).toCommonByteBuffer()).readComponentTypeGraph()
         assertEquals(ComponentTypeGraphStage.NOT_APPLICABLE, result.stage)
         assertEquals(null, result.limits)
+    }
+
+    /** Type imports take part in the type numbering, so an incomplete import list would shift the type indices. */
+    @Test
+    fun `broken import entry fails instead of giving a shorter graph`() {
+        assertFailsWith<WasmParseException> {
+            WasmComponentBinaryProvider(PartialComponentSamples.IMPORTS.toCommonByteBuffer()).readComponentTypeGraph()
+        }
+    }
+
+    @Test
+    fun `broken export entry does not affect the graph`() {
+        val graph = WasmComponentBinaryProvider(PartialComponentSamples.EXPORTS.toCommonByteBuffer()).readComponentTypeGraph()
+        assertEquals(ComponentTypeGraphStage.COMPLETED, graph.stage)
+        assertTrue(graph.items.isEmpty())
     }
 
     private fun assertGraphLinksResolve(graph: ComponentTypeGraphResult) {

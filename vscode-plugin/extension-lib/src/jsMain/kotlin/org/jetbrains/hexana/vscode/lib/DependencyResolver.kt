@@ -3,7 +3,7 @@
 package org.jetbrains.hexana.vscode.lib
 
 import org.jetbrains.hexana.shared.WasmDependencyResolver
-import org.jetbrains.hexana.shared.FileEntry
+import org.jetbrains.hexana.shared.FileEntry as SharedFileEntry
 import org.jetbrains.hexana.shared.FileSystem
 
 /**
@@ -67,8 +67,8 @@ external interface FileEntry {
  * Adapts a JS [FileSystemAccess] to the shared [FileSystem] interface.
  */
 private fun FileSystemAccess.toFileSystem(): FileSystem = object : FileSystem {
-    override fun listEntries(dir: String): List<FileEntry> =
-        listDirectory(dir).map { FileEntry(it.name, it.isDirectory, it.isFile) }
+    override fun listEntries(dir: String): List<SharedFileEntry> =
+        listDirectory(dir).map { SharedFileEntry(it.name, it.isDirectory, it.isFile) }
 
     override fun readFile(path: String): ByteArray? = this@toFileSystem.readFile(path)
 

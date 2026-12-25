@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.promise
 import org.jetbrains.compose.web.renderComposable
 import org.jetbrains.hexana.io.toCommonByteBuffer
+import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.providers.nativeOrGenericBinaryProvider
 import org.jetbrains.hexana.vscode.BinaryEditorContent
 import org.jetbrains.hexana.vscode.Host
@@ -263,6 +264,58 @@ class LargeTableScrollDomTest {
                     "step $step: scrollTop kept moving after being set to $target (rows are ${rowHeight}px): $trace",
                 )
             }
+        }
+    }
+}
+
+/** The "Sections" tab of a component: table and counts side by side where they fit, below each other where not. */
+@OptIn(DelicateCoroutinesApi::class)
+class SectionsTabLayoutDomTest {
+
+    @Test
+    fun tableAndCountsAreReadableInADockedPanel(): Promise<Unit> = GlobalScope.promise {
+        for (sample in listOf(PartialComponentSamples.IMPORTS, PartialComponentSamples.SOUND)) {
+            withSections(sample, onRight = true) { table, card ->
+                val scroller = table.parentElement as HTMLElement
+                val (needed, available) = scroller.scrollWidth to scroller.clientWidth
+                assertTrue(needed <= available, "the ${needed}px table is in ${available}px")
+                for (cell in elements(table, "th, td")) {
+                    assertTrue(cell.scrollWidth <= cell.clientWidth, "'${cell.textContent}' is cut to ${cell.clientWidth}px")
+                }
+                assertTrue(card.rect().top >= table.rect().bottom, "the counts are not below the table")
+                val content = card.closest(".hexana-tab-content") as HTMLElement
+                assertTrue(card.rect().right <= content.rect().right, "the counts are cut off")
+            }
+        }
+    }
+
+    @Test
+    fun countsStayBesideTheTableInAWidePanel(): Promise<Unit> = GlobalScope.promise {
+        withSections(PartialComponentSamples.IMPORTS, onRight = false) { table, card ->
+            assertTrue(card.rect().left >= table.rect().right, "the counts are not beside the table")
+        }
+    }
+
+    private suspend fun withSections(bytes: ByteArray, onRight: Boolean, block: suspend (table: HTMLElement, card: HTMLElement) -> Unit) {
+        val provider = WasmComponentBinaryProvider(bytes.toCommonByteBuffer())
+        withEditor(
+            content = {
+                CompositionLocalProvider(
+                    LocalHost provides LayoutTestHost(),
+                    LocalTabsPanelDock provides TabsPanelDock(onRight) {},
+                ) {
+                    BinaryEditorContent(fileName = "sample.wasm", provider = provider, initialActiveTab = "Sections")
+                }
+            },
+        ) { root ->
+            val card = awaitElement(root, "the counts") {
+                elements(root, "h4").firstOrNull { it.textContent == "Summary" }?.parentElement as? HTMLElement
+            }
+            val table = awaitElement(root, "the sections table") {
+                card.parentElement?.querySelector("table.hexana-panel-table") as? HTMLElement
+            }
+            delay(50)
+            block(table, card)
         }
     }
 }

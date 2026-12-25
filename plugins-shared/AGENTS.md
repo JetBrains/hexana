@@ -11,7 +11,8 @@ The module provides:
 
 - **Component description formatting** (`ComponentDescriptionFormat.kt`) — string representations for component sort indices and extern descriptions.
 - **Wasm type formatting** (`WasmTypeFormat.kt`) — value type names, export/import kind labels, signature resolution and formatting.
-- **Component resolve utilities** (`ComponentResolveUtil.kt`) — WASI CLI run detection, component function export detection, invoke name resolution, component type utilities.
+- **Component resolve utilities** (`ComponentResolveUtil.kt`) — WASI CLI run detection, component function export detection, invoke name resolution, component type utilities, and the one decision whether a view may offer Run for an export.
+- **Component display entries** (`ComponentDisplayEntries.kt`) — the readable imports and exports of a component with an unreadable entry, and the texts that mark such a list as incomplete. For views only; code that answers a question about the whole component uses the strict provider lists.
 - **WAT text generation** (`WatTextGenerator.kt`) — structural WAT-like text output from parsed core Wasm and component-model binaries.
 - **Wasm run utilities** (`WasmRunUtil.kt`) — runtime import detection, component import/export name extraction, binary type detection, version-name splitting.
 - **Wasm dependency resolver** (`WasmDependencyResolver.kt`) — platform-independent filesystem-based component dependency resolution with `WasmFileSystem` abstraction; used by both `idea-plugin` (JVM `java.io.File` adapter) and `vscode-plugin:extension-lib` (Node.js adapter).
