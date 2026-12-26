@@ -63,6 +63,55 @@ class ComponentDisplayEntriesTest {
         assertEquals("0 exports", nestedExportsLabel(provider(PartialComponentSamples.SOUND), 0))
     }
 
+    @Test
+    fun nested_component_nodes_after_broken_import() {
+        assertNestedNodes(
+            PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN,
+            Triple("unnumbered-component:0", "component @0000001c", "number unknown, 0 exports"),
+            Triple("unnumbered-component:1", "component @00000026", "number unknown, 0 exports"),
+        )
+    }
+
+    @Test
+    fun nested_component_nodes_around_broken_alias() {
+        assertNestedNodes(
+            PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS,
+            Triple("component:0", "component 0", "0 exports"),
+            Triple("unnumbered-component:1", "component @0000001d", "number unknown, 0 exports"),
+        )
+    }
+
+    @Test
+    fun nested_component_nodes_of_readable_component() {
+        assertNestedNodes(
+            PartialComponentSamples.COMPONENT_IMPORT_READABLE,
+            Triple("component:1", "component 1", "0 exports"),
+            Triple("component:2", "component 2", "0 exports"),
+        )
+    }
+
+    @Test
+    fun nested_component_node_without_number_and_with_broken_export() {
+        assertNestedNodes(
+            PartialComponentSamples.BROKEN_EXPORTS_AFTER_BROKEN_IMPORT,
+            Triple("unnumbered-component:0", "component @00000012", "number unknown, exports incomplete"),
+        )
+    }
+
+    @Test
+    fun text_above_graph_with_unnumbered_component() {
+        fun text(bytes: ByteArray) = unnumberedComponentsText(nestedComponentNodes(provider(bytes)).map { it.id })
+        val expected = "Some nested components have no known number, so their edges are not shown. See the Problems tab."
+        assertEquals(expected, text(PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN))
+        assertEquals(expected, text(PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS))
+        assertNull(text(PartialComponentSamples.COMPONENT_IMPORT_READABLE))
+        assertNull(unnumberedComponentsText(emptyList()))
+    }
+
+    /** Each of [expected] is the id, label and second line of a nested component. */
+    private fun assertNestedNodes(bytes: ByteArray, vararg expected: Triple<String, String, String>) =
+        assertEquals(expected.toList(), nestedComponentNodes(provider(bytes)).map { Triple(it.id, it.label, it.sublabel) })
+
     private fun provider(bytes: ByteArray) = WasmComponentBinaryProvider(bytes.toCommonByteBuffer())
 
     private fun assertImports(bytes: ByteArray, names: List<String>, complete: Boolean) {

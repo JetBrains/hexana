@@ -33,7 +33,8 @@ import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.shared.decodedComponentExports
 import org.jetbrains.hexana.shared.decodedComponentImports
 import org.jetbrains.hexana.shared.incompleteText
-import org.jetbrains.hexana.shared.nestedExportsLabel
+import org.jetbrains.hexana.shared.nestedComponentNodes
+import org.jetbrains.hexana.shared.unnumberedComponentsText
 import org.jetbrains.hexana.wasm.components.*
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
@@ -53,7 +54,8 @@ private const val DOUBLE_CLICK_INTERVAL_MS = 400L
  * select their bytes in the hex view. [file] is the editor's file, needed to
  * name and parent the nested tabs; without it nested binaries cannot be opened.
  *
- * When a part of the imports or exports cannot be read, a text above the graph says so.
+ * When a part of the imports or exports cannot be read, or a nested component has no known number,
+ * a text above the graph says so.
  */
 @Composable
 internal fun WasmComponentDependencyGraph(
@@ -517,7 +519,10 @@ internal data class GraphEdge(
 internal data class DependencyGraph(
     val nodes: Map<String, GraphNode>,
     val edges: List<GraphEdge>,
-    /** One text for each list, imports or exports, of which the graph shows only the readable part. */
+    /**
+     * One text for each list, imports or exports, of which the graph shows only the readable part,
+     * then one when a nested component has no known number.
+     */
     val notes: List<String> = emptyList(),
 )
 
@@ -735,11 +740,11 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
     }
 
     // Nested components
+    val nestedNodes = nestedComponentNodes(provider)
     provider.nestedComponents.forEachIndexed { i, nested ->
-        // Edges name components by their component index space index, not the list position.
-        val id = "component:${nested.componentIndex}"
-        nodes[id] = GraphNode(
-            id, NodeKind.NESTED_COMPONENT, "component ${nested.componentIndex}", nestedExportsLabel(provider, i),
+        val node = nestedNodes[i]
+        nodes[node.id] = GraphNode(
+            node.id, NodeKind.NESTED_COMPONENT, node.label, node.sublabel,
             navigation = GraphNavigation.NestedBinary(
                 i, isComponent = true, nested.section.contentOffset, nested.section.contentSize,
             ),
@@ -832,7 +837,12 @@ internal fun buildDependencyGraph(provider: WasmComponentBinaryProvider): Depend
         }
     }
 
-    return DependencyGraph(nodes, edges, listOfNotNull(imports.incompleteText("imports"), exports.incompleteText("exports")))
+    val notes = listOfNotNull(
+        imports.incompleteText("imports"),
+        exports.incompleteText("exports"),
+        unnumberedComponentsText(nodes.keys),
+    )
+    return DependencyGraph(nodes, edges, notes)
 }
 
 private fun coreSortLabel(sort: ComponentCoreSort): String = when (sort) {

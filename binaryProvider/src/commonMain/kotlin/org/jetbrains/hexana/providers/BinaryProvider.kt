@@ -1448,6 +1448,10 @@ open class WasmComponentBinaryProvider(private val sharedBytes: CommonByteBuffer
      * aliases, in section order, and definitions that fail to parse, so it can differ from the
      * list position.
      *
+     * When an import or alias before a component cannot be read, its index is only a lower bound:
+     * the unreadable part can hide more components. Views use `nestedComponentNodes` in
+     * `plugins-shared`, which shows no number then; its rule must change together with this count.
+     *
      * The payloads are views over [bytes], not copies: for a memory-mapped file, copying every
      * nested component would put another file's worth of bytes on the heap.
      */
@@ -1506,6 +1510,10 @@ open class WasmComponentBinaryProvider(private val sharedBytes: CommonByteBuffer
 /**
  * A parsed nested component, a view of its own bytes, the section of the outer component it
  * came from, and its index in the outer component's component index space.
+ *
+ * [componentIndex] is only a lower bound when an import or alias before the component cannot be
+ * read. For display use `nestedComponentNodes` in `plugins-shared`, which must change together with
+ * the count in [WasmComponentBinaryProvider.nestedComponents].
  */
 class NestedComponentData(
     val component: WasmComponent,

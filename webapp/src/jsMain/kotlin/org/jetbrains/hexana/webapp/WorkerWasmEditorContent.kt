@@ -16,6 +16,7 @@ import org.jetbrains.hexana.shared.TableTabChildRows
 import org.jetbrains.hexana.shared.TableTabDescriptor
 import org.jetbrains.hexana.shared.entryCountLabel
 import org.jetbrains.hexana.shared.formatSize
+import org.jetbrains.hexana.shared.unnumberedComponentsText
 import org.jetbrains.hexana.providers.StructureRange
 import org.jetbrains.hexana.vscode.BinaryEditorContent
 import org.jetbrains.hexana.vscode.ComponentDependencyGraphEdgeData
@@ -98,7 +99,11 @@ internal fun WorkerWasmEditorContent(
             })
         }
         val graph = presentation.componentGraph
-        val graphNotes = listOfNotNull(presentation.incompleteText("Imports"), presentation.incompleteText("Exports"))
+        val graphNotes = listOfNotNull(
+            presentation.incompleteText("Imports"),
+            presentation.incompleteText("Exports"),
+            unnumberedComponentsText(graph?.nodes.orEmpty().map { it.id }),
+        )
         // A graph without nodes arrives as null; the tab still says why nothing is there.
         if (graph != null || graphNotes.isNotEmpty()) {
             add(PanelTab("Dependencies", padding = false) { selection ->

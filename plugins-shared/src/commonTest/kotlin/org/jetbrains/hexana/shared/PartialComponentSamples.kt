@@ -35,6 +35,16 @@ internal object PartialComponentSamples {
     /** Exports `wasi:cli/run@0.2.0` (readable) and `e` (broken). */
     private const val RUN_AND_BROKEN_EXPORTS = "0b 20 02 " + RUN_EXPORT + "00 01 65 05 00 01 02 40"
 
+    /** Section with one empty nested component. */
+    private const val EMPTY_COMPONENT = "04 08 00 61 73 6d 0d 00 01 00 "
+
+    /** Type section with component type 0, which is empty. */
+    private const val COMPONENT_TYPE = "07 03 01 41 00 "
+
+    /** Two empty nested components, instance 0 = component 1 with the argument `p` = component 1, export `x` = component 1. */
+    private const val TWO_COMPONENTS_AND_USERS =
+        EMPTY_COMPONENT + EMPTY_COMPONENT + "05 08 01 00 01 01 01 70 04 01 " + "0b 07 01 00 01 78 04 01 00"
+
     /** I: imports `a` (readable) and `b` (broken, entry at 26); everything after the import section is readable. */
     val IMPORTS: ByteArray =
         bytes(HEADER + STRING_TYPE + "0a 0c 02 00 01 61 02 01 73 00 01 62 02 40 " + MODULE_COMPONENT_THREE_EXPORTS)
@@ -82,6 +92,28 @@ internal object PartialComponentSamples {
 
     /** Y: the function import `f`, then the exports of [RUN_WITH_BROKEN_EXPORT] (broken entry at 49). */
     val RUN_WITH_IMPORT_AND_BROKEN_EXPORT: ByteArray = bytes(HEADER + FUNCTION_IMPORT + RUN_AND_BROKEN_EXPORTS)
+
+    /**
+     * P: import `a` (broken, entry at 16) and the component import `c` after it, then two nested components with their
+     * bytes at 28 and 38. The file does not tell their numbers, because `a` could be a component too.
+     */
+    val COMPONENT_IMPORT_AFTER_BROKEN: ByteArray =
+        bytes(HEADER + COMPONENT_TYPE + "0a 0b 02 00 01 61 02 40 00 01 63 04 00 " + TWO_COMPONENTS_AND_USERS)
+
+    /** Q: [COMPONENT_IMPORT_AFTER_BROKEN] with a readable import `a`, a value; the nested components are 1 and 2. */
+    val COMPONENT_IMPORT_READABLE: ByteArray =
+        bytes(HEADER + COMPONENT_TYPE + "0a 0c 02 00 01 61 02 01 73 00 01 63 04 00 " + TWO_COMPONENTS_AND_USERS)
+
+    /**
+     * V: nested component 0 (bytes at 10), an alias section with a broken entry at 21, a second nested component (bytes
+     * at 29) without a known number, instance 0 = component 0, instance 1 = component 1.
+     */
+    val BROKEN_ALIAS_BETWEEN_COMPONENTS: ByteArray =
+        bytes(HEADER + EMPTY_COMPONENT + "06 07 02 04 07 04 02 01 00 " + EMPTY_COMPONENT + "05 07 02 00 00 00 00 01 00")
+
+    /** W: the only import is broken (entry at 11); then a nested component (bytes at 18) equal to [EXPORTS]. */
+    val BROKEN_EXPORTS_AFTER_BROKEN_IMPORT: ByteArray =
+        bytes(HEADER + "0a 06 01 00 01 61 02 40 " + "04 19 " + BROKEN_EXPORTS_COMPONENT)
 
     private fun bytes(hex: String): ByteArray =
         hex.trim().split(' ').map { it.toInt(16).toByte() }.toByteArray()

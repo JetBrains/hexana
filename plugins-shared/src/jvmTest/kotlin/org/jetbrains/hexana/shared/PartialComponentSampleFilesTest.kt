@@ -25,6 +25,10 @@ class PartialComponentSampleFilesTest {
             Triple("C", PartialComponentSamples.RUN_READABLE, emptyList()),
             Triple("X", PartialComponentSamples.RUN_WITH_BROKEN_EXPORT, listOf(34)),
             Triple("Y", PartialComponentSamples.RUN_WITH_IMPORT_AND_BROKEN_EXPORT, listOf(49)),
+            Triple("P", PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN, listOf(16)),
+            Triple("Q", PartialComponentSamples.COMPONENT_IMPORT_READABLE, emptyList()),
+            Triple("V", PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS, listOf(21)),
+            Triple("W", PartialComponentSamples.BROKEN_EXPORTS_AFTER_BROKEN_IMPORT, listOf(11)),
         )
         val directory = File("build/partial-components").apply { mkdirs() }
 

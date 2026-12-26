@@ -1,8 +1,10 @@
 package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import org.jetbrains.hexana.wasm.components.WasmAliasSection
 import org.jetbrains.hexana.wasm.components.WasmComponentExport
 import org.jetbrains.hexana.wasm.components.WasmComponentImport
+import org.jetbrains.hexana.wasm.components.WasmComponentImportSection
 
 /**
  * The entries of a list that could be decoded, for display only. A list is not [complete] when at least one of
@@ -48,3 +50,48 @@ fun nestedExportsLabel(provider: WasmComponentBinaryProvider, listIndex: Int): S
     val exports = joinDecoded(nested.component.exportSection.map { with(it) { nested.buffer.scanPartial() } })
     return if (exports.complete) "${exports.entries.size} exports" else "exports incomplete"
 }
+
+/** The start of the id of a nested component without a known number; the position in the list follows. */
+private const val UNNUMBERED_COMPONENT_PREFIX = "unnumbered-component:"
+
+/** What a dependency graph shows for one nested component. */
+class NestedComponentNode(val id: String, val label: String, val sublabel: String)
+
+/**
+ * The graph nodes of [WasmComponentBinaryProvider.nestedComponents], in the same order.
+ *
+ * Component numbers are given in file order, and an import or alias section with an unreadable entry hides an
+ * unknown number of components. So a nested component before the first such section keeps its number, and every
+ * one after it has none: its label is the offset of its bytes.
+ *
+ * Edges name their source as `component:<number>`. The id of a node without a number has another form, so that
+ * no edge can start at it.
+ *
+ * The rule must change together with the count in [WasmComponentBinaryProvider.nestedComponents].
+ */
+fun nestedComponentNodes(provider: WasmComponentBinaryProvider): List<NestedComponentNode> {
+    val firstUnreadable = provider.wasmModule?.sections?.firstOrNull { section ->
+        when (section) {
+            is WasmComponentImportSection -> with(section) { provider.bytes.scanPartial() }.second != null
+            is WasmAliasSection -> with(section) { provider.bytes.scanAliasesPartial() }.second != null
+            else -> false
+        }
+    }
+    return provider.nestedComponents.mapIndexed { i, nested ->
+        val exports = nestedExportsLabel(provider, i)
+        if (firstUnreadable == null || nested.section.sectionOffset < firstUnreadable.sectionOffset) {
+            NestedComponentNode("component:${nested.componentIndex}", "component ${nested.componentIndex}", exports)
+        } else {
+            NestedComponentNode(
+                "$UNNUMBERED_COMPONENT_PREFIX$i",
+                "component @${nested.section.contentOffset.toHexString()}",
+                "number unknown, $exports",
+            )
+        }
+    }
+}
+
+/** The line above a graph with the nodes [nodeIds], or `null` when each nested component among them has a number. */
+fun unnumberedComponentsText(nodeIds: Iterable<String>): String? =
+    if (nodeIds.none { it.startsWith(UNNUMBERED_COMPONENT_PREFIX) }) null
+    else "Some nested components have no known number, so their edges are not shown. See the Problems tab."

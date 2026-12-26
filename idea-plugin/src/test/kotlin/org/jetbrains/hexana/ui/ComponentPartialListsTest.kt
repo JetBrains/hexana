@@ -6,6 +6,9 @@ import org.jetbrains.hexana.io.toCommonByteBuffer
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.shared.TableTabDescriptor
 import org.jetbrains.hexana.shared.WasmComponentTableTabsProvider
+import org.jetbrains.hexana.ui.panel.DependencyGraph
+import org.jetbrains.hexana.ui.panel.GraphEdge
+import org.jetbrains.hexana.ui.panel.GraphNavigation
 import org.jetbrains.hexana.ui.panel.NodeKind
 import org.jetbrains.hexana.ui.panel.buildDependencyGraph
 import org.jetbrains.hexana.ui.panel.enrichComponentTabs
@@ -16,6 +19,7 @@ class ComponentPartialListsTest : BasePlatformTestCase() {
     private val someImports = "Some imports could not be read. See the Problems tab."
     private val noImports = "No imports could be read. See the Problems tab."
     private val someExports = "Some exports could not be read. See the Problems tab."
+    private val noNumber = "Some nested components have no known number, so their edges are not shown. See the Problems tab."
 
     // Tables
 
@@ -82,11 +86,69 @@ class ComponentPartialListsTest : BasePlatformTestCase() {
     }
 
     fun testGraphNotes() {
-        assertEquals(listOf(someImports), buildDependencyGraph(provider(PartialComponentSamples.IMPORTS)).notes)
+        assertEquals(listOf(someImports, noNumber), buildDependencyGraph(provider(PartialComponentSamples.IMPORTS)).notes)
         assertEquals(listOf(someExports), buildDependencyGraph(provider(PartialComponentSamples.EXPORTS)).notes)
         assertEquals(listOf(noImports), buildDependencyGraph(provider(PartialComponentSamples.NO_IMPORT_READABLE)).notes)
         assertEquals(emptyList<String>(), buildDependencyGraph(provider(PartialComponentSamples.NESTED)).notes)
         assertEquals(emptyList<String>(), buildDependencyGraph(provider(PartialComponentSamples.SOUND)).notes)
+    }
+
+    fun testGraphGivesNoNumberAfterBrokenImport() {
+        val graph = buildDependencyGraph(provider(PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN))
+        assertEquals(
+            listOf(
+                Triple("unnumbered-component:0", "component @0000001c", "number unknown, 0 exports"),
+                Triple("unnumbered-component:1", "component @00000026", "number unknown, 0 exports"),
+            ),
+            graph.nestedComponents().map { Triple(it.id, it.label, it.sublabel) },
+        )
+        assertEquals(
+            listOf(
+                GraphNavigation.NestedBinary(0, isComponent = true, contentOffset = 28, contentSize = 8),
+                GraphNavigation.NestedBinary(1, isComponent = true, contentOffset = 38, contentSize = 8),
+            ),
+            graph.nestedComponents().map { it.navigation },
+        )
+        assertEquals("instantiates component 1", graph.nodes.getValue("instance:0").sublabel)
+        assertEquals(emptyList<GraphEdge>(), graph.drawnEdges())
+    }
+
+    fun testGraphKeepsNumberBeforeBrokenAlias() {
+        val graph = buildDependencyGraph(provider(PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS))
+        assertEquals(
+            listOf(
+                Triple("component:0", "component 0", "0 exports"),
+                Triple("unnumbered-component:1", "component @0000001d", "number unknown, 0 exports"),
+            ),
+            graph.nestedComponents().map { Triple(it.id, it.label, it.sublabel) },
+        )
+        assertEquals(listOf(GraphEdge("component:0", "instance:0")), graph.drawnEdges())
+    }
+
+    fun testGraphOfReadableComponentKeepsNumbersAndEdges() {
+        val graph = buildDependencyGraph(provider(PartialComponentSamples.COMPONENT_IMPORT_READABLE))
+        assertEquals(
+            listOf(
+                Triple("component:1", "component 1", "0 exports"),
+                Triple("component:2", "component 2", "0 exports"),
+            ),
+            graph.nestedComponents().map { Triple(it.id, it.label, it.sublabel) },
+        )
+        assertEquals(
+            listOf(
+                GraphEdge("component:1", "instance:0"),
+                GraphEdge("component:1", "instance:0", "p"),
+                GraphEdge("component:1", "export:0"),
+            ),
+            graph.drawnEdges(),
+        )
+    }
+
+    fun testGraphNotesOfUnnumberedComponents() {
+        fun notes(bytes: ByteArray) = buildDependencyGraph(provider(bytes)).notes
+        assertEquals(listOf(noImports, noNumber), notes(PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN))
+        assertEquals(listOf(noNumber), notes(PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS))
+        assertEquals(emptyList<String>(), notes(PartialComponentSamples.COMPONENT_IMPORT_READABLE))
     }
 
     // Structure view
@@ -150,6 +212,11 @@ class ComponentPartialListsTest : BasePlatformTestCase() {
         assertEquals(imports, nodes.filter { it.kind == NodeKind.IMPORT }.map { it.label })
         assertEquals(exports, nodes.filter { it.kind == NodeKind.EXPORT }.map { it.label })
     }
+
+    private fun DependencyGraph.nestedComponents() = nodes.values.filter { it.kind == NodeKind.NESTED_COMPONENT }
+
+    /** The layout skips an edge when one of its nodes does not exist. */
+    private fun DependencyGraph.drawnEdges() = edges.filter { it.fromId in nodes && it.toId in nodes }
 
     private fun folder(bytes: ByteArray, kind: String): List<HexanaStructureElement> =
         buildWasmComponentElements(provider(bytes), editor = null)

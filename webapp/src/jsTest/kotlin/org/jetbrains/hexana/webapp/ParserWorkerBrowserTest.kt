@@ -447,6 +447,46 @@ class ParserWorkerBrowserTest {
         }
 
     @Test
+    fun realWorkerGivesNoNumberAfterBrokenImport(): Promise<Unit> =
+        assertPartialComponent("P", PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN) { presentation ->
+            assertNestedNodes(
+                presentation,
+                listOf("unnumbered-component:0", "component @0000001c", "number unknown, 0 exports", 28, 8),
+                listOf("unnumbered-component:1", "component @00000026", "number unknown, 0 exports", 38, 8),
+            )
+            assertEquals(emptyList(), graphEdges(presentation))
+        }
+
+    @Test
+    fun realWorkerKeepsNumberBeforeBrokenAlias(): Promise<Unit> =
+        assertPartialComponent("V", PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS) { presentation ->
+            assertNestedNodes(
+                presentation,
+                listOf("component:0", "component 0", "0 exports", 10, 8),
+                listOf("unnumbered-component:1", "component @0000001d", "number unknown, 0 exports", 29, 8),
+            )
+            assertEquals(listOf(Triple("component:0", "instance:0", null)), graphEdges(presentation))
+        }
+
+    @Test
+    fun realWorkerKeepsNumbersOfReadableComponent(): Promise<Unit> =
+        assertPartialComponent("Q", PartialComponentSamples.COMPONENT_IMPORT_READABLE) { presentation ->
+            assertNestedNodes(
+                presentation,
+                listOf("component:1", "component 1", "0 exports", 29, 8),
+                listOf("component:2", "component 2", "0 exports", 39, 8),
+            )
+            assertEquals(
+                listOf(
+                    Triple("component:1", "instance:0", null),
+                    Triple("component:1", "instance:0", "p"),
+                    Triple("component:1", "export:0", null),
+                ),
+                graphEdges(presentation),
+            )
+        }
+
+    @Test
     fun realWorkerParsesNativeElfFixtureWithExactWorkerDerivedLabelAndTables(): Promise<Unit> =
         assertFixtureWorkerPresentation("sample.elf", "ELF") { presentation ->
             assertEquals("elf", presentation.format)
@@ -814,6 +854,15 @@ private fun problemRecords(presentation: ParserWorkerPresentation): List<ParserW
 
 private fun entryLabels(presentation: ParserWorkerPresentation): List<String> =
     presentation.componentGraph?.nodes.orEmpty().filter { it.kind == "import" || it.kind == "export" }.map { it.label }
+
+/** Each of [expected] is the id, label, second line, offset and size of a nested component. */
+private fun assertNestedNodes(presentation: ParserWorkerPresentation, vararg expected: List<Any?>) {
+    val nodes = presentation.componentGraph?.nodes.orEmpty().filter { it.kind == "nested_component" }
+    assertEquals(expected.toList(), nodes.map { listOf(it.id, it.label, it.sublabel, it.offset, it.size) })
+}
+
+private fun graphEdges(presentation: ParserWorkerPresentation): List<Triple<String, String, String?>> =
+    presentation.componentGraph?.edges.orEmpty().map { Triple(it.fromId, it.toId, it.label) }
 
 private fun assertFixtureWorkerPresentation(
     fixtureName: String,
