@@ -34,8 +34,9 @@ import org.jetbrains.hexana.shared.remote.TableWire
 /** The toolbar badge of a document served by the language server (its tooltip is the UX copy). */
 private val LANGUAGE_SERVER_BADGE = ToolbarModeBadge(
     text = "Language server",
-    tooltip = "Parsed by the Hexana language server from a memory-mapped file (preview). This view shows the hex view " +
-        "and tables only. Turn off \"Hexana: Language Server Enabled\" for WAT, disassembly, summary, scripts and diffs.",
+    tooltip = "Parsed by the Hexana language server (preview). Read-only: hex view and plain tables only, without WAT, " +
+        "disassembly, DWARF, Run, Debug or scripts. For the full viewer, turn off hexana.languageServer.enabled and " +
+        "reopen the file.",
 )
 
 private const val READ_ONLY_NOTICE = "Read-only: files opened through the Hexana language server cannot be edited yet."
