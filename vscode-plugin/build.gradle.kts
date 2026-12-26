@@ -50,6 +50,20 @@ val syncWasmFeatures = tasks.register<Sync>("syncWasmFeatures") {
     into(layout.projectDirectory.dir("wasm-features"))
 }
 
+// --- Hexana language server --------------------------------------------------
+// The opt-in language server (`hexana.languageServer.enabled`) runs from the jars of
+// `:language-server:installDist`, copied into `server/lib/`. The extension starts it with
+// `java -cp server/lib/* org.jetbrains.hexana.lsp.MainKt --stdio` and the user's Java 22 or later.
+
+val syncLanguageServer = tasks.register<Sync>("syncLanguageServer") {
+    group = "distribution"
+    description = "Copies the language server jars into server/lib/ for VSIX packaging."
+
+    dependsOn(":language-server:installDist")
+    from(project(":language-server").layout.buildDirectory.dir("install/hexana-language-server/lib"))
+    into(layout.projectDirectory.dir("server/lib"))
+}
+
 tasks.register("assembleExtensionAssets") {
     group = "distribution"
     description = "Builds all generated assets required before packaging the VS Code extension."
@@ -60,6 +74,7 @@ tasks.register("assembleExtensionAssets") {
         syncGraalvmRunner,
         syncScriptExamples,
         syncWasmFeatures,
+        syncLanguageServer,
         // The curated and raw .d.ts references the dialog links to. Generated from
         // :mcp:scripting rather than :idea-plugin so that packaging the extension
         // stays on a plain JVM toolchain and never builds the IntelliJ platform.
@@ -69,8 +84,9 @@ tasks.register("assembleExtensionAssets") {
 
 // --- Third-party notices -----------------------------------------------------
 // THIRD-PARTY-NOTICES.md at the extension root is packaged into the VSIX by vsce. It covers the Kotlin/JS libraries
-// and npm packages bundled into extension-lib.js and webview.js, the extension host's production npm dependencies
-// (read from node_modules, so run `npm install` first), and the embedded Wasm printer's Rust crates.
+// and npm packages bundled into extension-lib.js and webview.js, the language server's JVM runtime classpath
+// (`server/lib`), the extension host's production npm dependencies (read from node_modules, so run `npm install`
+// first), and the embedded Wasm printer's Rust crates.
 // build-release-package.sh generates it and runs scripts/verify-vsix-notices.js on the finished VSIX.
 
 apply(from = rootProject.file("gradle/third-party-notices.gradle.kts"))
@@ -90,7 +106,7 @@ registerThirdPartyNotices(
         "description" to "Generates THIRD-PARTY-NOTICES.md for the VSIX (requires npm install in vscode-plugin).",
         "mavenClasspaths" to listOf(":vscode-plugin:extension-lib", ":vscode-plugin:webview").map { projectPath ->
             providers.provider { project(projectPath).configurations.getByName("jsRuntimeClasspath") }
-        },
+        } + providers.provider { project(":language-server").configurations.getByName("runtimeClasspath") },
         "npmNodeModules" to rootProject.layout.buildDirectory.dir("js/node_modules"),
         "npmPackageJsons" to listOf("hexana-vscode-plugin-extension-lib", "hexana-vscode-plugin-webview").map { packageName ->
             rootProject.layout.buildDirectory.file("js/packages/$packageName/package.json").map { it.asFile }
