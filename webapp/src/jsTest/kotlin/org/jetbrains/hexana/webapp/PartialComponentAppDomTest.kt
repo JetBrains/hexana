@@ -29,6 +29,8 @@ import kotlin.test.assertTrue
 private const val NESTED_LABEL = "exports incomplete"
 private const val SOME_IMPORTS = "Some imports could not be read. See the Problems tab."
 private const val SOME_EXPORTS = "Some exports could not be read. See the Problems tab."
+private const val NO_IMPORTS = "No imports could be read. See the Problems tab."
+private const val NO_NUMBER = "Some nested components have no known number, so their edges are not shown. See the Problems tab."
 
 /** WCAG AA for normal text. */
 private const val TEXT_CONTRAST = 4.5
@@ -83,6 +85,36 @@ class PartialComponentAppDomTest {
             assertReadable(await(root, "the text above the imports") { shown(root, SOME_IMPORTS) })
             openTab(root, "Dependencies")
             assertReadable(await(root, "the text above the graph") { shown(root, SOME_IMPORTS) })
+        }
+    }
+
+    @Test
+    fun linesAboveTheGraphAfterBrokenImport(): Promise<Unit> = GlobalScope.promise {
+        withApp(PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN) { root, _ ->
+            openTab(root, "Dependencies")
+            assertReadable(await(root, "the line about the numbers") { shown(root, NO_NUMBER) })
+            val text = root.textContent.orEmpty()
+            assertTrue(NO_IMPORTS in text, "the line about the imports is missing")
+            assertTrue(text.indexOf(NO_IMPORTS) < text.indexOf(NO_NUMBER), "the line about the numbers is not the last one")
+        }
+    }
+
+    @Test
+    fun lineAboveTheGraphAfterBrokenAlias(): Promise<Unit> = GlobalScope.promise {
+        withApp(PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS) { root, _ ->
+            openTab(root, "Dependencies")
+            await(root, "the line about the numbers") { shown(root, NO_NUMBER) }
+            val text = root.textContent.orEmpty()
+            assertTrue("No imports could be read" !in text && "Some imports could not be read" !in text, "all imports are readable")
+        }
+    }
+
+    @Test
+    fun noLineAboveTheGraphOfReadableComponent(): Promise<Unit> = GlobalScope.promise {
+        withApp(PartialComponentSamples.COMPONENT_IMPORT_READABLE) { root, drawn ->
+            openTab(root, "Dependencies")
+            await(root, "the drawn graph") { drawn.lastOrNull { it.text == "component 1" && it.canvas.isConnected } }
+            assertTrue("See the Problems tab." !in root.textContent.orEmpty())
         }
     }
 

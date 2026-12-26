@@ -21,6 +21,7 @@ import kotlin.test.assertTrue
 private const val SOME_IMPORTS = "Some imports could not be read. See the Problems tab."
 private const val NO_IMPORTS = "No imports could be read. See the Problems tab."
 private const val SOME_EXPORTS = "Some exports could not be read. See the Problems tab."
+private const val NO_NUMBER = "Some nested components have no known number, so their edges are not shown. See the Problems tab."
 
 /** What VS Code shows of a component whose import or export section has an entry that cannot be decoded. */
 class ComponentPartialListsTest {
@@ -92,11 +93,82 @@ class ComponentPartialListsTest {
 
     @Test
     fun graphNotes() {
-        assertEquals(listOf(SOME_IMPORTS), buildDependencyGraph(provider(PartialComponentSamples.IMPORTS)).notes)
+        assertEquals(listOf(SOME_IMPORTS, NO_NUMBER), buildDependencyGraph(provider(PartialComponentSamples.IMPORTS)).notes)
         assertEquals(listOf(SOME_EXPORTS), buildDependencyGraph(provider(PartialComponentSamples.EXPORTS)).notes)
         assertEquals(listOf(NO_IMPORTS), buildDependencyGraph(provider(PartialComponentSamples.NO_IMPORT_READABLE)).notes)
         assertEquals(emptyList(), buildDependencyGraph(provider(PartialComponentSamples.NESTED)).notes)
         assertEquals(emptyList(), buildDependencyGraph(provider(PartialComponentSamples.SOUND)).notes)
+    }
+
+    @Test
+    fun graphGivesNoNumberAfterBrokenImport() {
+        val graph = buildDependencyGraph(provider(PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN))
+        assertEquals(
+            listOf(
+                Triple("unnumbered-component:0", "component @0000001c", "number unknown, 0 exports"),
+                Triple("unnumbered-component:1", "component @00000026", "number unknown, 0 exports"),
+            ),
+            graph.nestedComponents().map { Triple(it.id, it.label, it.sublabel) },
+        )
+        assertEquals(
+            listOf<ComponentGraphNavigation?>(
+                ComponentGraphNavigation.NestedBinary(0, isComponent = true, contentOffset = 28, contentSize = 8),
+                ComponentGraphNavigation.NestedBinary(1, isComponent = true, contentOffset = 38, contentSize = 8),
+            ),
+            graph.nestedComponents().map { it.navigation },
+        )
+        assertEquals("instantiates component 1", graph.nodes.getValue("instance:0").sublabel)
+        assertEquals(emptyList(), graph.drawnEdges())
+    }
+
+    @Test
+    fun graphKeepsNumberBeforeBrokenAlias() {
+        val graph = buildDependencyGraph(provider(PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS))
+        assertEquals(
+            listOf(
+                Triple("component:0", "component 0", "0 exports"),
+                Triple("unnumbered-component:1", "component @0000001d", "number unknown, 0 exports"),
+            ),
+            graph.nestedComponents().map { Triple(it.id, it.label, it.sublabel) },
+        )
+        assertEquals(listOf(GraphEdge("component:0", "instance:0")), graph.drawnEdges())
+    }
+
+    @Test
+    fun graphOfReadableComponentKeepsNumbersAndEdges() {
+        val graph = buildDependencyGraph(provider(PartialComponentSamples.COMPONENT_IMPORT_READABLE))
+        assertEquals(
+            listOf(
+                Triple("component:1", "component 1", "0 exports"),
+                Triple("component:2", "component 2", "0 exports"),
+            ),
+            graph.nestedComponents().map { Triple(it.id, it.label, it.sublabel) },
+        )
+        assertEquals(
+            listOf(
+                GraphEdge("component:1", "instance:0"),
+                GraphEdge("component:1", "instance:0", "p"),
+                GraphEdge("component:1", "export:0"),
+            ),
+            graph.drawnEdges(),
+        )
+    }
+
+    @Test
+    fun graphNotesOfUnnumberedComponents() {
+        fun notes(bytes: ByteArray) = buildDependencyGraph(provider(bytes)).notes
+        assertEquals(listOf(NO_IMPORTS, NO_NUMBER), notes(PartialComponentSamples.COMPONENT_IMPORT_AFTER_BROKEN))
+        assertEquals(listOf(NO_NUMBER), notes(PartialComponentSamples.BROKEN_ALIAS_BETWEEN_COMPONENTS))
+        assertEquals(emptyList(), notes(PartialComponentSamples.COMPONENT_IMPORT_READABLE))
+    }
+
+    /** The parser worker of the web app sends ids, not click targets; the page derives the target from the id. */
+    @Test
+    fun unnumberedNestedComponentOpensFromWorkerData() {
+        assertEquals(
+            ComponentGraphNavigation.NestedBinary(1, isComponent = true, contentOffset = 38, contentSize = 8),
+            navigationFor(NodeKind.NESTED_COMPONENT, "unnumbered-component:1", 38, 8),
+        )
     }
 
     /** The legend lies over the graph, so the text must not share an element with it. */
@@ -194,6 +266,11 @@ class ComponentPartialListsTest {
         assertEquals(imports, nodes.filter { it.kind == NodeKind.IMPORT }.map { it.label })
         assertEquals(exports, nodes.filter { it.kind == NodeKind.EXPORT }.map { it.label })
     }
+
+    private fun DependencyGraph.nestedComponents() = nodes.values.filter { it.kind == NodeKind.NESTED_COMPONENT }
+
+    /** The layout skips an edge when one of its nodes does not exist. */
+    private fun DependencyGraph.drawnEdges() = edges.filter { it.fromId in nodes && it.toId in nodes }
 
     private fun renderedSummary(bytes: ByteArray, assertion: (List<String>) -> Unit): Promise<Unit> =
         rendered({ SummaryTabContent(provider(bytes), HexSelectionState()) }) { root ->

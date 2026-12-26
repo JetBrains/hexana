@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A 32-bit table or memory limit of 2^31 or more (such as an imported table with maximum `0xffffffff`) is shown unsigned in the "WAT (virtualized)" tab instead of as a negative number.
 - The "Debug Info" tab shows source lines of ELF and Mach-O files whose DWARF 5 line tables keep file names in `.debug_str`.
 - A component with an import or export that cannot be read now opens. Its tables leave out only that entry and the ones after it in the same section, and say so; the Problems tab names the offset.
+- In the "Dependencies" graph, nested components after an import or alias that cannot be read could have a wrong number and wrong edges. They now have no number and no edges, and a line above the graph says so.
 
 ## [0.1.1] - 2026-08-28
 
