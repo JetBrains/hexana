@@ -476,7 +476,7 @@
             "experimental",
             "preview"
           ],
-          "markdownDescription": "Parse local files in the Hexana language server (requires Java 22 or later) instead of in the editor. The server memory-maps the file, so files larger than 2 GB open without loading them. In this mode the editor shows the hex view and tables only, and is read-only. Applies to files opened after the change. On Windows the file is locked while you interact with it and is released after 5 seconds of inactivity, so a rebuild that replaces it can fail in between."
+          "markdownDescription": "Parse local files in the Hexana language server (requires Java 22 or later) instead of in the editor. The server memory-maps the file, so files larger than 2 GB open without loading them.\n\nIn this mode the editor is read-only and shows only the hex view and plain tables. Some tabs, such as WAT, IL Disassembly, Smali, DWARF, Dependencies, SBOM and Compatibility, are missing, and so are Run, Debug and scripts. Table rows do not expand, nested modules and archive entries do not open, and a table shows at most 50,000 rows. Parser choices from `.hexana/file_associations.json`, companion PDB files and symbol maps, and SSL key logs are not used.\n\nApplies to files opened after the change. On Windows the file is locked while you interact with it and is released after 5 seconds of inactivity, so a rebuild that replaces it can fail in between."
         },
         "hexana.languageServer.javaHome": {
           "type": "string",

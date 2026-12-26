@@ -53,9 +53,16 @@ describe('language server settings and command contribution', function () {
         // `include`, not `equal`: the Windows lock sentence (next test) is appended; its exact copy is not pinned.
         expect(setting.markdownDescription).to.include(
             'Parse local files in the Hexana language server (requires Java 22 or later) instead of in the editor. ' +
-            'The server memory-maps the file, so files larger than 2 GB open without loading them. In this mode ' +
-            'the editor shows the hex view and tables only, and is read-only. Applies to files opened after the change.',
+            'The server memory-maps the file, so files larger than 2 GB open without loading them.',
         );
+        // The limits of the mode, by their facts; the rest of the copy is free to change.
+        for (const fact of [
+            'read-only', 'WAT', 'Run, Debug and scripts', 'do not expand', '50,000 rows', 'file_associations.json',
+            'SSL key logs', 'Applies to files opened after the change.', 'DWARF', 'Compatibility',
+            'nested modules and archive entries', 'companion PDB files', 'symbol maps',
+        ]) {
+            expect(setting.markdownDescription).to.include(fact);
+        }
     });
 
     it('says that on Windows the file is locked while the user interacts with it', function () {
