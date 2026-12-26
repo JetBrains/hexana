@@ -3,6 +3,7 @@ package org.jetbrains.hexana.nativebin
 import org.jetbrains.hexana.shared.FileEntry
 import org.jetbrains.hexana.shared.FileSystem
 import java.io.File
+import java.io.IOException
 
 /** `java.io.File`-based adapter for the shared [FileSystem] interface. */
 internal val JVM_FILE_SYSTEM = object : FileSystem {
@@ -13,7 +14,13 @@ internal val JVM_FILE_SYSTEM = object : FileSystem {
 
     override fun readFile(path: String): ByteArray? {
         val file = File(path)
-        return if (file.exists()) file.readBytes() else null
+        // Above 2 GB, readBytes throws an Error.
+        if (!file.isFile || file.length() > Int.MAX_VALUE) return null
+        return try {
+            file.readBytes()
+        } catch (_: IOException) {
+            null
+        }
     }
 
     override fun fileExists(path: String): Boolean = File(path).exists()

@@ -1,5 +1,8 @@
 package org.jetbrains.hexana.shared
 
+import org.jetbrains.hexana.io.toCommonByteBuffer
+import org.jetbrains.hexana.providers.BinaryProviderType
+
 /**
  * Platform-independent filesystem abstraction used by [WasmDependencyResolver]
  * to scan directories and read files.
@@ -62,8 +65,29 @@ private const val MAX_SCAN_DEPTH = 8
 private const val MAX_SCAN_ENTRIES = 20_000
 
 /**
+ * Result of a search for the components that provide the imports of another one.
+ *
+ * @property resolved import name to file path
+ * @property openImports imports without a provider, direct and transitive; runtime imports (`wasi:`) are never listed
+ * @property skippedFiles files that could have been a provider but could not be read completely; empty when
+ *   [openImports] is empty
+ */
+class DependencySearch(
+    val resolved: Map<String, String>,
+    val openImports: List<String>,
+    val skippedFiles: List<String>,
+)
+
+/** On Windows the IDE names files with `/`, while directory listings give `\`. */
+internal fun withForwardSlashes(path: String): String = path.replace('\\', '/')
+
+private fun baseName(name: String): String = splitNameAndVersion(name).first
+
+/**
  * Resolves Wasm component dependencies by scanning the filesystem for
  * `.wasm` files whose component exports match the requested import names.
+ * Only a component that was read completely can be a provider; any other
+ * component file is skipped, and the scan goes on.
  *
  * This is the platform-independent core shared by the IntelliJ plugin
  * (which adds an IDE-index pre-pass) and the VS Code extension.
@@ -115,7 +139,7 @@ object WasmDependencyResolver {
     }
 
     /**
-     * Resolves component dependencies via filesystem scan, including
+     * Resolves component dependencies via one filesystem scan, without
      * transitive dependencies.
      *
      * @param importNames the import names that need resolution
@@ -123,29 +147,53 @@ object WasmDependencyResolver {
      * @param excludePath the path of the main component (excluded from matching, and never read);
      *   `/` and `\` count as the same separator
      * @param fs filesystem access
-     * @return map of import name → resolved file path
      */
     fun resolveViaFilesystem(
         importNames: List<String>,
         scanRoots: List<String>,
         excludePath: String?,
         fs: FileSystem,
-    ): Map<String, String> {
-        val needed = importNames.associateBy { splitNameAndVersion(it).first }
+    ): DependencySearch {
+        val needed = importNames.associateBy(::baseName)
         val resolved = mutableMapOf<String, String>()
+        val skipped = mutableListOf<String>()
         val visited = mutableSetOf<String>()
         val excluded = excludePath?.let(::withForwardSlashes)
 
         val budget = ScanBudget()
         for (root in scanRoots) {
             if (resolved.size == needed.size || budget.exhausted) break
-            scanDirectory(root, needed, resolved, visited, excluded, fs, depth = 0, budget = budget)
+            scanDirectory(root, needed, resolved, skipped, visited, excluded, fs, depth = 0, budget = budget)
         }
-        return resolved
+        return dependencySearch(resolved, importNames, skipped)
     }
 
-    /** On Windows the IDE names files with `/`, while directory listings give `\`. */
-    private fun withForwardSlashes(path: String): String = path.replace('\\', '/')
+    /** The result for [resolved] when the imports [wanted] were searched for and the scan skipped [skipped]. */
+    private fun dependencySearch(resolved: Map<String, String>, wanted: Collection<String>, skipped: List<String>): DependencySearch {
+        val open = withoutProvider(wanted, resolved.keys.map(::baseName).toSet())
+        return DependencySearch(resolved, open, if (open.isEmpty()) emptyList() else skipped.distinctBy(::withForwardSlashes))
+    }
+
+    private fun withoutProvider(names: Collection<String>, providedBaseNames: Set<String>): List<String> =
+        names.filter { !isRuntimeImport(it) && baseName(it) !in providedBaseNames }.distinct()
+
+    /**
+     * Returns the imports that have no provider in [known] (import name to file path): of [names], and of the known
+     * components themselves. A known file covers its name when it is a core module or a component that was read
+     * completely; any other file covers nothing. Versions are not compared, and runtime imports are never open.
+     */
+    fun openImports(names: List<String>, known: Map<String, String>, readFile: (path: String) -> ByteArray?): List<String> {
+        val provided = mutableSetOf<String>()
+        val wanted = names.toMutableList()
+        for ((name, path) in known) {
+            val bytes = readFile(path) ?: continue
+            if (detectBinaryType(bytes) != BinaryProviderType.Wasm) {
+                wanted += (readCompleteComponentNames(bytes.toCommonByteBuffer()) ?: continue).imports
+            }
+            provided += baseName(name)
+        }
+        return withoutProvider(wanted, provided)
+    }
 
     /** Mutable entry counter shared across a scan's roots; caps total work. */
     private class ScanBudget(var remaining: Int = MAX_SCAN_ENTRIES) {
@@ -153,46 +201,63 @@ object WasmDependencyResolver {
     }
 
     /**
-     * Transitively resolves component dependencies. For each resolved file
-     * that is itself a component, its imports are resolved too. Already
-     * visited files are skipped to avoid cycles.
+     * Transitively resolves component dependencies, starting from the result
+     * of the [direct] search. For each resolved file that is itself a
+     * component, its imports are resolved too. Already visited files are
+     * skipped to avoid cycles.
+     *
+     * A provider that can no longer be read completely is taken out of the
+     * result: it counts as skipped, and the imports it was chosen for are open.
      */
     fun resolveTransitiveDependencies(
-        directDeps: Map<String, String>,
+        direct: DependencySearch,
         scanRoots: List<String>,
         excludePath: String?,
         fs: FileSystem,
-    ): Map<String, String> {
-        val allResolved = LinkedHashMap(directDeps)
+    ): DependencySearch {
+        val allResolved = LinkedHashMap(direct.resolved)
+        val open = direct.openImports.toMutableSet()
+        val skipped = direct.skippedFiles.toMutableList()
         val visitedPaths = mutableSetOf<String>()
         excludePath?.let { visitedPaths.add(it) }
 
-        val queue = ArrayDeque(directDeps.values.distinct())
+        val queue = ArrayDeque(direct.resolved.values.distinct())
 
         while (queue.isNotEmpty()) {
             val depPath = queue.removeFirst()
             if (!visitedPaths.add(depPath)) continue
 
-            val depBytes = fs.readFile(depPath) ?: continue
-            if (detectBinaryType(depBytes) != org.jetbrains.hexana.providers.BinaryProviderType.WasmComponent) continue
+            val depBytes = fs.readFile(depPath)
+            if (depBytes != null && detectBinaryType(depBytes) == BinaryProviderType.Wasm) continue
 
-            val depExports = componentExportNames(depBytes)
-            if (depExports.isEmpty()) continue
+            val depNames = depBytes?.let { readCompleteComponentNames(it.toCommonByteBuffer()) }
+            if (depNames == null) {
+                val chosenFor = allResolved.filterValues { it == depPath }.keys
+                open += chosenFor
+                allResolved -= chosenFor
+                skipped += depPath
+                continue
+            }
 
-            val depImports = componentImportNames(depBytes)
-            val transImports = depImports.filter { it !in allResolved && !isRuntimeImport(it) }
+            val transImports = mutableListOf<String>()
+            for (name in depNames.imports) {
+                // An import that is open already was searched for in the same folders.
+                if (name in allResolved || name in open || isRuntimeImport(name)) continue
+                val sameNameProvider = allResolved.entries.firstOrNull { baseName(it.key) == baseName(name) }?.value
+                if (sameNameProvider != null) allResolved[name] = sameNameProvider else transImports += name
+            }
             if (transImports.isEmpty()) continue
 
-            val transResolved = resolveViaFilesystem(transImports, scanRoots, excludePath, fs)
-            for ((name, filePath) in transResolved) {
-                if (name !in allResolved) {
-                    allResolved[name] = filePath
-                    queue.add(filePath)
-                }
+            val transitive = resolveViaFilesystem(transImports, scanRoots, excludePath, fs)
+            for ((name, filePath) in transitive.resolved) {
+                allResolved[name] = filePath
+                queue.add(filePath)
             }
+            open += transitive.openImports
+            skipped += transitive.skippedFiles
         }
 
-        return allResolved
+        return dependencySearch(allResolved, open, skipped)
     }
 
     /**
@@ -204,9 +269,9 @@ object WasmDependencyResolver {
         scanRoots: List<String>,
         excludePath: String?,
         fs: FileSystem,
-    ): Map<String, String> {
-        val directDeps = resolveViaFilesystem(importNames, scanRoots, excludePath, fs)
-        return resolveTransitiveDependencies(directDeps, scanRoots, excludePath, fs)
+    ): DependencySearch {
+        val direct = resolveViaFilesystem(importNames, scanRoots, excludePath, fs)
+        return resolveTransitiveDependencies(direct, scanRoots, excludePath, fs)
     }
 
     /** [excluded] is the path of the main component [withForwardSlashes]. */
@@ -214,6 +279,7 @@ object WasmDependencyResolver {
         dir: String,
         needed: Map<String, String>,
         resolved: MutableMap<String, String>,
+        skipped: MutableList<String>,
         visited: MutableSet<String>,
         excluded: String?,
         fs: FileSystem,
@@ -234,10 +300,10 @@ object WasmDependencyResolver {
                 // Never descend into build-output / VCS trees: they hold no
                 // publishable dependencies but can be enormous (see SCAN_SKIP_DIRS).
                 if (entry.name in SCAN_SKIP_DIRS) continue
-                scanDirectory(fullPath, needed, resolved, visited, excluded, fs, depth + 1, budget)
+                scanDirectory(fullPath, needed, resolved, skipped, visited, excluded, fs, depth + 1, budget)
             } else if (entry.isFile && entry.name.endsWith(".wasm")) {
                 if (withForwardSlashes(fullPath) == excluded) continue
-                matchComponentExports(fullPath, needed, resolved, fs)
+                matchComponentExports(fullPath, needed, resolved, skipped, fs)
             }
         }
     }
@@ -246,15 +312,19 @@ object WasmDependencyResolver {
         filePath: String,
         needed: Map<String, String>,
         resolved: MutableMap<String, String>,
+        skipped: MutableList<String>,
         fs: FileSystem,
     ) {
-        val bytes = fs.readFile(filePath) ?: return
-        if (detectBinaryType(bytes) != org.jetbrains.hexana.providers.BinaryProviderType.WasmComponent) return
+        val bytes = fs.readFile(filePath)
+        if (bytes != null && detectBinaryType(bytes) != BinaryProviderType.WasmComponent) return
 
-        val exportNames = componentExportNames(bytes)
-        for (exportName in exportNames) {
-            val baseExportName = splitNameAndVersion(exportName).first
-            val originalImport = needed[baseExportName] ?: continue
+        val names = bytes?.let { readCompleteComponentNames(it.toCommonByteBuffer()) }
+        if (names == null) {
+            skipped += filePath
+            return
+        }
+        for (exportName in names.exports) {
+            val originalImport = needed[baseName(exportName)] ?: continue
             if (originalImport !in resolved) {
                 resolved[originalImport] = filePath
             }

@@ -59,7 +59,7 @@ data class ComposeResult(
     val wasmPath: String,
     /** `true` when composition succeeded and [wasmPath] points to the composed output. */
     val composed: Boolean,
-    /** Error message when [composed] is `false`, or `null` on success. */
+    /** Why composition failed, or `null` when it did not. [WasmComponentComposer.compose] gives a complete sentence for the user. */
     val error: String? = null,
 )
 
@@ -89,6 +89,9 @@ object WasmComponentComposer {
     /** Maximum number of iterative compose passes to prevent infinite loops. */
     private const val MAX_COMPOSE_PASSES = 10
 
+    /** Longest reason of a tool that is shown to the user. */
+    private const val MAX_REASON_LENGTH = 200
+
     /**
      * Composes the given component dependencies into the main Wasm file.
      *
@@ -110,6 +113,8 @@ object WasmComponentComposer {
     ): ComposeResult {
         if (componentDeps.isEmpty()) return ComposeResult(mainWasmPath, composed = false)
 
+        val failures = mutableListOf<String>()
+
         // Try wasm-tools compose first (more commonly available)
         val wasmToolsPath = toolResolver.resolveToolPath("wasm-tools")
         if (wasmToolsPath != null) {
@@ -117,6 +122,7 @@ object WasmComponentComposer {
                 composeWithWasmTools(wasmToolsPath, input, deps, output, processRunner, toolResolver)
             }
             if (result.composed) return result
+            failures += "with wasm-tools: ${reasonLine(result.error)}"
         }
 
         // Fall back to wac plug
@@ -126,18 +132,44 @@ object WasmComponentComposer {
                 composeWithWac(wacPath, input, deps, output, processRunner, toolResolver)
             }
             if (result.composed) return result
+            failures += "with wac: ${reasonLine(result.error)}"
         }
 
-        val toolNames = listOfNotNull(
-            if (wasmToolsPath != null) "wasm-tools" else null,
-            if (wacPath != null) "wac" else null,
-        )
-        val errorMsg = if (toolNames.isEmpty()) {
+        val errorMsg = if (failures.isEmpty()) {
             "No composition tool found. Install 'wasm-tools' (cargo install wasm-tools) or 'wac' (cargo install wac-cli)."
         } else {
-            "Component composition failed with ${toolNames.joinToString(" and ")}."
+            val sentence = "Could not compose the component ${failures.joinToString("; ")}"
+            if (sentence.endsWith("…")) sentence else "$sentence."
         }
         return ComposeResult(wasmPath = mainWasmPath, composed = false, error = errorMsg)
+    }
+
+    /**
+     * The line of a failed tool's [output] that tells the reason, without a full stop at its end: the first
+     * `error:` line, else the first line that is not part of a warning.
+     */
+    private fun reasonLine(output: String?): String {
+        val lines = output.orEmpty().lines().map { it.trim() }
+        val errorLine = lines.firstOrNull { it.startsWith("error:") }?.removePrefix("error:")?.trim()
+        val reason = (errorLine ?: firstLineOutsideWarnings(lines)).orEmpty().trimEnd('.')
+        return when {
+            reason.isEmpty() -> "the tool gave no reason"
+            reason.length > MAX_REASON_LENGTH -> reason.take(MAX_REASON_LENGTH - 1) + "…"
+            else -> reason
+        }
+    }
+
+    /** A warning ends at an empty line, but the deprecation warning of `wasm-tools compose` has a second paragraph. */
+    private fun firstLineOutsideWarnings(lines: List<String>): String? {
+        var inWarning = false
+        for (line in lines) {
+            when {
+                line.isEmpty() -> inWarning = false
+                line.startsWith("warning:", ignoreCase = true) || line.startsWith("Please use `wac` instead") -> inWarning = true
+                !inWarning -> return line
+            }
+        }
+        return null
     }
 
     /**

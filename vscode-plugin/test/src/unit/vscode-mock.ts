@@ -24,10 +24,20 @@ export class MockMcpStdioServerDefinition {
     ) {}
 }
 
+/** A terminal the extension opened, with the text it sent there. */
+export interface MockTerminal {
+    name?: string;
+    sent: string[];
+}
+
 export interface VscodeMock {
     commands: Map<string, CommandHandler>;
     messages: string[];
     messageActions: Array<string | undefined>;
+    warnings: string[];
+    errors: string[];
+    terminals: MockTerminal[];
+    debugConfigurations: Array<Record<string, unknown>>;
     openedExternal: string[];
     providers: Map<string, unknown>;
     progressReports: ProgressReport[];
@@ -40,6 +50,10 @@ export function installVscodeMock(): VscodeMock {
     const commands = new Map<string, CommandHandler>();
     const messages: string[] = [];
     const messageActions: Array<string | undefined> = [];
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    const terminals: MockTerminal[] = [];
+    const debugConfigurations: Array<Record<string, unknown>> = [];
     const openedExternal: string[] = [];
     const providers = new Map<string, unknown>();
     const progressReports: ProgressReport[] = [];
@@ -77,6 +91,12 @@ export function installVscodeMock(): VscodeMock {
             executeCommand: async (name: string, ...args: unknown[]) => {
                 const handler = commands.get(name);
                 return handler?.(...args);
+            },
+        },
+        debug: {
+            startDebugging: async (_folder: unknown, configuration: Record<string, unknown>) => {
+                debugConfigurations.push(configuration);
+                return true;
             },
         },
         env: {
@@ -125,6 +145,19 @@ export function installVscodeMock(): VscodeMock {
                 messages.push(message);
                 return messageActions.shift();
             },
+            showWarningMessage: async (message: string) => {
+                warnings.push(message);
+                return undefined;
+            },
+            showErrorMessage: async (message: string) => {
+                errors.push(message);
+                return undefined;
+            },
+            createTerminal: (options: { name?: string }) => {
+                const terminal: MockTerminal = { name: options.name, sent: [] };
+                terminals.push(terminal);
+                return { show: () => undefined, sendText: (text: string) => { terminal.sent.push(text); } };
+            },
             withProgress: async (_options: unknown, task: (progress: { report(value: ProgressReport): void }) => Promise<unknown>) => {
                 return task({
                     report: (value: ProgressReport) => {
@@ -168,6 +201,10 @@ export function installVscodeMock(): VscodeMock {
         commands,
         messages,
         messageActions,
+        warnings,
+        errors,
+        terminals,
+        debugConfigurations,
         openedExternal,
         providers,
         progressReports,

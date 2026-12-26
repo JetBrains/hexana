@@ -3,11 +3,11 @@ package org.jetbrains.hexana.run
 import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.actions.LazyRunConfigurationProducer
 import com.intellij.execution.configurations.ConfigurationTypeUtil
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.util.Ref
 import com.intellij.openapi.vfs.isFile
 import com.intellij.psi.PsiElement
 import org.jetbrains.hexana.toCommonByteBuffer
-import org.jetbrains.hexana.wasm.sections.WasmParseException
 
 class WasmRunConfigurationProducer : LazyRunConfigurationProducer<WasmRunConfiguration>() {
 
@@ -37,9 +37,11 @@ class WasmRunConfigurationProducer : LazyRunConfigurationProducer<WasmRunConfigu
         configuration.workingDirectory = file.parent?.path ?: ""
         val resolved = try {
             file.toCommonByteBuffer()
-                ?.let { WasmDependencyResolver.resolveDependencies(it, project, excludeFile = file) }
+                ?.let { WasmDependencyResolver.resolveDependencies(it, project, excludeFile = file).resolved }
                 ?: emptyMap()
-        } catch (_: WasmParseException) {
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (_: Exception) {
             // Dependencies are never resolved from a part of a list, so there is no configuration, as before.
             // The platform asks on toolbar updates and would report the exception as a plugin error.
             return false

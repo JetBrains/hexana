@@ -1224,7 +1224,7 @@ export class WasmEditorProvider implements vscode.CustomReadonlyEditorProvider<W
             } else if (message.type === "navigate-to-parent") {
                 this.navigateToParent(document);
             } else if (message.type === "run-export") {
-                runExport(document, message);
+                void runExport(document, message);
             } else if (message.type === "run-apk") {
                 runApkOnEmulator(document.uri.fsPath);
             } else if (message.type === "open-zip-entry") {

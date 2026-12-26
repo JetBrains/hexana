@@ -1310,6 +1310,13 @@ open class WasmComponentBinaryProvider(private val sharedBytes: CommonByteBuffer
         else -> emptyList()
     }
 
+    /**
+     * True when a section, or the header of one, runs past the end of the file. The parser drops such a section, so
+     * the lists of this component can be shorter than those of the whole file without any read failing.
+     */
+    val hasTruncatedSections: Boolean
+        get() = sectionScanFailures.any { it.kind == SectionScanFailureKind.TRUNCATED }
+
     fun canProvideWasmModule() = wasmModule != null
     open val sourceLocationProvider: HexanaSourceLocationProvider = HexanaSourceLocationProvider.EMPTY
 

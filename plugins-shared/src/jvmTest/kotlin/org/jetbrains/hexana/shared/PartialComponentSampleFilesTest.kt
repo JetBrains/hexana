@@ -38,5 +38,7 @@ class PartialComponentSampleFilesTest {
             val provider = WasmComponentBinaryProvider(file.readBytes().toCommonByteBuffer())
             assertEquals(offsets, provider.parseProblems.map { it.byteOffset }, file.name)
         }
+        // For screen checks only; `WasmDependencyResolverScanTest` proves that its export list cannot be read.
+        File(directory, "U.wasm").writeBytes(RunNeighbourSamples.UNKNOWN_EXPORT_SORT)
     }
 }

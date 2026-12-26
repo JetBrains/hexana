@@ -22,17 +22,17 @@ class WasmtimeCommandLineState(
         }
 
         val wasmBuffer = File(configuration.wasmFilePath).toCommonByteBuffer()
-        val resolvedDeps = resolveDeps(configuration, wasmBuffer, this.environment.project)
+        val readFile = rememberingReader()
+        val resolvedDeps = resolveDeps(configuration, wasmBuffer, environment.project, takeDependencySearch(environment), readFile)
 
-        val (coreModuleDeps, componentDeps) = classifyDependencies(resolvedDeps) { path ->
-            val f = File(path)
-            if (f.exists()) f.readBytes() else null
-        }
+        val (coreModuleDeps, componentDeps) = classifyDependencies(resolvedDeps, readFile)
 
         val effectiveWasmPath = if (componentDeps.isNotEmpty()) {
             val result = WacComponentComposer.compose(configuration.wasmFilePath, componentDeps)
-            if (!result.composed && result.error != null) {
-                LOG.warn("Component composition failed: ${result.error}")
+            val error = result.error
+            if (!result.composed && error != null) {
+                LOG.warn("Component composition failed: $error")
+                notifyCompositionFailed(environment.project, error)
             }
             result.wasmPath
         } else {

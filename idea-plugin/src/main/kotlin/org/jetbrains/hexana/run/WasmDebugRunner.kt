@@ -70,10 +70,12 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val configuration = environment.runProfile as? WasmRunConfiguration
             ?: throw ExecutionException("Expected WasmRunConfiguration")
 
-        return when (configuration.engine) {
-            WasmEngine.WASMTIME -> doExecuteWasmtimeGdb(configuration, environment)
-            WasmEngine.WAMR -> doExecuteWamr(configuration, environment)
-            else -> throw ExecutionException("Debug is not supported for ${configuration.engine.displayName}")
+        return reportingFailures(configuration.wasmFilePath) {
+            when (configuration.engine) {
+                WasmEngine.WASMTIME -> doExecuteWasmtimeGdb(configuration, environment)
+                WasmEngine.WAMR -> doExecuteWamr(configuration, environment)
+                else -> throw ExecutionException("Debug is not supported for ${configuration.engine.displayName}")
+            }
         }
     }
 
@@ -94,7 +96,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
 
         val starter = object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess {
-                val buildResult = WasmtimeDebugCommandLineState.buildWasmtimeArguments(configuration, environment.project)
+                val buildResult = WasmtimeDebugCommandLineState.buildWasmtimeArguments(configuration, environment)
                 val wasmtimePath = configuration.wasmtimePath.ifBlank {
                     WasmRuntimeSettings.getInstance().effectiveWasmtimePath()
                 }
@@ -209,7 +211,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         offerWasiSdkIfAbsent(environment.project, configuration)
         val prep = ProgressManager.getInstance()
             .runProcessWithProgressSynchronously(
-                ThrowableComputable { prepareWasmtimeGdbSession(configuration, environment.project) },
+                ThrowableComputable { prepareWasmtimeGdbSession(configuration, environment) },
                 "Starting Wasmtime debug server…",
                 true,
                 environment.project,
@@ -279,7 +281,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      */
     private fun prepareWasmtimeGdbSession(
         configuration: WasmRunConfiguration,
-        project: Project,
+        environment: ExecutionEnvironment,
     ): WasmtimeGdbPrepResult {
         val wasmtimePath = configuration.wasmtimePath.ifBlank {
             WasmRuntimeSettings.getInstance().effectiveWasmtimePath()
@@ -292,7 +294,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val debugHost = WamrDebugCommandLineState.DEFAULT_DEBUG_HOST
         val debugPort = allocateFreePort()
 
-        val buildResult = WasmtimeDebugCommandLineState.buildWasmtimeArguments(configuration, project)
+        val buildResult = WasmtimeDebugCommandLineState.buildWasmtimeArguments(configuration, environment)
 
         val wasmtimeArgs = buildWasmtimeGdbArgs(
             input = WasmRunInput(

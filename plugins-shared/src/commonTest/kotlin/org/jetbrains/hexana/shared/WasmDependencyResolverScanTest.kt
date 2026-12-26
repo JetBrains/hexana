@@ -1,9 +1,7 @@
 package org.jetbrains.hexana.shared
 
-import org.jetbrains.hexana.wasm.sections.WasmParseException
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -12,6 +10,9 @@ import kotlin.test.assertTrue
  * budget. Without these it walked entire Rust `target/` trees on a background
  * thread and froze the IDE behind a contended read lock. The walk also leaves
  * out the main file, whose dependencies it looks for.
+ *
+ * A file that was not read completely is never a provider. The scan skips it, goes on, and reports it when an
+ * import stays open.
  */
 class WasmDependencyResolverScanTest {
 
@@ -59,9 +60,28 @@ class WasmDependencyResolverScanTest {
     /** A component with the function import `f` that exports it under the same name. */
     private val importsAndExportsF = component("07 05 01 40 00 01 00 0a 06 01 00 01 66 01 00 0b 07 01 00 01 66 01 00 00")
 
+    /** A component whose only import is broken; it exports `f`. */
+    private val providerOfFWithBrokenImport = component("0a 06 01 00 01 61 02 40 0b 07 01 00 01 66 05 00 00")
+
+    private val coreModule = byteArrayOf(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00)
+
     /** Resolves `f` for [mainPath] in [fs], whose only directory is [dir]. */
     private fun resolveF(fs: FakeFs, dir: String = "/work", mainPath: String = "/work/main.wasm"): Map<String, String> =
-        WasmDependencyResolver.resolveAllDependencies(listOf("f"), listOf(dir), mainPath, fs)
+        WasmDependencyResolver.resolveAllDependencies(listOf("f"), listOf(dir), mainPath, fs).resolved
+
+    /** Resolves [imports] for `/work/main.wasm` in `/work` and checks the whole result. */
+    private fun assertSearch(
+        imports: List<String>,
+        fs: FileSystem,
+        resolved: Map<String, String> = emptyMap(),
+        openImports: List<String> = emptyList(),
+        skippedFiles: List<String> = emptyList(),
+    ) {
+        val search = WasmDependencyResolver.resolveAllDependencies(imports, listOf("/work"), "/work/main.wasm", fs)
+        assertEquals(resolved, search.resolved)
+        assertEquals(openImports, search.openImports)
+        assertEquals(skippedFiles, search.skippedFiles)
+    }
 
     private fun dir(vararg names: String) = names.map { FileEntry(it, isDirectory = true, isFile = false) }
 
@@ -169,10 +189,188 @@ class WasmDependencyResolverScanTest {
         )
     }
 
-    @Test
-    fun `another file with a broken export still fails the scan`() {
-        val fs = oneDirectory("/work", "broken.wasm" to PartialComponentSamples.EXPORTS, "provider.wasm" to providerOfF)
+    // Files that were not read completely: skipped, and reported only when an import stays open.
 
-        assertFailsWith<WasmParseException> { resolveF(fs) }
+    @Test
+    fun `scan goes on past a broken file in either order`() {
+        val broken = "broken.wasm" to PartialComponentSamples.EXPORTS
+        val provider = "provider.wasm" to providerOfF
+
+        assertSearch(listOf("f"), oneDirectory("/work", broken, provider), resolved = mapOf("f" to "/work/provider.wasm"))
+        assertSearch(listOf("f"), oneDirectory("/work", provider, broken), resolved = mapOf("f" to "/work/provider.wasm"))
+    }
+
+    /** `d` is in the readable part of the export list. */
+    @Test
+    fun `readable part of a broken file is never a provider`() {
+        val fs = oneDirectory("/work", "broken.wasm" to PartialComponentSamples.EXPORTS)
+
+        assertSearch(listOf("d"), fs, openImports = listOf("d"), skippedFiles = listOf("/work/broken.wasm"))
+    }
+
+    @Test
+    fun `file with an unknown export sort is skipped`() {
+        val unknownSort = "u.wasm" to RunNeighbourSamples.UNKNOWN_EXPORT_SORT
+
+        assertSearch(
+            listOf("f"),
+            oneDirectory("/work", unknownSort, "provider.wasm" to providerOfF),
+            resolved = mapOf("f" to "/work/provider.wasm"),
+        )
+        assertSearch(listOf("u"), oneDirectory("/work", unknownSort), openImports = listOf("u"), skippedFiles = listOf("/work/u.wasm"))
+    }
+
+    @Test
+    fun `complete provider is taken instead of one with unreadable imports`() {
+        val broken = "a.wasm" to providerOfFWithBrokenImport
+
+        assertSearch(
+            listOf("f"),
+            oneDirectory("/work", broken, "b.wasm" to providerOfF),
+            resolved = mapOf("f" to "/work/b.wasm"),
+        )
+        assertSearch(listOf("f"), oneDirectory("/work", broken), openImports = listOf("f"), skippedFiles = listOf("/work/a.wasm"))
+    }
+
+    /**
+     * A half-copied file. A cut between two sections leaves a shorter component without any broken part; such a file
+     * is not reported, which is a known limit.
+     */
+    @Test
+    fun `provider cut at any byte never fails the scan`() {
+        val headerSize = 8
+        val provider = RunNeighbourSamples.PROVIDER
+        for (length in headerSize..provider.size) {
+            val search = WasmDependencyResolver.resolveAllDependencies(
+                listOf("x:y/f"),
+                listOf("/work"),
+                "/work/main.wasm",
+                oneDirectory("/work", "provider.wasm" to provider.copyOf(length)),
+            )
+            val betweenSections = length == headerSize || length in RunNeighbourSamples.PROVIDER_SECTION_ENDS
+            val complete = betweenSections && length > RunNeighbourSamples.PROVIDER_EXPORT_SECTION.last
+            val message = "cut to $length bytes"
+            assertEquals(if (complete) mapOf("x:y/f" to "/work/provider.wasm") else emptyMap(), search.resolved, message)
+            assertEquals(if (complete) emptyList() else listOf("x:y/f"), search.openImports, message)
+            assertEquals(if (betweenSections) emptyList() else listOf("/work/provider.wasm"), search.skippedFiles, message)
+        }
+    }
+
+    @Test
+    fun `transitive import that stays open is reported with the broken file`() {
+        val provider = "a.wasm" to providerOfFNeedingG
+        val broken = "broken.wasm" to PartialComponentSamples.EXPORTS
+
+        for (fs in listOf(oneDirectory("/work", provider, broken), oneDirectory("/work", broken, provider))) {
+            assertSearch(
+                listOf("f"),
+                fs,
+                resolved = mapOf("f" to "/work/a.wasm"),
+                openImports = listOf("g"),
+                skippedFiles = listOf("/work/broken.wasm"),
+            )
+        }
+    }
+
+    /** The direct scan and the transitive scan both skip the file. */
+    @Test
+    fun `file skipped by two scans is listed once`() {
+        val fs = oneDirectory("/work", "a.wasm" to providerOfFNeedingG, "broken.wasm" to PartialComponentSamples.EXPORTS)
+        val search = WasmDependencyResolver.resolveAllDependencies(listOf("f", "h"), listOf("/work"), "/work/main.wasm", fs)
+
+        assertEquals(listOf("g", "h"), search.openImports.sorted())
+        assertEquals(listOf("/work/broken.wasm"), search.skippedFiles)
+    }
+
+    @Test
+    fun `only a file that could be a provider is reported`() {
+        val fs = FakeFs(
+            tree = mapOf(
+                "/work" to listOf("core.wasm", "closed.wasm", "text.wasm").map { FileEntry(it, isDirectory = false, isFile = true) },
+            ),
+            contents = mapOf("/work/core.wasm" to coreModule, "/work/text.wasm" to "not a module".encodeToByteArray()),
+        )
+
+        assertSearch(listOf("f"), fs, openImports = listOf("f"), skippedFiles = listOf("/work/closed.wasm"))
+    }
+
+    @Test
+    fun `runtime import is never open`() {
+        val broken = "broken.wasm" to PartialComponentSamples.EXPORTS
+
+        assertSearch(listOf("wasi:io/streams@0.2.3"), oneDirectory("/work", broken))
+        assertSearch(
+            listOf("wasi:io/streams@0.2.3", "f"),
+            oneDirectory("/work", broken),
+            openImports = listOf("f"),
+            skippedFiles = listOf("/work/broken.wasm"),
+        )
+    }
+
+    /** The file was sound when the direct scan read it, and broken when its own imports are looked up. */
+    @Test
+    fun `provider that breaks after it was chosen is dropped`() {
+        val sound = oneDirectory("/work", "a.wasm" to providerOfF)
+        for (later in listOf(PartialComponentSamples.EXPORTS, null)) {
+            var reads = 0
+            val fs = object : FileSystem by sound {
+                override fun readFile(path: String): ByteArray? = if (reads++ == 0) sound.readFile(path) else later
+            }
+
+            assertSearch(listOf("f"), fs, openImports = listOf("f"), skippedFiles = listOf("/work/a.wasm"))
+        }
+    }
+
+    @Test
+    fun `each file is read once per scan`() {
+        val fs = oneDirectory("/work", "core.wasm" to coreModule, "g.wasm" to providerOfG, "f.wasm" to providerOfF)
+        WasmDependencyResolver.resolveViaFilesystem(listOf("h"), listOf("/work"), null, fs)
+
+        assertEquals(listOf("/work/core.wasm", "/work/g.wasm", "/work/f.wasm"), fs.read)
+    }
+
+    // openImports: what is still missing next to providers that are already known.
+
+    private fun openImports(names: List<String>, known: Map<String, String>, files: Map<String, ByteArray>): List<String> =
+        WasmDependencyResolver.openImports(names, known) { files[it] }
+
+    @Test
+    fun `no import is open when every name has a provider`() {
+        assertEquals(emptyList(), openImports(listOf("f"), mapOf("f" to "/f.wasm"), mapOf("/f.wasm" to providerOfF)))
+        assertEquals(
+            emptyList(),
+            openImports(
+                listOf("f"),
+                mapOf("f" to "/f.wasm", "g" to "/g.wasm"),
+                mapOf("/f.wasm" to providerOfFNeedingG, "/g.wasm" to providerOfG),
+            ),
+        )
+    }
+
+    @Test
+    fun `own import without a provider is open`() {
+        val files = mapOf("/f.wasm" to providerOfF)
+        assertEquals(listOf("h"), openImports(listOf("f", "h", "wasi:io/streams@0.2.3"), mapOf("f" to "/f.wasm"), files))
+    }
+
+    @Test
+    fun `import of a known provider is open`() {
+        assertEquals(listOf("g"), openImports(listOf("f"), mapOf("f" to "/f.wasm"), mapOf("/f.wasm" to providerOfFNeedingG)))
+    }
+
+    /** A name is open when no usable file covers it, and an unreadable file is not usable. */
+    @Test
+    fun `unreadable provider covers nothing`() {
+        val known = mapOf("f" to "/f.wasm")
+        assertEquals(listOf("f"), openImports(listOf("f"), known, mapOf("/f.wasm" to providerOfFWithBrokenImport)))
+        assertEquals(listOf("f"), openImports(listOf("f"), known, emptyMap()))
+    }
+
+    @Test
+    fun `provider with another version covers the import`() {
+        assertEquals(
+            emptyList(),
+            openImports(listOf("x:y/f@1.0.0"), mapOf("x:y/f@2.0.0" to "/f.wasm"), mapOf("/f.wasm" to RunNeighbourSamples.PROVIDER)),
+        )
     }
 }

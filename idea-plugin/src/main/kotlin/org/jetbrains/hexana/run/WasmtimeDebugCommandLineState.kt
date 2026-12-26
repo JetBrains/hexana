@@ -7,7 +7,6 @@ import com.intellij.execution.process.ProcessHandler
 import com.intellij.execution.process.ProcessTerminatedListener
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import org.jetbrains.hexana.toCommonByteBuffer
 import org.jetbrains.hexana.shared.WasmRunInput
@@ -30,7 +29,7 @@ class WasmtimeDebugCommandLineState(
 
     override fun startProcess(): ProcessHandler {
         val wasmtimePath = configuration.wasmtimePath.ifBlank { WasmtimeCommandLineState.resolveDefaultWasmtimePath() }
-        val result = buildWasmtimeArguments(configuration, environment.project)
+        val result = buildWasmtimeArguments(configuration, environment)
 
         val commandLine = GeneralCommandLine().apply {
             exePath = wasmtimePath
@@ -59,18 +58,18 @@ class WasmtimeDebugCommandLineState(
          * can reuse the same argument construction when wrapping wasmtime
          * inside LLDB.
          *
+         * @param environment the environment of this start; a dependency search
+         *         handed over in it is used up here
          * @return a [DebugBuildResult] containing the argument list and
          *         metadata about whether component composition was used
          *         (which strips DWARF debug info).
          */
-        fun buildWasmtimeArguments(configuration: WasmRunConfiguration, project: Project): DebugBuildResult {
+        fun buildWasmtimeArguments(configuration: WasmRunConfiguration, environment: ExecutionEnvironment): DebugBuildResult {
             val wasmBuffer = File(configuration.wasmFilePath).toCommonByteBuffer()
-            val resolvedDeps = resolveDeps(configuration, wasmBuffer, project)
+            val readFile = rememberingReader()
+            val resolvedDeps = resolveDeps(configuration, wasmBuffer, environment.project, takeDependencySearch(environment), readFile)
 
-            val (coreModuleDeps, componentDeps) = classifyDependencies(resolvedDeps) { path ->
-                val f = File(path)
-                if (f.exists()) f.readBytes() else null
-            }
+            val (coreModuleDeps, componentDeps) = classifyDependencies(resolvedDeps, readFile)
 
             // Component dependencies must be composed so the binary can
             // run. Composition tools (wasm-tools compose, wac plug) strip
@@ -82,8 +81,10 @@ class WasmtimeDebugCommandLineState(
             var dwarfInjected = false
             val effectiveWasmPath = if (componentDeps.isNotEmpty()) {
                 val result = WacComponentComposer.compose(configuration.wasmFilePath, componentDeps)
-                if (!result.composed && result.error != null) {
-                    LOG.warn("Component composition failed: ${result.error}")
+                val error = result.error
+                if (!result.composed && error != null) {
+                    LOG.warn("Component composition failed: $error")
+                    notifyCompositionFailed(environment.project, error)
                 } else if (result.composed) {
                     compositionUsed = true
 
