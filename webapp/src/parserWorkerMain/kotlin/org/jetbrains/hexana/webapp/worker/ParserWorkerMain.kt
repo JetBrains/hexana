@@ -50,7 +50,7 @@ import org.jetbrains.hexana.shared.emptyMessage
 import org.jetbrains.hexana.shared.exportKindLabel
 import org.jetbrains.hexana.shared.fileTypeDescription
 import org.jetbrains.hexana.shared.hasWasiCliRunExport
-import org.jetbrains.hexana.shared.nestedExportsLabel
+import org.jetbrains.hexana.shared.nestedComponentNodes
 import org.jetbrains.hexana.shared.prologueText
 import org.jetbrains.hexana.shared.TableTabChildRows
 import org.jetbrains.hexana.shared.TableTabDescriptor
@@ -1268,13 +1268,14 @@ private fun componentGraph(
             size = item.contentSize,
         )
     }
+    val nestedNodes = nestedComponentNodes(provider)
     provider.nestedComponents.forEachIndexed { index, nested ->
-        // Edges name components by their component index space index, not the list position.
+        val node = nestedNodes[index]
         nodes += ParserWorkerComponentGraphNode(
-            "component:${nested.componentIndex}",
+            node.id,
             "nested_component",
-            "component ${nested.componentIndex}",
-            nestedExportsLabel(provider, index),
+            node.label,
+            node.sublabel,
             offset = nested.section.contentOffset,
             size = nested.section.contentSize,
         )
