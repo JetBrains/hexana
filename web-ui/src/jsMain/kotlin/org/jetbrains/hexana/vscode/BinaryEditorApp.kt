@@ -244,6 +244,23 @@ fun BinaryEditorContent(
     openFileAssociationsRequest: Int = 0,
     /** Latest host request to select a table row; see [HexanaPanel]'s parameter of that name. */
     tableRowSelection: TableRowSelectionRequest? = null,
+    /**
+     * Whether [provider]'s registry table tabs are shown. `false` for a document served by the Hexana language
+     * server: [provider] holds none of the file, the tabs come in [extraTabs], and the view is read-only.
+     */
+    includeProviderTabs: Boolean = true,
+    /** Which path opened the file, shown in the toolbar; `null` shows no badge. */
+    modeBadge: ToolbarModeBadge? = null,
+    /** The "Editing disabled" tooltip instead of the computed one; `null` keeps the computed one. */
+    editingDisabledNoticeOverride: String? = null,
+    /** Called when the user selects another tab; [initialActiveTab] changes are not reported back. */
+    onActiveTabChanged: ((String) -> Unit)? = null,
+    /** The offset the hex view starts at, e.g. the place kept across a reopen. */
+    initialHexTopOffset: Long = 0L,
+    /** Called with the hex view's top offset whenever it changes. */
+    onHexTopOffsetChange: ((Long) -> Unit)? = null,
+    /** Called once, when the first hex row has its bytes (or at once for an empty file). */
+    onFirstContentShown: (() -> Unit)? = null,
 ) {
     val selection = remember { HexSelectionState() }
     val buffer = remember(provider) { provider.bytes }
@@ -313,6 +330,9 @@ fun BinaryEditorContent(
     var panelWidth by remember { mutableStateOf(DEFAULT_PANEL_WIDTH) }
     var panelExpanded by remember { mutableStateOf(false) }
     var activeTab by remember(tabStateKey ?: provider, initialActiveTab) { mutableStateOf(initialActiveTab) }
+    if (onActiveTabChanged != null) {
+        LaunchedEffect(activeTab) { if (activeTab != initialActiveTab) onActiveTabChanged(activeTab) }
+    }
     var showDataInspector by remember { mutableStateOf(false) }
 
     val hasTopTab = remember(provider, extraTabs) {
@@ -321,17 +341,28 @@ fun BinaryEditorContent(
 
     // Edit state: tracks in-memory byte modifications. None for a partial view: overwriting the
     // file with its edited head would truncate it, and the state copies every loaded byte.
-    val isPartial = isPartialView(buffer.size, partialFileSize)
+    // Without its own tabs the provider holds none of the file, so the view cannot edit it either.
+    val isPartial = isPartialView(buffer.size, partialFileSize) || !includeProviderTabs
     // Whether the tabs miss anything past the loaded head; see ParseCoverage.
     val parseCoverage = remember(provider, partialFileSize, isPartial, coverageOverride) {
         partialFileSize?.takeIf { isPartial }?.let { size ->
             // A provider that knows it read only a prefix says best what it misses; one that
-            // reads the whole file is only as complete as what has been fetched for it.
+            // reads the whole file is only as complete as what has been fetched for it. A
+            // provider whose tabs are not shown parsed nothing, and only the override counts.
             val own = provider.parseCoverage(size)
-            if (own is ParseCoverage.Prefix) own else coverageOverride ?: own
+            if (own is ParseCoverage.Prefix && includeProviderTabs) own else coverageOverride ?: own
         }
     }
     val shownBytes: HexBytes = hexBytes ?: remember(buffer) { BufferHexBytes(buffer) }
+    if (onFirstContentShown != null) {
+        var firstContentReported by remember { mutableStateOf(false) }
+        if (!firstContentReported && (shownBytes.size == 0L || shownBytes.byteOrNull(0) != null)) {
+            SideEffect {
+                firstContentReported = true
+                onFirstContentShown()
+            }
+        }
+    }
     val editState: HexEditState? = remember(provider, isPartial) {
         if (isPartial) null else HexEditState(buffer.toByteArray())
     }
@@ -448,7 +479,10 @@ fun BinaryEditorContent(
             isDecompressed = isDecompressed,
             sslKeyLogSessionCount = sslKeyLogSessionCount,
             parserChoice = parserChoice,
-            editingDisabledNotice = if (isPartial && partialFileSize != null && parseCoverage != null) {
+            modeBadge = modeBadge,
+            editingDisabledNotice = if (editingDisabledNoticeOverride != null) {
+                editingDisabledNoticeOverride
+            } else if (isPartial && partialFileSize != null && parseCoverage != null) {
                 // A paged hex view shows the whole file; otherwise it shows the loaded head too.
                 if (hexBytes != null) {
                     largeFileNotice(partialFileSize, parseCoverage)
@@ -507,6 +541,8 @@ fun BinaryEditorContent(
                             }
                         },
                         onTabChangeRequest = { tabName -> activeTab = tabName },
+                        initialTopOffset = initialHexTopOffset,
+                        onTopOffsetChange = onHexTopOffsetChange,
                     )
                     if (showDataInspector) {
                         DataInspectorPanel(bytes = shownBytes, selection = selection)
@@ -568,6 +604,7 @@ fun BinaryEditorContent(
                     panelExpanded = false
                     panelWidth = newWidth.coerceAtLeast(MIN_PANEL_WIDTH)
                 },
+                includeProviderTabs = includeProviderTabs,
             )
         }
     }
