@@ -1,9 +1,11 @@
 package org.jetbrains.hexana.shared
 
+import org.jetbrains.hexana.io.CommonByteBuffer
 import org.jetbrains.hexana.io.toCommonByteBuffer
 import org.jetbrains.hexana.providers.BinaryProviderType
 import org.jetbrains.hexana.providers.WasmBinaryProviderSelector
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Well-known WASI namespace prefixes that are provided by the runtime. */
 private val RUNTIME_PREFIXES = listOf("wasi:")
@@ -39,6 +41,29 @@ fun componentExportNames(wasmBytes: ByteArray): List<String> {
     val provider = WasmComponentBinaryProvider(wasmBytes.toCommonByteBuffer())
     if (!provider.canProvideWasmModule()) return emptyList()
     return provider.exports.map { it.exportName }.distinct()
+}
+
+/** Import and export names of a component that was read completely. */
+class ComponentNames(val imports: List<String>, val exports: List<String>)
+
+/**
+ * The distinct import and export names of the component in [buffer], or `null` when [buffer] holds no component, a
+ * section is cut off, or any part of the lists cannot be read.
+ */
+fun readCompleteComponentNames(buffer: CommonByteBuffer): ComponentNames? = try {
+    val provider = WasmComponentBinaryProvider(buffer)
+    if (!provider.canProvideWasmModule() || provider.hasTruncatedSections) {
+        null
+    } else {
+        ComponentNames(
+            imports = provider.imports.map { it.importName }.distinct(),
+            exports = provider.exports.map { it.exportName }.distinct(),
+        )
+    }
+} catch (e: Throwable) {
+    // Not only Exception: on JS, a read past the end is a native RangeError, a Throwable that is no Kotlin Exception.
+    if (e is CancellationException || e is Error) throw e
+    null
 }
 
 /**

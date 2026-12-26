@@ -2,6 +2,8 @@ package org.jetbrains.hexana.vscode.lib
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The extension host passes plain JavaScript objects, so their properties must be read by their JavaScript names. */
 class DependencyResolverTest {
@@ -55,5 +57,42 @@ class DependencyResolverTest {
         )
 
         assertEquals(listOf(ResolvedDep("f", "/work/deps/provider.wasm")), resolveF(fs))
+    }
+
+    /** The scan of `/work` for `f`, next to a file whose export list cannot be read to its end. */
+    private fun resolveNextToBrokenFile(vararg providers: String): DependencyResolution {
+        val broken = component("0b 0f 02 00 01 64 05 00 00 00 01 65 05 00 01 02 40")
+        val names = listOf("main.wasm", "broken.wasm") + providers
+        val fs = fileSystem(
+            directories = mapOf("/work" to names.map { entry(it, isDirectory = false) }.toTypedArray()),
+            files = mapOf("/work/main.wasm" to main, "/work/broken.wasm" to broken) + providers.associate { "/work/$it" to providerOfF },
+        )
+        return resolveAllDependencies(arrayOf("f"), arrayOf("/work"), "/work/main.wasm", fs)
+    }
+
+    /** Read as TypeScript reads it: by the JavaScript name. */
+    private fun warningOf(resolution: DependencyResolution): Any? {
+        assertTrue(js("'warning' in resolution").unsafeCast<Boolean>(), "the result has no property 'warning'")
+        return resolution.asDynamic().warning
+    }
+
+    @Test
+    fun brokenFileIsSkippedWithoutAWarningWhenAProviderExists() {
+        val resolution = resolveNextToBrokenFile("provider.wasm")
+
+        assertEquals(listOf(ResolvedDep("f", "/work/provider.wasm")), resolution.resolved.toList())
+        assertNull(warningOf(resolution))
+    }
+
+    @Test
+    fun brokenFileIsNamedInTheWarningWhenTheImportStaysOpen() {
+        val resolution = resolveNextToBrokenFile()
+
+        assertEquals(emptyList(), resolution.resolved.toList())
+        assertEquals(
+            "No component was found that exports 'f'. Skipped because it could not be read completely: broken.wasm. " +
+                "Starting without this import.",
+            warningOf(resolution),
+        )
     }
 }

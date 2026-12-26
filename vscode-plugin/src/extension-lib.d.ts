@@ -18,6 +18,8 @@ export interface ResolvedDep {
 /** Result of a {@link resolveAllDependencies} call. */
 export interface DependencyResolution {
     readonly resolved: ResolvedDep[];
+    /** Text for the user when an import stays open and files were skipped, else null. */
+    readonly warning: string | null;
 }
 
 /** A directory entry returned by {@link FileSystemAccess.listDirectory}. */

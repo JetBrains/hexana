@@ -721,6 +721,19 @@ function buildScanRoots(wasmFilePath: string): string[] {
     return Array.from(roots);
 }
 
+/** A `run-export` message from the webview. */
+interface RunExportMessage {
+    exportName: string;
+    invokeArgs: string;
+    programArgs: string;
+    isComponent: boolean;
+    hasImports?: boolean;
+    stubs?: Array<{ moduleName: string; wasmBytes: number[] }>;
+    componentImports?: string[];
+    runtime?: string;
+    action?: string;
+}
+
 /**
  * Handles a `run-export` message from the webview by executing the Wasm
  * module in a VS Code terminal using the configured runtime.
@@ -730,21 +743,33 @@ function buildScanRoots(wasmFilePath: string): string[] {
  * the user can choose a runtime before each run. When the webview sends
  * component import names and the active runtime supports components,
  * dependency resolution and composition are attempted before launch.
+ *
+ * Never rejects: any failure is shown to the user here.
  */
-export async function runExport(
-    document: RunDocument,
-    message: {
-        exportName: string;
-        invokeArgs: string;
-        programArgs: string;
-        isComponent: boolean;
-        hasImports?: boolean;
-        stubs?: Array<{ moduleName: string; wasmBytes: number[] }>;
-        componentImports?: string[];
-        runtime?: string;
-        action?: string;
-    },
-): Promise<void> {
+export async function runExport(document: RunDocument, message: RunExportMessage): Promise<void> {
+    try {
+        await startExport(document, message);
+    } catch (error) {
+        console.error("Hexana: could not start the export:", error);
+        vscode.window.showErrorMessage(`Cannot run: ${withoutLinks(failureReason(error))}`);
+    }
+}
+
+/** The message of [error], which can be any thrown value, or a fixed text when it has none. */
+function failureReason(error: unknown): string {
+    const text = (error as { message?: unknown } | null | undefined)?.message;
+    return typeof text === "string" && text.trim() ? text : "unknown error";
+}
+
+/**
+ * [text] for a notification. VS Code makes a link, also one that runs a command, out of `[label](target)` in a message.
+ * Import names, file names and the output of tools can hold that, so a space goes between `]` and `(`.
+ */
+function withoutLinks(text: string): string {
+    return text.replace(/\]\(/g, "] (");
+}
+
+async function startExport(document: RunDocument, message: RunExportMessage): Promise<void> {
     if (!extensionLib) {
         vscode.window.showErrorMessage("Cannot run: extension library is not available.");
         return;
@@ -841,7 +866,8 @@ export async function runExport(
     );
 
     if (!cmdLine) {
-        return; // error already shown
+        vscode.window.showErrorMessage(`Cannot run: internal error, no command line for ${runtime}.`);
+        return;
     }
 
     const runtimeCmd = getRuntimeCommand(runtime, isWindows);
@@ -955,7 +981,8 @@ async function launchDebugSession(
  * Returns the path to the composed `.wasm` file when composition
  * succeeds, or the original [filePath] when no dependencies are
  * found or composition fails (a warning is shown to the user in
- * the latter case).
+ * the latter case). A warning also names the files that were skipped
+ * when an import stays without a provider.
  */
 function composeComponentDependencies(
     filePath: string,
@@ -969,6 +996,9 @@ function composeComponentDependencies(
     const resolution = extensionLib.resolveAllDependencies(
         componentImports, scanRoots, filePath, nodeFileSystemAccess,
     );
+    if (resolution.warning) {
+        vscode.window.showWarningMessage(withoutLinks(resolution.warning));
+    }
     const depNames: string[] = [];
     const depPaths: string[] = [];
     for (const dep of resolution.resolved) {
@@ -989,9 +1019,7 @@ function composeComponentDependencies(
         return composeResult.wasmPath;
     }
     if (composeResult.error) {
-        vscode.window.showWarningMessage(
-            `Component composition failed: ${composeResult.error}. Running original file.`,
-        );
+        vscode.window.showWarningMessage(`${withoutLinks(composeResult.error)} Running the original file.`);
     }
     return filePath;
 }

@@ -4615,6 +4615,7 @@ interface WasmComponentBinaryProvider extends BinaryProvider {
     };
     version?: string;
   }[];
+  hasTruncatedSections: boolean;
   imports: {
     externDescription: ComponentExternDescription;
     externalId?: string;

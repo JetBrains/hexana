@@ -68,10 +68,12 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val configuration = environment.runProfile as? WasmRunConfiguration
             ?: throw ExecutionException("Expected WasmRunConfiguration")
 
-        return when (configuration.engine) {
-            WasmEngine.NODE_JS -> doExecuteNodeJs(configuration, environment)
-            WasmEngine.BROWSER -> doExecuteBrowser(configuration, environment)
-            else -> throw ExecutionException("CDP debug is not supported for ${configuration.engine.displayName}")
+        return reportingFailures(configuration.wasmFilePath) {
+            when (configuration.engine) {
+                WasmEngine.NODE_JS -> doExecuteNodeJs(configuration, environment)
+                WasmEngine.BROWSER -> doExecuteBrowser(configuration, environment)
+                else -> throw ExecutionException("CDP debug is not supported for ${configuration.engine.displayName}")
+            }
         }
     }
 

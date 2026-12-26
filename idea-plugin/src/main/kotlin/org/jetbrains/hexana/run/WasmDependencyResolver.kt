@@ -1,10 +1,15 @@
 package org.jetbrains.hexana.run
 
+import com.intellij.execution.ExecutionException
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.GlobalSearchScope
+import org.jetbrains.hexana.HexanaBundle
 import org.jetbrains.hexana.WasmIndexId
 import org.jetbrains.hexana.io.CommonByteBuffer
 import org.jetbrains.hexana.providers.BinaryProviderType
@@ -12,12 +17,16 @@ import org.jetbrains.hexana.providers.WasmBinaryProvider
 import org.jetbrains.hexana.providers.WasmBinaryProviderSelector
 import org.jetbrains.hexana.providers.WasmComponentBinaryProvider
 import org.jetbrains.hexana.nativebin.JVM_FILE_SYSTEM
+import org.jetbrains.hexana.shared.DependencySearch
+import org.jetbrains.hexana.shared.FileEntry
+import org.jetbrains.hexana.shared.FileSystem
 import org.jetbrains.hexana.shared.WasmDependencyResolver as SharedResolver
-import org.jetbrains.hexana.shared.decodedComponentExports
+import org.jetbrains.hexana.shared.readCompleteComponentNames
 import org.jetbrains.hexana.shared.splitNameAndVersion
 import org.jetbrains.hexana.toCommonByteBuffer
 import org.jetbrains.hexana.wit.processIndexEntries
 import java.io.File
+import java.io.IOException
 
 /**
  * Resolves wasm module import names to project files via [WasmIndexId],
@@ -33,74 +42,118 @@ import java.io.File
  * Component dependencies are resolved transitively: when a resolved
  * dependency is itself a component with imports, those imports are also
  * resolved so that composition tools receive the full dependency graph.
+ *
+ * A component that cannot be read completely is never a dependency. It is
+ * skipped, and the result names it when an import stays open.
  */
 internal object WasmDependencyResolver {
+
+    /**
+     * The file system of one search. Every directory and every file is a point where a cancelled search ends.
+     *
+     * @property indexed files found through the index, by path; they need not be on the disk
+     */
+    private class SearchFileSystem(private val indexed: Map<String, VirtualFile>) : FileSystem by JVM_FILE_SYSTEM {
+        override fun listEntries(dir: String): List<FileEntry> {
+            ProgressManager.checkCanceled()
+            return JVM_FILE_SYSTEM.listEntries(dir)
+        }
+
+        override fun readFile(path: String): ByteArray? {
+            ProgressManager.checkCanceled()
+            val file = indexed[path]
+            if (file == null || file.fileSystem.protocol == LocalFileSystem.PROTOCOL) return JVM_FILE_SYSTEM.readFile(path)
+            return try {
+                file.contentsToByteArray()
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
 
     /**
      * Resolves dependencies for a wasm file, auto-detecting whether it is
      * a core module or component. Component dependencies are resolved
      * transitively so that the full dependency graph is available for
      * composition.
+     *
+     * @param wasmFilePath path of the wasm file, which is never its own dependency
+     * @throws ExecutionException when the imports of the wasm file itself cannot be read
      */
-    fun resolveDependencies(wasmBuffer: CommonByteBuffer, project: Project, excludeFile: VirtualFile? = null): Map<String, String> {
-        val wasmFilePath = excludeFile?.path
-        return when (WasmBinaryProviderSelector.select(wasmBuffer)) {
-            BinaryProviderType.WasmComponent -> {
-                val provider = WasmComponentBinaryProvider(wasmBuffer.duplicate())
-                if (!provider.canProvideWasmModule()) return emptyMap()
-                val importNames = provider.imports.map { it.importName }.distinct()
-                val resolved = resolveImportNames(importNames, project, excludeFile, wasmFilePath)
-                SharedResolver.resolveTransitiveDependencies(resolved, buildScanRoots(project.basePath, wasmFilePath), wasmFilePath, JVM_FILE_SYSTEM)
-            }
-            BinaryProviderType.Wasm -> {
-                val provider = WasmBinaryProvider(wasmBuffer.duplicate())
-                if (!provider.canProvideWasmModule()) return emptyMap()
-                val importModuleNames = provider.imports.map { it.prefix }.distinct()
-                resolveImportNames(importModuleNames, project, excludeFile, wasmFilePath)
-            }
-            else -> emptyMap()
+    fun resolveDependencies(
+        wasmBuffer: CommonByteBuffer,
+        project: Project,
+        excludeFile: VirtualFile? = null,
+        wasmFilePath: String? = excludeFile?.path,
+    ): DependencySearch {
+        val isComponent = WasmBinaryProviderSelector.select(wasmBuffer) == BinaryProviderType.WasmComponent
+        val importNames = try {
+            if (isComponent) componentImportNames(wasmBuffer) else coreImportModuleNames(wasmBuffer)
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (e: Exception) {
+            val fileName = wasmFilePath?.let { File(it).name }.orEmpty()
+            throw ExecutionException(HexanaBundle.message("hexana.notification.run.reason.imports", fileName), e)
         }
+        return search(importNames, emptyMap(), project, wasmFilePath, followImports = isComponent)
     }
 
     /**
-     * Resolves import names first via the IDE file index, then falls back
-     * to a filesystem scan for any non-runtime imports that remain unresolved.
+     * Searches for the providers of [openImports] next to those that are [known] already (import name to file path);
+     * the known ones stay in the result. The IDE file index is asked first, then the folders are scanned for the
+     * non-runtime imports that remain without a provider.
+     *
+     * @param followImports whether the imports of the providers, known and found, are resolved too
      */
-    private fun resolveImportNames(
-        names: List<String>,
+    fun search(
+        openImports: List<String>,
+        known: Map<String, String>,
         project: Project,
-        excludeFile: VirtualFile?,
         wasmFilePath: String?,
-    ): Map<String, String> {
-        val resolved = resolveViaIndex(names, project, excludeFile)
-
-        val unresolved = names.filter { it !in resolved && !org.jetbrains.hexana.shared.isRuntimeImport(it) }
-        if (unresolved.isEmpty()) return resolved
-
+        followImports: Boolean,
+    ): DependencySearch {
         val scanRoots = buildScanRoots(project.basePath, wasmFilePath)
-        if (scanRoots.isEmpty()) return resolved
+        val (indexed, unreadable) = resolveViaIndex(openImports, project, wasmFilePath)
+        val fileSystem = SearchFileSystem(indexed.values.associateBy { it.path })
 
-        val fsResolved = SharedResolver.resolveViaFilesystem(unresolved, scanRoots, wasmFilePath, JVM_FILE_SYSTEM)
-        return resolved + fsResolved
+        val unresolved = openImports.filter { it !in indexed && !isRuntimeImport(it) }
+        val viaFolders = SharedResolver.resolveViaFilesystem(unresolved, scanRoots, wasmFilePath, fileSystem)
+        val skipped = viaFolders.openImports.flatMap { unreadable[it].orEmpty() } + viaFolders.skippedFiles
+        val direct = DependencySearch(
+            resolved = known + indexed.mapValues { it.value.path } + viaFolders.resolved,
+            openImports = viaFolders.openImports,
+            skippedFiles = skipped.distinctBy(FileUtil::toSystemIndependentName),
+        )
+        if (!followImports) return direct
+        return SharedResolver.resolveTransitiveDependencies(direct, scanRoots, wasmFilePath, fileSystem)
     }
 
+    /** The import names of the component in [wasmBuffer], or an empty list when it is none. Fails when one cannot be read. */
+    fun componentImportNames(wasmBuffer: CommonByteBuffer): List<String> =
+        WasmComponentBinaryProvider(wasmBuffer.duplicate()).imports.map { it.importName }.distinct()
+
+    private fun coreImportModuleNames(wasmBuffer: CommonByteBuffer): List<String> {
+        if (WasmBinaryProviderSelector.select(wasmBuffer) != BinaryProviderType.Wasm) return emptyList()
+        val provider = WasmBinaryProvider(wasmBuffer.duplicate())
+        return if (provider.canProvideWasmModule()) provider.imports.map { it.prefix }.distinct() else emptyList()
+    }
+
+    /** What the index gave: the provider of each name, and the unreadable files that were offered for a name without one. */
+    private data class IndexResult(val resolved: Map<String, VirtualFile>, val unreadable: Map<String, List<String>>)
+
     /**
-     * Takes the first indexed file that exports the name and whose exports can all be read. The index
-     * also knows the readable exports of a file with an unreadable one, but those are for navigation:
-     * a dependency is never taken from a part of a list.
+     * Takes the first indexed file that exports the name and was read completely. The index also knows
+     * the readable exports of a file with an unreadable one, but those are for navigation: a dependency
+     * is never taken from a part of a list.
      */
-    private fun resolveViaIndex(
-        names: List<String>,
-        project: Project,
-        excludeFile: VirtualFile?,
-    ): Map<String, String> {
+    private fun resolveViaIndex(names: List<String>, project: Project, wasmFilePath: String?): IndexResult {
         val candidates = ReadAction.compute<Map<String, List<VirtualFile>>, RuntimeException> {
             val scope = GlobalSearchScope.everythingScope(project)
             names.associateWith { name ->
                 val (lookupName, _) = splitNameAndVersion(name)
                 buildList {
                     processIndexEntries(WasmIndexId, lookupName, scope) { file, _ ->
-                        if (file != excludeFile) add(file)
+                        if (file.path != wasmFilePath) add(file)
                         true
                     }
                 }
@@ -108,22 +161,37 @@ internal object WasmDependencyResolver {
         }
 
         // Files are read outside the read action above, and each one at most once.
-        val complete = mutableMapOf<VirtualFile, Boolean>()
-        return buildMap {
-            for ((name, files) in candidates) {
-                files.firstOrNull { complete.getOrPut(it) { hasCompleteExports(it) } }?.let { put(name, it.path) }
+        val states = mutableMapOf<VirtualFile, CandidateState>()
+        val resolved = mutableMapOf<String, VirtualFile>()
+        val unreadable = mutableMapOf<String, List<String>>()
+        for ((name, files) in candidates) {
+            val provider = files.firstOrNull { states.getOrPut(it) { stateOf(it) } == CandidateState.COMPLETE }
+            if (provider != null) {
+                resolved[name] = provider
+            } else {
+                unreadable[name] = files.filter { states[it] == CandidateState.UNREADABLE }.map { it.path }
             }
         }
+        return IndexResult(resolved, unreadable)
     }
 
-    /** False also for a file that cannot be opened or parsed. */
-    private fun hasCompleteExports(file: VirtualFile): Boolean = try {
-        val provider = file.toCommonByteBuffer()?.let { WasmComponentBinaryProvider(it) }
-        provider != null && provider.canProvideWasmModule() && decodedComponentExports(provider).complete
-    } catch (e: ProcessCanceledException) {
-        throw e
-    } catch (_: Exception) {
-        false
+    private enum class CandidateState { COMPLETE, UNREADABLE, NO_COMPONENT }
+
+    private fun stateOf(file: VirtualFile): CandidateState {
+        ProgressManager.checkCanceled()
+        val buffer = try {
+            file.toCommonByteBuffer()
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return when {
+            buffer == null -> CandidateState.UNREADABLE
+            WasmBinaryProviderSelector.select(buffer) != BinaryProviderType.WasmComponent -> CandidateState.NO_COMPONENT
+            readCompleteComponentNames(buffer) == null -> CandidateState.UNREADABLE
+            else -> CandidateState.COMPLETE
+        }
     }
 
     /**

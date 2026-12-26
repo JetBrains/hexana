@@ -5,6 +5,7 @@ package org.jetbrains.hexana.vscode.lib
 import org.jetbrains.hexana.shared.WasmDependencyResolver
 import org.jetbrains.hexana.shared.FileEntry as SharedFileEntry
 import org.jetbrains.hexana.shared.FileSystem
+import org.jetbrains.hexana.shared.skippedFilesMessage
 
 /**
  * A single resolved dependency: maps an import name to a file path.
@@ -14,15 +15,18 @@ data class ResolvedDep(val importName: String, val filePath: String)
 
 /**
  * Result of a [resolveAllDependencies] call.
+ *
+ * @property warning text for the user when an import stays open and files were skipped, else `null`
  */
 @JsExport
 data class DependencyResolution(
     val resolved: Array<ResolvedDep>,
+    val warning: String?,
 ) {
     override fun equals(other: Any?): Boolean =
-        other is DependencyResolution && resolved.contentEquals(other.resolved)
+        other is DependencyResolution && resolved.contentEquals(other.resolved) && warning == other.warning
 
-    override fun hashCode(): Int = resolved.contentHashCode()
+    override fun hashCode(): Int = 31 * resolved.contentHashCode() + warning.hashCode()
 }
 
 /**
@@ -97,7 +101,7 @@ fun findWorkspaceRoot(wasmFilePath: String, fs: FileSystemAccess): String? =
  * @param scanRoots   directories to scan for `.wasm` files
  * @param wasmFilePath the path of the main component (excluded from matching)
  * @param fs filesystem access callbacks
- * @return resolved dependencies as an array of [ResolvedDep]
+ * @return resolved dependencies as an array of [ResolvedDep], and the warning about skipped files
  */
 @JsExport
 fun resolveAllDependencies(
@@ -106,9 +110,14 @@ fun resolveAllDependencies(
     wasmFilePath: String,
     fs: FileSystemAccess,
 ): DependencyResolution {
-    val allResolved = WasmDependencyResolver.resolveAllDependencies(
+    val search = WasmDependencyResolver.resolveAllDependencies(
         importNames.toList(), scanRoots.toList(), wasmFilePath, fs.toFileSystem(),
     )
-    val result = allResolved.map { (importName, filePath) -> ResolvedDep(importName, filePath) }
-    return DependencyResolution(result.toTypedArray())
+    val warning = skippedFilesMessage(search, scanRoots.toList())
+    if (warning != null) {
+        // The warning names only some of them.
+        console.warn("Hexana: no provider for ${search.openImports}, files not read completely: ${search.skippedFiles}")
+    }
+    val result = search.resolved.map { (importName, filePath) -> ResolvedDep(importName, filePath) }
+    return DependencyResolution(result.toTypedArray(), warning)
 }

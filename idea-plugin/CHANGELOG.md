@@ -37,6 +37,7 @@
 - **Components with an unreadable import or export.** A component with an import or export that cannot be read now opens. Its tables leave out only that entry and the ones after it in the same section, and say so; the Problems tab names the offset. The readable exports of such a file can be found with Go to Symbol.
 - **Nested components after an unreadable import or alias.** In the Dependencies graph, nested components after an import or alias that cannot be read could have a wrong number and wrong edges. They now have no number and no edges, and a line above the graph says so.
 - **Component dependencies.** Running a component no longer treats the component itself as one of its dependencies.
+- **Run and Debug next to an unreadable file.** A `.wasm` file in the project that cannot be read no longer prevents Run and Debug: Hexana skips it and looks for another provider. When an import of a component stays without a match, a notification names the skipped files. A start that fails shows a message, and a failed composition shows the reason the tool gave.
 
 ### Security
 

@@ -813,7 +813,7 @@ object WasmRunConfigTestHelper {
         ApplicationManager.getApplication().runReadAction<List<String>> {
             val wasmBuffer = wasmVirtualFile.toCommonByteBuffer()
                 ?: return@runReadAction emptyList()
-            WasmDependencyResolver.resolveDependencies(wasmBuffer, project, excludeFile = wasmVirtualFile)
+            WasmDependencyResolver.resolveDependencies(wasmBuffer, project, excludeFile = wasmVirtualFile).resolved
                 .map { (name, path) -> "$name=$path" }
         }
 
