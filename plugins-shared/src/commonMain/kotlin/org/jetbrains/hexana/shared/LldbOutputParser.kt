@@ -327,22 +327,25 @@ fun parseLldbFunctionName(lines: List<String>): String? {
 
 // ── WAMR debug support detection ────────────────────────────────────
 
+/** The usage header `iwasm` prints for `--help` and for an option it does not know. */
+private val IWASM_USAGE_LINE = Regex("^Usage: iwasm", RegexOption.MULTILINE)
+
+/** The `-g=ip:port` entry of the option list, not a `-g=` argument on a command line. */
+private val IWASM_DEBUG_OPTION_LINE = Regex("""^\s*-g=""", RegexOption.MULTILINE)
+
 /**
  * Detects whether iwasm output indicates the `-g` debug
  * option is not supported by the current build.
  *
  * When iwasm is built without `WAMR_BUILD_DEBUG_INTERP=1`,
  * the `-g=ip:port` argument is unrecognized. iwasm then
- * prints its help/usage text and exits. The help text from
- * a non-debug build will contain the usage header (e.g.
- * "Usage:" or "iwasm") but will NOT contain the `-g=`
- * option description, because that line is conditionally
- * compiled only when `WASM_ENABLE_DEBUG_INTERP != 0`.
+ * prints its help/usage text and exits. The option list of
+ * such a build has no `-g=` entry, because that line is
+ * conditionally compiled only when
+ * `WASM_ENABLE_DEBUG_INTERP != 0`.
+ *
+ * [output] may be the `--help` text or a whole process log,
+ * including an echoed command line.
  */
-fun looksLikeWamrDebugNotSupported(output: String): Boolean {
-    if (output.isBlank()) return false
-    val looksLikeHelp = output.contains("Usage:") ||
-        output.contains("iwasm") && output.contains("--")
-    val hasDebugOption = output.contains("-g=")
-    return looksLikeHelp && !hasDebugOption
-}
+fun looksLikeWamrDebugNotSupported(output: String): Boolean =
+    IWASM_USAGE_LINE.containsMatchIn(output) && !IWASM_DEBUG_OPTION_LINE.containsMatchIn(output)
