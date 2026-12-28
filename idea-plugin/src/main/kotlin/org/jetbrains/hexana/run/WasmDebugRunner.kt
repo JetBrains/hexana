@@ -8,6 +8,7 @@ import com.intellij.execution.configurations.RunProfileState
 import com.intellij.execution.configurations.RunnerSettings
 import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.filters.TextConsoleBuilderFactory
+import com.intellij.execution.process.CapturingProcessHandler
 import com.intellij.execution.process.OSProcessHandler
 import com.intellij.execution.process.ProcessAdapter
 import com.intellij.execution.process.ProcessEvent
@@ -177,7 +178,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      * Result holder for the blocking preparatory work that must
      * complete before the WAMR debug session UI is created.
      */
-    private class WamrPrepResult(
+    internal class WamrPrepResult(
         val iwasmHandler: OSProcessHandler,
         val dwarfResolver: WasmDwarfVariableResolver?,
         val debugHost: String,
@@ -188,7 +189,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      * Result holder for the blocking preparatory work for a Wasmtime
      * gdbstub debug session.
      */
-    private class WasmtimeGdbPrepResult(
+    internal class WasmtimeGdbPrepResult(
         val wasmtimeHandler: OSProcessHandler,
         val dwarfResolver: WasmDwarfVariableResolver?,
         val debugHost: String,
@@ -279,7 +280,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      * wasmtime with `-g <host>:<port>`, and waits for the readiness line.
      * Intended to run inside a modal progress task.
      */
-    private fun prepareWasmtimeGdbSession(
+    internal fun prepareWasmtimeGdbSession(
         configuration: WasmRunConfiguration,
         environment: ExecutionEnvironment,
     ): WasmtimeGdbPrepResult {
@@ -288,7 +289,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         }
 
         // Probe whether this wasmtime version supports the gdbstub flag.
-        probeWasmtimeGdbSupport(wasmtimePath)
+        probeWasmtimeGdbSupport(wasmtimePath, configuration.workingDirectory)
 
         // Pick a free ephemeral port the same way WAMR does.
         val debugHost = WamrDebugCommandLineState.DEFAULT_DEBUG_HOST
@@ -441,15 +442,19 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      * is intended to run inside a modal progress task so the
      * EDT stays responsive.
      */
-    private fun prepareWamrSession(
+    internal fun prepareWamrSession(
         configuration: WasmRunConfiguration,
     ): WamrPrepResult {
         val debugHost = WamrDebugCommandLineState.DEFAULT_DEBUG_HOST
         val debugPort = allocateFreePort()
-        val buildResult = WamrDebugCommandLineState.buildWamrArguments(configuration, debugHost, debugPort)
         val iwasmPath = configuration.wamrPath.ifBlank {
             WasmRuntimeSettings.getInstance().effectiveWamrPath()
         }
+        // Before the arguments are built, so that a rejected start writes no import stubs.
+        // With stubs iwasm starts in their temp directory, where a relative path cannot
+        // name it anyway, so the configured working directory is the one to probe in.
+        probeWamrDebugSupport(iwasmPath, configuration.workingDirectory)
+        val buildResult = WamrDebugCommandLineState.buildWamrArguments(configuration, debugHost, debugPort)
 
         // Step 1: Start iwasm with debug server
         val iwasmCommandLine = GeneralCommandLine().apply {
@@ -511,20 +516,12 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         if (iwasmHandler.isProcessTerminated) {
             val output = iwasmOutput.joinToString("").trim()
             val exitCode = iwasmHandler.exitCode
-            val details = buildString {
-                append("WAMR (iwasm) process terminated before debug ")
-                append("server started (exit code $exitCode).")
-                if (looksLikeWamrDebugNotSupported(output)) {
-                    append("\n\nThe installed iwasm does not support ")
-                    append("the \"-g\" debug option. This means it ")
-                    append("was built without debug interpreter ")
-                    append("support.")
-                    append("\n\nRebuild iwasm with:")
-                    append("\n  cmake .. -DWAMR_BUILD_DEBUG_INTERP=1")
-                    append("\n  make")
-                    append("\n\nSee: https://bytecodealliance.github.io")
-                    append("/wamr.dev/blog/wamr-source-debugging-basic/")
-                } else {
+            val details = if (looksLikeWamrDebugNotSupported(output)) {
+                wamrWithoutDebugServerMessage(iwasmPath)
+            } else {
+                buildString {
+                    append("WAMR (iwasm) process terminated before debug ")
+                    append("server started (exit code $exitCode).")
                     if (output.isNotEmpty()) {
                         append("\n\niwasm output:\n")
                         append(output)
@@ -583,11 +580,20 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
          */
         private const val WASMTIME_GDB_READY_TIMEOUT_MS = 15_000L
 
+        private const val PROBE_TIMEOUT_MS = 10_000
+
         /**
          * Text fragment wasmtime includes in the `--help` output for the
          * gdbstub flag. Used by [probeWasmtimeGdbSupport] to detect support.
          */
         internal const val WASMTIME_GDB_HELP_MARKER = "--gdbstub"
+
+        /**
+         * The usage line of `wasmtime run --help`. Tells the help text apart from the
+         * output of a wasmtime that fails. Any program name is accepted, because
+         * wasmtime prints the name it was started under.
+         */
+        private val WASMTIME_RUN_USAGE_LINE = Regex("""^Usage: .+ run \[OPTIONS]""", RegexOption.MULTILINE)
 
         /** Default LLDB executable name, resolved via PATH. */
         internal val DEFAULT_LLDB_PATH = if (SystemInfo.isWindows) "lldb.exe" else "lldb"
@@ -749,43 +755,63 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
          * gdbstub flag by running `wasmtime run --help` on a background
          * thread and checking for [WASMTIME_GDB_HELP_MARKER] in the output.
          *
-         * Throws [ExecutionException] with a clear message when the flag is
-         * absent so the session fails early rather than hanging with no useful
-         * feedback.
+         * Throws [ExecutionException] with a clear message when the help text
+         * has no such flag, so the session fails early rather than hanging with
+         * no useful feedback. Any other output says nothing about the flag.
          */
-        internal fun probeWasmtimeGdbSupport(wasmtimePath: String) {
-            val helpOutput = try {
-                val cmd = GeneralCommandLine(wasmtimePath, "run", "--help")
-                val process = cmd.createProcess()
-                val stdout = process.inputStream.bufferedReader().readText()
-                val stderr = process.errorStream.bufferedReader().readText()
-                process.waitFor()
-                stdout + stderr
-            } catch (e: Exception) {
-                LOG.warn("Could not probe wasmtime gdbstub support: ${e.message}")
-                // Probe failed (e.g. wasmtime not on PATH). Proceed; the actual
-                // launch will fail with a more informative OS error.
-                return
+        internal fun probeWasmtimeGdbSupport(wasmtimePath: String, workingDirectory: String = "") {
+            // Probe failed (e.g. wasmtime not on PATH): proceed, the actual
+            // launch will fail with a more informative OS error.
+            val helpOutput = readOutput(workingDirectory, wasmtimePath, "run", "--help") ?: return
+            val isRunHelp = WASMTIME_RUN_USAGE_LINE.containsMatchIn(helpOutput)
+
+            if (isRunHelp && !helpOutput.contains(WASMTIME_GDB_HELP_MARKER)) {
+                // The version helps to tell an old wasmtime from a build
+                // without the `gdbstub` cargo feature.
+                val version = readOutput(workingDirectory, wasmtimePath, "--version")?.trim()
+                val versionSuffix = if (version.isNullOrBlank()) "" else " ($version)"
+                throw ExecutionException(
+                    "This wasmtime build has no debug server (-g): ${displayedPath(wasmtimePath)}$versionSuffix. " +
+                        "Use an official release binary from https://github.com/bytecodealliance/wasmtime/releases. " +
+                        "Versions below 44 are too old."
+                )
+            }
+        }
+
+        /**
+         * Probes whether the iwasm at [iwasmPath] was built with a debug
+         * server, by reading the option list of `iwasm --help`. Throws
+         * [ExecutionException] when it was not. Does nothing when the help
+         * text cannot be obtained.
+         */
+        internal fun probeWamrDebugSupport(iwasmPath: String, workingDirectory: String = "") {
+            val helpOutput = readOutput(workingDirectory, iwasmPath, "--help") ?: return
+            if (looksLikeWamrDebugNotSupported(helpOutput)) {
+                throw ExecutionException(wamrWithoutDebugServerMessage(iwasmPath))
+            }
+        }
+
+        private fun wamrWithoutDebugServerMessage(iwasmPath: String): String =
+            "This iwasm build has no debug server (-g): ${displayedPath(iwasmPath)}. " +
+                "Use an iwasm built with WAMR_BUILD_DEBUG_INTERP=1."
+
+        /** A bare command name with the file it stands for on PATH; anything else unchanged. */
+        internal fun displayedPath(executable: String): String =
+            if (executable.contains('/') || executable.contains('\\')) {
+                executable
+            } else {
+                PathEnvironmentVariableUtil.findInPath(executable)?.absolutePath ?: executable
             }
 
-            if (!helpOutput.contains(WASMTIME_GDB_HELP_MARKER)) {
-                // Try to extract the version from `wasmtime --version` for a
-                // clearer error message.
-                val version = try {
-                    val cmd = GeneralCommandLine(wasmtimePath, "--version")
-                    val process = cmd.createProcess()
-                    process.inputStream.bufferedReader().readText().trim().also { process.waitFor() }
-                } catch (_: Exception) { null }
-
-                val msg = if (version.isNullOrBlank()) {
-                    "wasmtime does not support guest debugging (-g / --gdbstub). " +
-                        "Update to a recent wasmtime (44+)."
-                } else {
-                    "$version does not support guest debugging (-g / --gdbstub). " +
-                        "Update to a recent wasmtime (44+)."
-                }
-                throw ExecutionException(msg)
-            }
+        /** Stdout and stderr of a short probe command, or `null` when it cannot be run. */
+        private fun readOutput(workingDirectory: String, executable: String, vararg parameters: String): String? = try {
+            val commandLine = GeneralCommandLine(executable, *parameters)
+                .withWorkDirectory(workingDirectory.ifBlank { null })
+            val output = CapturingProcessHandler(commandLine).runProcess(PROBE_TIMEOUT_MS)
+            if (output.isTimeout) null else output.stdout + output.stderr
+        } catch (e: ExecutionException) {
+            LOG.warn("Could not run $executable ${parameters.joinToString(" ")}: ${e.message}")
+            null
         }
 
         /**

@@ -392,4 +392,107 @@ class LldbOutputParserTest {
         assertEquals(false, looksLikeWamrDebugNotSupported(""))
         assertEquals(false, looksLikeWamrDebugNotSupported("   "))
     }
+
+    @Test
+    fun wamrHelpOfBuildWithoutDebugServer() {
+        assertTrue(looksLikeWamrDebugNotSupported(iwasmHelpWithoutDebugServer))
+    }
+
+    @Test
+    fun wamrHelpOfBuildWithDebugServer() {
+        assertEquals(false, looksLikeWamrDebugNotSupported(iwasmHelpWithDebugServer))
+    }
+
+    @Test
+    fun wamrCommandLineIsNotTakenForTheDebugOption() {
+        val output = "/opt/homebrew/bin/iwasm -g=127.0.0.1:64857 -f _start /tmp/a.wasm\n$iwasmHelpWithoutDebugServer"
+        assertTrue(looksLikeWamrDebugNotSupported(output))
+    }
+
+    @Test
+    fun wamrOtherFailureWithCommandLineIsNotAMissingDebugServer() {
+        val output = "/usr/local/bin/iwasm -g=127.0.0.1:64857 --dir=. /tmp/a.wasm\nWASM module load failed: magic header not detected"
+        assertEquals(false, looksLikeWamrDebugNotSupported(output))
+    }
+
+    // `iwasm --help` of WAMR 2.4.5: the Homebrew build, then a build with WAMR_BUILD_DEBUG_INTERP=1.
+
+    private val iwasmHelpWithoutDebugServer = """
+        |Usage: iwasm [-options] wasm_file [args...]
+        |options:
+        |  -f|--function name       Specify a function name of the module to run rather
+        |                           than main
+        |  -v=n                     Set log verbose level (0 to 5, default is 2) larger
+        |                           level with more log
+        |  --interp                 Run the wasm app with interpreter mode
+        |  --stack-size=n           Set maximum stack size in bytes, default is 64 KB
+        |  --heap-size=n            Set maximum heap size in bytes, default is 0 KB when libc wasi is enabled
+        |  --repl                   Start a very simple REPL (read-eval-print-loop) mode
+        |                           that runs commands in the form of "FUNC ARG..."
+        |  --env=<env>              Pass wasi environment variables with "key=value"
+        |                           to the program, for example:
+        |                             --env="key1=value1" --env="key2=value2"
+        |  --dir=<dir>              Grant wasi access to the given host directories
+        |                           to the program, for example:
+        |                             --dir=<dir1> --dir=<dir2>
+        |  --map-dir=<guest::host>  Grant wasi access to the given host directories
+        |                           to the program at a specific guest path, for example:
+        |                             --map-dir=<guest-path1::host-path1> --map-dir=<guest-path2::host-path2>
+        |  --addr-pool=<addr/mask>  Grant wasi access to the given network addresses in
+        |                           CIDR notation to the program, separated with ',',
+        |                           for example:
+        |                             --addr-pool=1.2.3.4/15,2.3.4.5/16
+        |  --allow-resolve=<domain> Allow the lookup of the specific domain name or domain
+        |                           name suffixes using a wildcard, for example:
+        |                           --allow-resolve=example.com # allow the lookup of the specific domain
+        |                           --allow-resolve=*.example.com # allow the lookup of all subdomains
+        |                           --allow-resolve=* # allow any lookup
+        |  --native-lib=<lib>       Register native libraries to the WASM module, which
+        |                           are shared object (.so) files, for example:
+        |                             --native-lib=test1.so --native-lib=test2.so
+        |  --module-path=<path>     Indicate a module search path. default is current
+        |                           directory('./')
+        |  --version                Show version information
+    """.trimMargin()
+
+    private val iwasmHelpWithDebugServer = """
+        |Usage: iwasm [-options] wasm_file [args...]
+        |options:
+        |  -f|--function name       Specify a function name of the module to run rather
+        |                           than main
+        |  -v=n                     Set log verbose level (0 to 5, default is 2) larger
+        |                           level with more log
+        |  --interp                 Run the wasm app with interpreter mode
+        |  --stack-size=n           Set maximum stack size in bytes, default is 64 KB
+        |  --heap-size=n            Set maximum heap size in bytes, default is 0 KB when libc wasi is enabled
+        |  --repl                   Start a very simple REPL (read-eval-print-loop) mode
+        |                           that runs commands in the form of "FUNC ARG..."
+        |  --env=<env>              Pass wasi environment variables with "key=value"
+        |                           to the program, for example:
+        |                             --env="key1=value1" --env="key2=value2"
+        |  --dir=<dir>              Grant wasi access to the given host directories
+        |                           to the program, for example:
+        |                             --dir=<dir1> --dir=<dir2>
+        |  --map-dir=<guest::host>  Grant wasi access to the given host directories
+        |                           to the program at a specific guest path, for example:
+        |                             --map-dir=<guest-path1::host-path1> --map-dir=<guest-path2::host-path2>
+        |  --addr-pool=<addr/mask>  Grant wasi access to the given network addresses in
+        |                           CIDR notation to the program, separated with ',',
+        |                           for example:
+        |                             --addr-pool=1.2.3.4/15,2.3.4.5/16
+        |  --allow-resolve=<domain> Allow the lookup of the specific domain name or domain
+        |                           name suffixes using a wildcard, for example:
+        |                           --allow-resolve=example.com # allow the lookup of the specific domain
+        |                           --allow-resolve=*.example.com # allow the lookup of all subdomains
+        |                           --allow-resolve=* # allow any lookup
+        |  --native-lib=<lib>       Register native libraries to the WASM module, which
+        |                           are shared object (.so) files, for example:
+        |                             --native-lib=test1.so --native-lib=test2.so
+        |  --timeout=ms             Set the maximum execution time in ms.
+        |                           If it expires, the runtime aborts the execution
+        |                           with a trap.
+        |  -g=ip:port               Set the debug sever address, default is debug disabled
+        |                             if port is 0, then a random port will be used
+        |  --version                Show version information
+    """.trimMargin()
 }
