@@ -2,3 +2,9 @@
 defaultIdeType = "IntellijIdea"
 defaultIdeVersion = "2026.2"
 defaultSinceBuild = "252"
+# The test framework is published by build number, so each version of a test task also has its build.
+defaultIdeBuild = "262.8665.258"
+nextIdeVersion = "2026.3"
+nextIdeBuild = "263.7307.200"
+floorIdeVersion = "2025.2"
+floorIdeBuild = "252.23892.409"

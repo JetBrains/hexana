@@ -7,8 +7,10 @@ import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
 import org.jetbrains.intellij.platform.gradle.tasks.PublishPluginTask
 import org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask
 import org.jetbrains.intellij.platform.gradle.tasks.SignPluginTask
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
 import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 plugins {
     id("java")
@@ -40,6 +42,8 @@ val hexanaPublishPluginArchiveFile =
     providers.gradleProperty("hexanaPublishPluginArchiveFile").orNull?.takeIf { it.isNotBlank() }
 val hexanaPublishChannel = providers.gradleProperty("hexanaPublishChannel").orNull?.takeIf { it.isNotBlank() }
 val defaultIdeaType = ideLibs.versions.defaultIdeType.map(IntelliJPlatformType::valueOf)
+// Checks binary compatibility with the default and the next IDE only; see the verifyPlugin section at the end.
+val verifyCompatibilityOnly = providers.gradleProperty("verifyCompatibilityOnly").isPresent
 version = when (hexanaBuild) {
     "release" -> {
         baseVersion
@@ -81,6 +85,8 @@ dependencies {
         // AbstractRerunFailedTestsAction) lives in the testRunner plugin's content modules,
         // which are not on the default compile classpath.
         bundledModules("intellij.platform.smRunner", "intellij.platform.testRunner")
+        // The platform's client for the Debug Adapter Protocol. Only src/native-debug may use it.
+        bundledModules("intellij.platform.dap")
         // Java / Maven / Gradle / JavaScript ship only in IntelliJ IDEA. Other IDEs (CLion,
         // RustRover via -PtestIdeType) don't bundle them, and `bundledPlugins` has no
         // "optional" form — requesting them there fails intellijPlatformRuntimeClasspath
@@ -155,16 +161,31 @@ intellijPlatform {
     }
 
     pluginConfiguration {
+        if (verifyCompatibilityOnly) {
+            // The Verifier refuses the long dash of the public name.
+            name = "Hexana - WebAssembly & Binary Inspector"
+        }
         ideaVersion {
             sinceBuild = ideLibs.versions.defaultSinceBuild.get()
         }
     }
 
     pluginVerification {
+        if (verifyCompatibilityOnly) {
+            failureLevel = listOf(
+                VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+                VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
+                VerifyPluginTask.FailureLevel.MISSING_DEPENDENCIES,
+            )
+        }
         ides {
             create(defaultIdeaType, ideLibs.versions.defaultIdeVersion) {
                 useInstaller = false
             }
+            create(defaultIdeaType, ideLibs.versions.nextIdeVersion) {
+                useInstaller = false
+            }
+            if (verifyCompatibilityOnly) return@ides
             // Cross-IDE checks for the "installable in any JetBrains IDE" goal: these IDEs
             // lack the Java/Maven/Gradle/JS plugins, so the verifier confirms the core loads
             // and no extension references a missing (Java-only) EP. Explicit entries — not
@@ -562,14 +583,139 @@ tasks.withType<PrepareSandboxTask>().configureEach {
     }
 }
 
-// The idea-plugin unit tests exercise the suite run configuration classes directly
+// Debugging of native programs through the platform's DAP client. A content module like suiteRunner, because
+// intellij.platform.dap is not in every IDE.
+val nativeDebug: SourceSet = sourceSets.create("nativeDebug") {
+    kotlin {
+        srcDir("src/native-debug/kotlin")
+    }
+    resources.srcDir("src/native-debug/resources")
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+}
+
+kotlin.target.compilations.named("nativeDebug") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
+val nativeDebugJar = tasks.register<Jar>("nativeDebugJar") {
+    archiveFileName.set("org.jetbrains.hexana.nativeDebug.jar")
+    from(nativeDebug.output)
+}
+
+tasks.withType<PrepareSandboxTask>().configureEach {
+    from(nativeDebugJar) {
+        into(pluginName.map { "$it/lib/modules" })
+    }
+}
+
+// The idea-plugin unit tests exercise the suite run configuration and native debugging classes directly
 // (including internal declarations, hence the friend-path association).
 sourceSets.test {
-    compileClasspath += suiteRunner.output
-    runtimeClasspath += suiteRunner.output
+    compileClasspath += suiteRunner.output + nativeDebug.output
+    runtimeClasspath += suiteRunner.output + nativeDebug.output
 }
 kotlin.target.compilations.named("test") {
     associateWith(kotlin.target.compilations.getByName("suiteRunner"))
+    associateWith(kotlin.target.compilations.getByName("nativeDebug"))
+}
+
+// --- Tests of native debugging -------------------------------------------------
+// The normal test task runs them in the default IDE. The tasks below run the same class files in other IDEs, as users
+// do. They download IDEs, so neither `check` nor a TeamCity list has them.
+
+val nativeDebugTests = "org.jetbrains.hexana.debugger"
+val nativeDebugOldIdeTest = "$nativeDebugTests.NativeDebugOldIdeTest"
+val nativeDebugWithoutDapTest = "$nativeDebugTests.NativeDebugWithoutDapTest"
+
+fun Test.runNativeDebugTests() {
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+}
+
+tasks.test {
+    // The tests with a real lldb-dap run only with -PrequireLldbDap. Then a missing lldb-dap or C compiler fails them.
+    if (providers.gradleProperty("requireLldbDap").isPresent) systemProperty("hexana.requireLldbDap", "true")
+    filter {
+        excludeTestsMatching(nativeDebugOldIdeTest)
+        excludeTestsMatching(nativeDebugWithoutDapTest)
+    }
+}
+
+val testNativeDebugOn263 = intellijPlatformTesting.testIde.register("testNativeDebugOn263") {
+    version = ideLibs.versions.nextIdeVersion
+    useInstaller = false
+    plugins {
+        bundledModule("intellij.platform.dap")
+    }
+    task {
+        description = "Runs the tests of native debugging, compiled for the default IDE, in IDEA 2026.3."
+        runNativeDebugTests()
+        systemProperty("hexana.requireLldbDap", "true")
+        filter {
+            includeTestsMatching("$nativeDebugTests.*")
+            excludeTestsMatching(nativeDebugOldIdeTest)
+            excludeTestsMatching(nativeDebugWithoutDapTest)
+        }
+    }
+}
+
+val testNativeDebugOnFloor = intellijPlatformTesting.testIde.register("testNativeDebugOnFloor") {
+    type = IntelliJPlatformType.IntellijIdeaUltimate
+    version = ideLibs.versions.floorIdeVersion
+    useInstaller = false
+    plugins {
+        bundledPlugin("com.intellij.mcpServer")
+    }
+    task {
+        description = "Checks in IDEA 2025.2 that Hexana loads and does not offer native debugging."
+        runNativeDebugTests()
+        filter { includeTestsMatching(nativeDebugOldIdeTest) }
+    }
+}
+
+val nativeDebugJarWithoutDap = tasks.register<Jar>("nativeDebugJarWithoutDap") {
+    description = "The native debugging module with a dependency that no IDE has."
+    archiveFileName.set("org.jetbrains.hexana.nativeDebug.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("native-debug-without-dap"))
+    from(nativeDebug.output) {
+        filesMatching("org.jetbrains.hexana.nativeDebug.xml") {
+            filter { it.replace("\"intellij.platform.dap\"", "\"intellij.platform.absent\"") }
+        }
+    }
+}
+
+val testNativeDebugWithoutDap = intellijPlatformTesting.testIde.register("testNativeDebugWithoutDap") {
+    task {
+        description = "Checks that Hexana loads in an IDE without the platform module intellij.platform.dap."
+        runNativeDebugTests()
+        filter { includeTestsMatching(nativeDebugWithoutDapTest) }
+    }
+    prepareSandboxTask {
+        dependsOn(nativeDebugJarWithoutDap)
+        val brokenJar = nativeDebugJarWithoutDap.flatMap { it.archiveFile }
+        inputs.file(brokenJar)
+        doLast {
+            val modules = defaultDestinationDirectory.get().asFile.resolve("${pluginName.get()}/lib/modules")
+            brokenJar.get().asFile.copyTo(modules.resolve(brokenJar.get().asFile.name), overwrite = true)
+        }
+    }
+}
+
+// The framework has to fit the IDE of the task. It is published by build number only.
+dependencies {
+    intellijPlatform {
+        mapOf(
+            testNativeDebugOn263.name to ideLibs.versions.nextIdeBuild,
+            testNativeDebugOnFloor.name to ideLibs.versions.floorIdeBuild,
+            testNativeDebugWithoutDap.name to ideLibs.versions.defaultIdeBuild,
+        ).forEach { (task, build) ->
+            testFramework(
+                org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform,
+                build.get(),
+                configurationName = "intellijPlatformTestDependencies_$task",
+            )
+        }
+    }
 }
 
 // --- Third-party notices -----------------------------------------------------
@@ -640,6 +786,77 @@ val verifyPluginThirdPartyNotices = tasks.register("verifyPluginThirdPartyNotice
     }
 }
 
+val verifyNativeDebugPackaging = tasks.register("verifyNativeDebugPackaging") {
+    group = "verification"
+    description = "Verifies that the plugin ZIP has the native debugging module, and only in its own jar."
+    val pluginArchive = tasks.named<Zip>("buildPlugin").flatMap { it.archiveFile }
+    dependsOn(tasks.named("buildPlugin"))
+    inputs.file(pluginArchive)
+
+    doLast {
+        val moduleJar = "/lib/modules/org.jetbrains.hexana.nativeDebug.jar"
+        val local = "org/jetbrains/hexana/debugger/local/"
+        val api = "org/jetbrains/hexana/debugger/api/"
+        val problems = mutableListOf<String>()
+        ZipFile(pluginArchive.get().asFile).use { zip ->
+            val jars = zip.entries().asSequence().filter { it.name.endsWith(".jar") }.associate { entry ->
+                entry.name to ZipInputStream(zip.getInputStream(entry)).use { jar ->
+                    generateSequence { jar.nextEntry }.map { it.name }.toSet()
+                }
+            }
+            val modules = jars.filterKeys { it.endsWith(moduleJar) }
+            if (modules.size != 1) problems += "expected one entry *$moduleJar, found ${modules.keys}"
+            for ((name, content) in modules) {
+                logger.lifecycle("Native debugging module: $name")
+                for (required in listOf("org.jetbrains.hexana.nativeDebug.xml", "${local}NativeDebugRunner.class")) {
+                    if (required !in content) problems += "$name has no $required"
+                }
+                if (content.any { it.startsWith(api) && it.endsWith(".class") }) problems += "$name has classes of $api"
+            }
+            for ((name, content) in jars - modules.keys) {
+                if (content.any { it.startsWith(local) && it.endsWith(".class") }) problems += "$name has classes of $local"
+            }
+        }
+        if (problems.isNotEmpty()) {
+            throw GradleException("Native debugging is not packaged correctly:\n" + problems.joinToString("\n") { "  $it" })
+        }
+    }
+}
+
 tasks.named("buildPlugin") {
-    finalizedBy(verifyPluginThirdPartyNotices)
+    finalizedBy(verifyPluginThirdPartyNotices, verifyNativeDebugPackaging)
+}
+
+// --- verifyPlugin -PverifyCompatibilityOnly ------------------------------------
+// The whole plugin has uses of internal API, so INTERNAL_API_USAGES can't be a failure level. The new package must not
+// have any, and that is read from the Verifier's own reports.
+if (verifyCompatibilityOnly) {
+    tasks.named<VerifyPluginTask>("verifyPlugin") {
+        val reports = layout.buildDirectory.dir("reports/pluginVerifier")
+        val expectedIdes = listOf("IU-262.", "IU-263.")
+        doFirst { reports.get().asFile.deleteRecursively() }
+        doLast {
+            val problems = mutableListOf<String>()
+            for (prefix in expectedIdes) {
+                val verdicts = reports.get().asFile.listFiles().orEmpty()
+                    .filter { it.name.startsWith(prefix) }
+                    .flatMap { ide -> ide.resolve("plugins/org.jetbrains.hexana").listFiles().orEmpty().toList() }
+                    .map { it.resolve("verification-verdict.txt") }
+                    .filter { it.isFile }
+                if (verdicts.isEmpty()) problems += "no report for $prefix*"
+                for (file in verdicts) {
+                    val ide = file.parentFile.parentFile.parentFile.parentFile.name
+                    val verdict = file.readText().trim()
+                    val internal = file.resolveSibling("internal-api-usages.txt").takeIf { it.isFile }?.readLines().orEmpty()
+                        .filter { "org.jetbrains.hexana.debugger" in it }
+                    logger.lifecycle("$ide: $verdict; internal API in org.jetbrains.hexana.debugger: ${internal.size}")
+                    if (!verdict.startsWith("Compatible")) problems += "$ide: $verdict"
+                    internal.mapTo(problems) { "$ide: $it" }
+                }
+            }
+            if (problems.isNotEmpty()) {
+                throw GradleException("Not compatible:\n" + problems.joinToString("\n") { "  $it" })
+            }
+        }
+    }
 }

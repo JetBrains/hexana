@@ -29,6 +29,8 @@ Read these files before making structural changes:
   - Compose UI embedded into the IntelliJ editor UI. Native panels live here: `NativeDisassemblyPanel.kt` (format-agnostic llvm-objdump-backed listing with ELF/Mach-O/PE address-mapping branches), `NativeInfoPanels.kt` (Debug Context + Debug Info), and `NativeSourceNavigation.kt` (open-source-line plumbing).
 - `nativebin/`:
   - native-binary IDE helpers that aren't editor panels — currently `NativeDebugCompanionScanner.kt` (ELF build-id / debuglink, Mach-O UUID + dSYM, PE CodeView/PDB, plus nearby `.debug`/`.dbg`/core sweep).
+- `debugger/api/` and `src/native-debug/`:
+  - debugging of native programs for other language plugins. The contract (`NativeDebugProvider`) is in `main`; the lldb-dap session is the content module `org.jetbrains.hexana.nativeDebug`, the only code that may use `com.intellij.platform.dap`. The tests also run in other IDEs: `testNativeDebugOn263`, `testNativeDebugOnFloor`, `testNativeDebugWithoutDap`.
 - `wat/`:
   - WAT language support, syntax highlighting, navigation, resolve, inspections/filtering.
 - `wit/`:
@@ -161,6 +163,8 @@ Testing conventions already used here:
 ## Commands
 
 - Run plugin tests: `./gradlew :idea-plugin:test`
+- Also run the native debugging tests with a real lldb-dap (skipped otherwise): add `-PrequireLldbDap`
+- Check binary compatibility with the default and next IDE: `./gradlew :idea-plugin:verifyPlugin -PverifyCompatibilityOnly`
 - Launch sandbox IDE: `./gradlew :idea-plugin:runIde`
 - Build plugin ZIP: `./gradlew :idea-plugin:buildPlugin`
 - Build FUS scheme: `./gradlew :idea-plugin:buildEventsScheme`

@@ -598,7 +598,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         /** Default LLDB executable name, resolved via PATH. */
         internal val DEFAULT_LLDB_PATH = if (SystemInfo.isWindows) "lldb.exe" else "lldb"
 
-        private const val DISABLE_EXTERNAL_SYMBOL_LOOKUP_COMMAND =
+        internal const val DISABLE_EXTERNAL_SYMBOL_LOOKUP_COMMAND =
             "settings set symbols.enable-external-lookup false"
 
         internal fun buildWasmtimeLldbParameters(
@@ -675,7 +675,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
          * extracts the numeric version suffix, and returns their full
          * paths sorted by version descending (newest first).
          */
-        private fun discoverVersionedFiles(directory: File, prefix: String): List<String> {
+        internal fun discoverVersionedFiles(directory: File, prefix: String): List<String> {
             val entries = directory.listFiles() ?: return emptyList()
             return entries
                 .filter { it.name.startsWith(prefix) }

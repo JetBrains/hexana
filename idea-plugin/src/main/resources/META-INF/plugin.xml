@@ -93,6 +93,9 @@
              intellij.platform.testRunner are registered module names; skipped on
              2025.2/2025.3 (no suite run configuration there, everything else works). -->
         <module name="org.jetbrains.hexana.suiteRunner"/>
+        <!-- Debugging of native programs for language plugins, through the platform's DAP client.
+             Skipped where the IDE has no intellij.platform.dap. -->
+        <module name="org.jetbrains.hexana.nativeDebug"/>
     </content>
 
     <!-- Extension points defined by the plugin.
@@ -103,6 +106,11 @@
              Java-gated config (org.jetbrains.hexana.java.xml). Core no-ops when absent. -->
         <extensionPoint name="symbolNavigator"
                         interface="org.jetbrains.hexana.navigation.SymbolNavigator"
+                        dynamic="true"/>
+        <!-- Lets a language plugin debug its native programs with Hexana. Here and not in the
+             nativeDebug module, so that its extension is valid also where that module is skipped. -->
+        <extensionPoint name="nativeDebugProvider"
+                        interface="org.jetbrains.hexana.debugger.api.NativeDebugProvider"
                         dynamic="true"/>
     </extensionPoints>
 
@@ -120,6 +128,9 @@
         <registryKey key="hexana.feedback.in.ide.enabled"
                      defaultValue="true"
                      description="Show the in-IDE Hexana feedback action in the Hexana editor feedback popup. Disabled by default while the feedback submission flow is gated."/>
+        <registryKey key="hexana.native.debugger.lldbDap"
+                     defaultValue=""
+                     description="Path to the lldb-dap executable for debugging native programs. Leave empty to search for it."/>
 
         <postStartupActivity implementation="org.jetbrains.hexana.whatsnew.HexanaWhatsNewStartupActivity"
                              order="last"/>
