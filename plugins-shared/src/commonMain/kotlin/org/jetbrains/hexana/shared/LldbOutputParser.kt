@@ -15,14 +15,24 @@ package org.jetbrains.hexana.shared
  * Represents a stop event parsed from a single LLDB output line.
  */
 sealed class LldbStopEvent {
-    data class BreakpointHit(val threadId: Int, val breakpointId: String) : LldbStopEvent()
+    /**
+     * [breakpointIds] holds every id of the stop in LLDB's order, [breakpointId] the first of them. A stop without an id
+     * has an empty list and an empty [breakpointId].
+     */
+    data class BreakpointHit(
+        val threadId: Int,
+        val breakpointId: String,
+        val breakpointIds: List<String> = listOf(breakpointId).filter { it.isNotEmpty() },
+    ) : LldbStopEvent()
     data object Stepped : LldbStopEvent()
     data object StoppedAtEntry : LldbStopEvent()
     data class ProcessExited(val exitCode: Int) : LldbStopEvent()
 }
 
 private val BREAKPOINT_STOP_PATTERN =
-    """thread #(\d+).*stop reason = breakpoint (\d+\.\d+)""".toRegex()
+    """thread #(\d+).*stop reason = breakpoint (\d+\.\d+(?:[\s,]+\d+\.\d+)*)""".toRegex()
+
+private val BREAKPOINT_ID_SEPARATOR = """[\s,]+""".toRegex()
 
 private val THREAD_ID_PATTERN =
     """thread #(\d+)""".toRegex()
@@ -35,6 +45,7 @@ private val EXIT_PATTERN =
  *
  * Common patterns:
  * - `* thread #1, stop reason = breakpoint 1.1`
+ * - `* thread #1, stop reason = breakpoint 1.1 2.1` (several breakpoints on one instruction)
  * - `* thread #1, stop reason = EXC_BREAKPOINT (code=1, subcode=0x...)`
  * - `* thread #1, stop reason = step in`
  * - `* thread #1, stop reason = plan complete`
@@ -64,9 +75,11 @@ fun parseLldbStopEvent(line: String): LldbStopEvent? {
     ) {
         val match = BREAKPOINT_STOP_PATTERN.find(trimmed)
         return if (match != null) {
+            val ids = match.groupValues[2].split(BREAKPOINT_ID_SEPARATOR)
             LldbStopEvent.BreakpointHit(
                 threadId = match.groupValues[1].toIntOrNull() ?: 1,
-                breakpointId = match.groupValues[2],
+                breakpointId = ids.first(),
+                breakpointIds = ids,
             )
         } else {
             val tid = THREAD_ID_PATTERN.find(trimmed)?.groupValues?.get(1)?.toIntOrNull() ?: 1

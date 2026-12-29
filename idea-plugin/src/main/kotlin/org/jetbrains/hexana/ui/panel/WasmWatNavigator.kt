@@ -8,14 +8,20 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.focus.FocusRequester
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.hexana.document.format.BinaryChunk
 import org.jetbrains.hexana.document.format.ChunkId
+import org.jetbrains.hexana.document.format.RenderTokenKind
 import org.jetbrains.hexana.document.format.SectionKind
 import org.jetbrains.hexana.providers.WasmBinaryProvider
+import org.jetbrains.hexana.providers.format.RenderedRow
+import org.jetbrains.hexana.providers.format.RowKind
 import org.jetbrains.hexana.providers.format.WasmChunkTree
 import org.jetbrains.hexana.providers.format.WasmSectionKinds
 import org.jetbrains.hexana.wasm.sections.WasmTypeIndexExternalType
@@ -75,6 +81,8 @@ internal class WasmWatNavigator(
      * poll can find the row. No-op for non-big / already-decoded chunks.
      */
     private val ensureDecoded: suspend (ChunkId) -> Unit = {},
+    /** The rendered rows of a chunk, including those that are not composed. */
+    private val rowsOf: suspend (ChunkId) -> List<RenderedRow> = { emptyList() },
 ) {
     /**
      * Scroll to and focus the body of function [funcIdx] (global function
@@ -152,6 +160,19 @@ internal class WasmWatNavigator(
             }
         }
         return false
+    }
+
+    /**
+     * Scroll to the row of the instruction at [byteOffset], where the debugger
+     * stopped. That is not a navigation step of the user, so it moves no focus
+     * and leaves the history alone. Returns `false` if no section entry has the offset.
+     */
+    fun gotoOffset(byteOffset: Long): Boolean {
+        // Not chunkContainingByte: the range of a section header covers its entries too, so it may give the header.
+        val chunk = (0 until chunkTree.totalChunks).asSequence().map(chunkTree::chunkAt)
+            .firstOrNull { it is BinaryChunk.Element && byteOffset in it.byteRange } ?: return false
+        scope.launch { scrollToOffset(chunk.id, byteOffset) }
+        return true
     }
 
     fun back(): Boolean {
@@ -234,16 +255,35 @@ internal class WasmWatNavigator(
     }
 
     /**
-     * Unfold the Code section if needed, walk the chunk tree to compute the
-     * [LazyListState] item index of [target]'s chunk in the current fold
-     * state, animate-scroll there, then poll the [focusMap] briefly for the
-     * row to focus.
-     *
-     * Focus polling: composition can lag the scroll by a frame or two, so we
-     * retry up to ~250 ms before giving up. Silent give-up is fine — the
-     * scroll alone delivers most of the value.
+     * Puts the row of [byteOffset] a quarter of the viewport below the top. The
+     * rows of a small function share one item, so the place of the row in it is
+     * known only once that item is laid out.
      */
-    private suspend fun scrollAndFocus(target: NavTarget) {
+    private suspend fun scrollToOffset(chunkId: ChunkId, byteOffset: Long) {
+        val chunkItem = lazyIndexOf(NavTarget(chunkId))
+        if (chunkItem < 0) return
+        val rows = rowsOf(chunkId)
+        val rowIdx = watRowIndexAt(rows, byteOffset) ?: 0
+        val hasItemPerRow = itemCountForChunk(chunkId) > 1
+        val itemIdx = if (hasItemPerRow) chunkItem + rowIdx else chunkItem
+        val itemKey: Any = if (hasItemPerRow) bigFuncRowKey(chunkId, rowIdx) else chunkId
+        listState.scrollToItem(itemIdx)
+
+        // The panel may have been composed just now and have no layout yet.
+        val layout = withTimeoutOrNull(LAYOUT_TIMEOUT_MS) {
+            snapshotFlow { listState.layoutInfo }.first { info -> info.visibleItemsInfo.any { it.key == itemKey } }
+        } ?: return
+        val item = layout.visibleItemsInfo.first { it.key == itemKey }
+        val rowTop = if (hasItemPerRow) 0 else watRowTop(rows, rowIdx, item.size)
+        listState.scrollToItem(itemIdx, rowTop - layout.viewportSize.height / 4)
+    }
+
+    /**
+     * Unfold the Code section if needed and walk the chunk tree to compute the
+     * [LazyListState] item index of [target]'s chunk in the current fold
+     * state. Returns -1 if the chunk is not in the list.
+     */
+    private suspend fun lazyIndexOf(target: NavTarget): Int {
         unfoldSectionContaining(target.chunkId)
 
         // If the target is a big (row-virtualized) function, decode it now so
@@ -282,6 +322,19 @@ internal class WasmWatNavigator(
                 }
             }
         }
+        return lazyIdx
+    }
+
+    /**
+     * Scroll to [target]'s chunk, then poll the [focusMap] briefly for the
+     * row to focus.
+     *
+     * Focus polling: composition can lag the scroll by a frame or two, so we
+     * retry up to ~250 ms before giving up. Silent give-up is fine — the
+     * scroll alone delivers most of the value.
+     */
+    private suspend fun scrollAndFocus(target: NavTarget) {
+        val lazyIdx = lazyIndexOf(target)
         if (lazyIdx < 0) {
             return
         }
@@ -345,4 +398,32 @@ internal class WasmWatNavigator(
         }
         return null
     }
+
+    private companion object {
+        const val LAYOUT_TIMEOUT_MS = 1_000L
+    }
+}
+
+/** LazyColumn key of row [rowIdx] of a function that is rendered with one item per row. */
+internal fun bigFuncRowKey(chunkId: ChunkId, rowIdx: Int): String = "bigfunc:$chunkId:$rowIdx"
+
+/** Byte offset of the instruction in [row]: its breakpoints and the execution highlight use it. */
+internal fun watRowByteOffset(row: RenderedRow): Long? = row.editable?.opStart
+    ?: row.tokens.firstOrNull { it.kind == RenderTokenKind.OFFSET_ANNOTATION }?.sourceOffset
+
+/** Index of the row at [byteOffset], or of the nearest row before it; `null` if there is none. */
+internal fun watRowIndexAt(rows: List<RenderedRow>, byteOffset: Long): Int? {
+    val offsets = rows.map(::watRowByteOffset)
+    val exact = offsets.indexOf(byteOffset)
+    return (if (exact >= 0) exact else offsets.indexOfLast { it != null && it < byteOffset }).takeIf { it >= 0 }
+}
+
+/**
+ * Distance from the top of an item with all [rows] of a function to row [rowIdx], if the item is [itemHeight] high.
+ * Rows are equally high. The candidates of an indirect call count as collapsed, their default.
+ */
+internal fun watRowTop(rows: List<RenderedRow>, rowIdx: Int, itemHeight: Int): Int {
+    val shown = rows.map { it.kind !is RowKind.IndirectCandidate }
+    val total = shown.count { it }
+    return if (total == 0) 0 else itemHeight * shown.take(rowIdx).count { it } / total
 }

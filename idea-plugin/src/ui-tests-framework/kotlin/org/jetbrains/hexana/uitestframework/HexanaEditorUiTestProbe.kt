@@ -47,6 +47,7 @@ import org.jetbrains.hexana.wasm.opcodes.OpCodes
 import org.jetbrains.hexana.wasm.sections.WasmFunctionExportRecordEntry
 import org.jetbrains.hexana.wasm.sections.WasmSectionCode
 import org.jetbrains.hexana.wasm.sections.WasmTypeIndexExternalType
+import org.jetbrains.hexana.wasm.sections.codeEntryOpcodesStart
 import org.jetbrains.hexana.wasm.sections.parseCodeEntry
 import org.jetbrains.hexana.providers.format.WasmComponentDiffOrchestrator
 import org.jetbrains.hexana.dwarf.ui.dwarfPanels
@@ -448,12 +449,12 @@ object HexanaEditorUiTestProbe {
                 val entry = with(codeSection) { provider.bytes.parseCodeEntry(codeEntryOffsets[localFuncIdx].offset) }
                 // Use the first opcode with a non-zero module-absolute offset. Singleton opcodes
                 // like Unreachable / Nop carry offset==0 (they are shared objects), so fall back
-                // to the estimateBodyStart formula used by the WAT renderer to derive initialCursor.
+                // to the start of the body, as the WAT renderer does.
                 val byteOffset = entry.opCodes
                     .filterIsInstance<OpCodeWithOffset>()
                     .firstOrNull { it.offset > 0 }
                     ?.offset?.toLong()
-                    ?: (entry.offset.toLong() + 1L + entry.locals.size.toLong() * 4L)
+                    ?: provider.bytes.codeEntryOpcodesStart(entry.offset).toLong()
                 val funcName = wasmModule.exportSection?.let { sec ->
                     with(sec) { provider.bytes.scan() }
                         .filterIsInstance<WasmFunctionExportRecordEntry>()

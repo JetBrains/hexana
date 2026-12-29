@@ -9,9 +9,14 @@ import org.jetbrains.hexana.shared.LldbStopEvent
 import org.jetbrains.hexana.shared.parseLldbStopEvent
 import java.io.BufferedWriter
 import java.io.OutputStreamWriter
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -24,15 +29,20 @@ import java.util.concurrent.locks.ReentrantLock
  * exit) and makes them available via [waitForStopEvent].
  */
 /**
- * Outcome of `breakpoint set --address`: the LLDB breakpoint id parsed from
- * "Breakpoint N:" when present, whether the location resolved (no "pending"
- * in the output), and the error line when LLDB rejected the command or
- * produced no output at all.
+ * Outcome of `breakpoint set --address`, see [addressBreakpointOutcome]: the
+ * LLDB breakpoint id if there is one, whether all its locations are resolved,
+ * and an error when LLDB rejected the command, could not set the breakpoint or
+ * did not answer in time. An [error] with a [breakpointId] leaves a breakpoint
+ * in LLDB that the caller has to delete.
+ *
+ * [notSent] is true when nothing was written, because the program runs and the
+ * caller asked for a change of a stopped program only.
  */
 data class AddressBreakpointOutcome(
     val breakpointId: Int?,
     val resolved: Boolean,
     val error: String?,
+    val notSent: Boolean = false,
 )
 
 class LldbCommunicator(private val processHandler: OSProcessHandler) {
@@ -53,9 +63,8 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
      * Serializes [sendCommandAndCollectOutput] and [sendPythonScriptAndCollectOutput]
      * so that only one collect-output command is in-flight at a time.
      *
-     * Reentrant because several helpers (e.g. [sendBreakpointAndCheckResolved],
-     * [sendAddressBreakpointChecked]) delegate to [sendCommandAndCollectOutput]
-     * and may themselves be called from a context that already holds the lock.
+     * Reentrant because several helpers (e.g. [sendBreakpointAndCheckResolved])
+     * delegate to [sendCommandAndCollectOutput] and may themselves be called from a context that already holds the lock.
      * (In practice today's callers do not nest, but the reentrant policy avoids
      * a deadlock if they ever do.)
      */
@@ -63,6 +72,13 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
     private var responseCollector: MutableList<String>? = null
     private var responseLatch: CountDownLatch? = null
     private var responseEndMarker: String? = null
+
+    /** The question of [ask] whose plain output LLDB is printing now. Guarded by [responseLock]. */
+    private var plainQuestion: OpenQuestion? = null
+
+    /** Whether LLDB has Python, see [hasPython]. */
+    private val python = CompletableFuture<Boolean>()
+    private val isPythonProbeSent = AtomicBoolean()
 
     /**
      * When `true`, stop-event parsing is suppressed so that output
@@ -77,9 +93,70 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
     @PublishedApi
     internal var suppressStopEvents = false
 
+    /**
+     * Held while a command is written, so that no command can slip in between setting [isRunning] and writing the
+     * command that resumes the program. Never held while waiting for LLDB, and never taken by the output listener.
+     */
+    private val runStateLock = Any()
+
+    /** `true` from a command that resumes the program until a stop is accepted into the queue. */
     @Volatile
     var isRunning = false
         private set
+
+    /** `true` if the program was last resumed by a step, `false` if it was by [resume] or [runProcess]. */
+    @Volatile
+    var lastRunCommandWasStep = false
+        private set
+
+    /** A breakpoint change while the program runs. LLDB repeats [marker] when it has carried out the change. */
+    private class ChangeWhileRunning {
+        val marker: String = "__HEXANA_CHANGED_${UUID.randomUUID()}__"
+
+        @Volatile
+        var finishedAtNanos: Long? = null
+    }
+
+    /** The last change since the last run command. Written under [runStateLock]. */
+    @Volatile
+    private var changeWhileRunning: ChangeWhileRunning? = null
+
+    /** Since the last run command, [pause] was called. Guarded by [runStateLock]. */
+    private var pauseRequested = false
+
+    /** `true` if LLDB gave `signal SIGTRAP` as the reason of the last accepted stop. */
+    @Volatile
+    private var lastStopWasSigtrap = false
+
+    @Volatile
+    private var lastStopAtNanos = 0L
+
+    private class OpenQuestion(val question: LldbQuestion, val onAnswer: (LldbAnswer) -> Unit) {
+        val id: String = UUID.randomUUID().toString()
+
+        /** The name of the breakpoint in an LLDB without Python. LLDB allows no `-` in it. */
+        val plainName: String = "hexana_" + id.replace('-', '_')
+
+        /** What LLDB printed between the markers of a plain question. Guarded by [responseLock]. */
+        val plainOutput = ArrayList<String>()
+
+        /** Completed with `null` if the process ended without an answer. */
+        val answer = CompletableFuture<LldbAnswer?>()
+    }
+
+    /** Questions of [ask] without an answer, by id. A question stays here after its timeout. */
+    private val openQuestions = ConcurrentHashMap<String, OpenQuestion>()
+
+    /** Guarded by [runStateLock]. */
+    private var questionCodeInstalled = false
+
+    /** Set before [openQuestions] is emptied for the last time, so that no later question waits for a dead process. */
+    @Volatile
+    private var isLldbTerminated = false
+
+    /** `true` once the program or LLDB itself has ended. */
+    val hasEnded: Boolean
+        get() = debuggeeExited || isLldbTerminated
 
     /**
      * Set to `true` once [destroy] has been called. Commands sent
@@ -114,12 +191,33 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
                 for (line in text.lines()) {
                     if (line.isBlank()) continue
                     LOG.debug("LLDB> $line")
+                    if (ANSWER_TAG in line) {
+                        acceptAnswer(line)
+                        continue
+                    }
+                    if (PYTHON_PROBE in line) {
+                        acceptPythonProbe(line)
+                        continue
+                    }
+                    if (CHANGE_TAG in line) {
+                        changeWhileRunning?.let { if ("'${it.marker}'" in line) it.finishedAtNanos = System.nanoTime() }
+                        continue
+                    }
+                    val plainMarker = PLAIN_MARKER_REGEX.find(line)
+                    if (plainMarker != null) {
+                        acceptPlainMarker(isStart = plainMarker.groupValues[1] == PLAIN_START, id = plainMarker.groupValues[2])
+                        continue
+                    }
                     var insideResponse = false
                     synchronized(responseLock) {
                         val endMarker = responseEndMarker
-                        if (endMarker != null) {
+                        val question = plainQuestion
+                        if (question != null) {
+                            // LLDB runs one command after the other, so this belongs to no other command.
+                            question.plainOutput += line
+                        } else if (endMarker != null) {
                             insideResponse = true
-                            if (line.trim() == endMarker) {
+                            if (line.trim() == endMarker || "'$endMarker'" in line) {
                                 responseEndMarker = null
                                 responseLatch?.countDown()
                             } else if (!line.trimStart().startsWith(LLDB_PROMPT_PREFIX)) {
@@ -148,7 +246,7 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
                         val stopEvent = parseStopEvent(line)
                         if (stopEvent != null) {
                             LOG.debug("LLDB stop-event parsed (normal path): $stopEvent")
-                            stopEvents.offer(stopEvent)
+                            acceptStopEvent(stopEvent, line)
                         }
                     } else {
                         // Even when inside a response or suppressed, always
@@ -158,7 +256,7 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
                         val stopEvent = parseStopEvent(line)
                         if (stopEvent is StopEvent.ProcessExited) {
                             LOG.debug("LLDB stop-event parsed (insideResponse=$insideResponse, suppressStopEvents=$suppressStopEvents): $stopEvent")
-                            stopEvents.offer(stopEvent)
+                            acceptStopEvent(stopEvent)
                         } else if (stopEvent != null) {
                             LOG.debug("LLDB stop-event DROPPED (insideResponse=$insideResponse, suppressStopEvents=$suppressStopEvents): $stopEvent")
                         }
@@ -170,8 +268,87 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
                 LOG.debug("LLDB processTerminated callback: exitCode=${event.exitCode}, debuggeeExited=$debuggeeExited")
                 isRunning = false
                 stopEvents.offer(StopEvent.ProcessExited(event.exitCode))
+                isLldbTerminated = true
+                python.complete(false)
+                for (id in openQuestions.keys) openQuestions.remove(id)?.answer?.complete(null)
             }
         })
+    }
+
+    /** Passes the answer in [line] to its question. Runs on LLDB's output thread. */
+    private fun acceptAnswer(line: String) {
+        val (id, json) = ANSWER_REGEX.find(line)?.destructured ?: run {
+            LOG.warn("Ignoring a damaged LLDB answer: $line")
+            return
+        }
+        val answer = parseLldbAnswer(json) ?: run {
+            LOG.warn("Ignoring a damaged LLDB answer: $line")
+            return
+        }
+        completeQuestion(id, answer)
+    }
+
+    private fun completeQuestion(id: String, answer: LldbAnswer) {
+        val question = openQuestions.remove(id) ?: run {
+            LOG.warn("Ignoring an LLDB answer without an open question: $id $answer")
+            return
+        }
+        try {
+            question.onAnswer(answer)
+        } catch (e: Exception) {
+            LOG.warn("Failed to record an LLDB answer: $answer", e)
+        }
+        question.answer.complete(answer)
+    }
+
+    /** Starts or ends reading the output of a plain question. Runs on LLDB's output thread. */
+    private fun acceptPlainMarker(isStart: Boolean, id: String) {
+        val finished = synchronized(responseLock) {
+            val current = plainQuestion
+            plainQuestion = if (isStart) openQuestions[id] else null
+            current?.takeIf { !isStart && it.id == id }
+        } ?: return
+        // Nobody adds lines any more.
+        completeQuestion(id, parsePlainAnswer(finished.question, finished.plainName, finished.plainOutput))
+    }
+
+    /** Python prints the probe alone in a line. `apropos` runs after it and prints the probe in quotes, with or without Python. */
+    private fun acceptPythonProbe(line: String) {
+        if (line.trim() == PYTHON_PROBE) python.complete(true)
+        if ("'$PYTHON_PROBE'" in line && python.complete(false)) LOG.info("LLDB has no Python, using plain commands")
+    }
+
+    /**
+     * Whether LLDB was built with Python and can use it, for example not in the wasi-sdk. The first call asks LLDB; later
+     * calls know the answer.
+     *
+     * @return `null` if LLDB did not answer within [timeoutMs].
+     */
+    internal fun hasPython(timeoutMs: Long): Boolean? {
+        if (isPythonProbeSent.compareAndSet(false, true)) {
+            synchronized(runStateLock) {
+                // The import tells Python from Lua.
+                sendCommand("script import base64; print(\"$PYTHON_PROBE\")")
+                sendCommand("apropos $PYTHON_PROBE")
+            }
+        }
+        return try {
+            python.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            null
+        }
+    }
+
+    /** Queues [event], read from [line]. The program counts as stopped before a reader of the queue can see the event. */
+    private fun acceptStopEvent(event: StopEvent, line: String? = null) {
+        lastStopWasSigtrap = line != null && SIGTRAP_STOP in line
+        lastStopAtNanos = System.nanoTime()
+        isRunning = false
+        if (event is StopEvent.ProcessExited) {
+            debuggeeExited = true
+            LOG.debug("Debuggee process exited (code=${event.exitCode}), will drop further commands")
+        }
+        stopEvents.offer(event)
     }
 
     /**
@@ -188,9 +365,12 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
         }
         LOG.debug("LLDB CMD: $command")
         try {
-            writer.write(command)
-            writer.newLine()
-            writer.flush()
+            synchronized(runStateLock) {
+                if (destroyed) return
+                writer.write(command)
+                writer.newLine()
+                writer.flush()
+            }
         } catch (e: java.io.IOException) {
             if (destroyed) {
                 // Expected during shutdown — the process stream is closed.
@@ -266,32 +446,146 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
 
     /**
      * Sets an address breakpoint (`breakpoint set --address 0x<hex>`) and
-     * parses the outcome from LLDB's output: the breakpoint id from
-     * "Breakpoint N:" (for later [removeBreakpointById]) and the same
-     * resolved/pending detection as [sendBreakpointAndCheckResolved].
+     * waits up to [timeoutMs] for its outcome, which comes from an answer of
+     * [ask]. Safe to call from any thread without external serialization.
      *
-     * Delegates to [sendCommandAndCollectOutput], which holds [commandLock]
-     * for the duration of the call, so this method is safe to call from any
-     * thread without external serialization.
+     * With [onlyWhenStopped], writes nothing while the program runs and returns an outcome with
+     * [AddressBreakpointOutcome.notSent]. [onAnswer] gets the outcome of LLDB's answer, in time or late, under the
+     * rules of [ask].
      */
-    fun sendAddressBreakpointChecked(address: ULong): AddressBreakpointOutcome {
-        val output = sendCommandAndCollectOutput("breakpoint set --address 0x${address.toString(16)}")
-        if (output.isEmpty()) {
-            return AddressBreakpointOutcome(breakpointId = null, resolved = false, error = "no response from LLDB")
-        }
-        val errorLine = output.firstOrNull { it.trimStart().startsWith("error:") }
-        if (errorLine != null) {
-            return AddressBreakpointOutcome(breakpointId = null, resolved = false, error = errorLine.trim())
-        }
-        val id = output.firstNotNullOfOrNull { line ->
-            BREAKPOINT_ID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
-        }
-        return AddressBreakpointOutcome(breakpointId = id, resolved = output.none { "pending" in it }, error = null)
+    fun sendAddressBreakpointChecked(
+        address: ULong,
+        onlyWhenStopped: Boolean = false,
+        timeoutMs: Long = 5_000,
+        onAnswer: (AddressBreakpointOutcome) -> Unit = {},
+    ): AddressBreakpointOutcome {
+        val question = LldbQuestion.setBreakpoint("breakpoint set --address 0x${address.toString(16)}")
+        var isSent = true
+        val answer = ask(question, timeoutMs, onlyWhenStopped, onNotSent = { isSent = false }) { onAnswer(addressBreakpointOutcome(it)) }
+        if (!isSent) return AddressBreakpointOutcome(breakpointId = null, resolved = false, error = null, notSent = true)
+        return addressBreakpointOutcome(answer)
     }
 
-    /** Deletes one breakpoint by the id parsed from "Breakpoint N:" output. */
-    fun removeBreakpointById(id: Int) {
-        sendCommand("breakpoint delete $id")
+    /**
+     * Deletes one breakpoint by its LLDB id. With [onlyWhenStopped], writes nothing while the program runs.
+     *
+     * @return `false` if nothing was written because the program runs.
+     */
+    fun removeBreakpointById(id: Int, onlyWhenStopped: Boolean = false): Boolean {
+        synchronized(runStateLock) {
+            if (onlyWhenStopped && isRunning) return false
+            val wasRunning = isRunning
+            sendCommand("breakpoint delete $id")
+            if (wasRunning) followChange()
+            return true
+        }
+    }
+
+    /**
+     * Call it under [runStateLock], after writing a breakpoint change, if the program ran before. The stop of the change
+     * can be read as soon as the change is written, so [isRunning] is too late then.
+     */
+    private fun followChange() {
+        val change = ChangeWhileRunning()
+        changeWhileRunning = change
+        sendCommand("apropos ${change.marker}")
+    }
+
+    /** `true` once a wait of [ask] has ended without an answer. Never becomes `false` again. */
+    @Volatile
+    var hasTimedOutQuestion = false
+        private set
+
+    /**
+     * Asks LLDB a [question] and waits up to [timeoutMs] for the line tagged with the question's own id. No other output
+     * can answer it. With a [timeoutMs] of 0 the question is written and the call returns at once.
+     *
+     * Wire format: `script lldb.hexana_ask('<id>', '<kind>', '<argument, UTF-8 in Base64>')`, answered by one line
+     * `__HEXANA_ANSWER_<id>__<JSON>__HEXANA_ANSWER_END__`. JSON fields: `error` and `output` (texts), `id`, `locations`
+     * and `resolved` (numbers) for a breakpoint, `ids` (list of numbers) for the first-stop checks. One line
+     * `script exec(__import__('base64')...` before the first question installs the function.
+     *
+     * An LLDB without Python gets [plainCommands] between two `apropos __HEXANA_PLAIN_...` commands instead, whose reply
+     * repeats the word. [parsePlainAnswer] reads the output between them. The same is done if LLDB has not told in time
+     * whether it has Python, because these commands work in every LLDB.
+     *
+     * With [onlyWhenStopped], nothing is written while the program runs, and [onNotSent] is called.
+     *
+     * [onAnswer] runs once, on LLDB's output thread, in time or late, and before the waiting caller wakes. It must only
+     * record data or hand work to another thread, because LLDB's output is not read meanwhile.
+     *
+     * @return the answer, or `null` if none came in time.
+     */
+    fun ask(
+        question: LldbQuestion,
+        timeoutMs: Long,
+        onlyWhenStopped: Boolean = false,
+        onNotSent: () -> Unit = {},
+        onAnswer: (LldbAnswer) -> Unit = {},
+    ): LldbAnswer? {
+        val timeLeftMs = timeLeft(timeoutMs)
+        val canAsk = !destroyed && !debuggeeExited && !(onlyWhenStopped && isRunning)
+        val usePython = if (canAsk) isPythonConfirmed(timeoutMs) else python.getNow(false)
+        val open = sendQuestion(question, usePython, onlyWhenStopped, onAnswer)
+        if (open == null) {
+            onNotSent()
+            return null
+        }
+        return awaitAnswer(open, timeLeftMs())
+    }
+
+    /**
+     * Waits at most half of [timeoutMs] for [hasPython]. The command itself has to be written before the limit of the caller,
+     * who may resume the program then.
+     */
+    private fun isPythonConfirmed(timeoutMs: Long): Boolean = hasPython(timeoutMs / 2) == true
+
+    private fun timeLeft(timeoutMs: Long): () -> Long {
+        val endNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        return { TimeUnit.NANOSECONDS.toMillis(endNanos - System.nanoTime()).coerceAtLeast(0) }
+    }
+
+    /** Writes [question]. Returns `null` if it was not sent because the program runs. */
+    private fun sendQuestion(
+        question: LldbQuestion,
+        usePython: Boolean,
+        onlyWhenStopped: Boolean,
+        onAnswer: (LldbAnswer) -> Unit,
+    ): OpenQuestion? {
+        val open = OpenQuestion(question, onAnswer)
+        synchronized(runStateLock) {
+            if (onlyWhenStopped && isRunning) return null
+            if (destroyed || debuggeeExited) {
+                open.answer.complete(null)
+                return open
+            }
+            openQuestions[open.id] = open
+            val wasRunning = isRunning
+            if (usePython) {
+                if (!questionCodeInstalled) {
+                    questionCodeInstalled = true
+                    sendCommand(INSTALL_QUESTION_CODE)
+                }
+                sendCommand("script lldb.hexana_ask('${open.id}', '${question.kind}', '${question.argument.encodeBase64()}')")
+            } else {
+                sendCommand("apropos __HEXANA_PLAIN_${PLAIN_START}_${open.id}__")
+                question.plainCommands(open.plainName).forEach(::sendCommand)
+                sendCommand("apropos __HEXANA_PLAIN_${PLAIN_END}_${open.id}__")
+            }
+            if (wasRunning && question.changesBreakpoints) followChange()
+            if (isLldbTerminated) open.answer.complete(null)
+        }
+        return open
+    }
+
+    private fun awaitAnswer(question: OpenQuestion, timeoutMs: Long): LldbAnswer? {
+        val answer = try {
+            question.answer.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            null
+        }
+        if (answer == null) hasTimedOutQuestion = true
+        return answer
     }
 
     /**
@@ -525,27 +819,58 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
 
     fun resume() {
         LOG.debug("LLDB resume() called, debuggeeExited=$debuggeeExited")
-        isRunning = true
-        sendCommand("continue")
+        // A stop is handled while stop events are suppressed. The next hit can follow at once and must not be dropped.
+        suppressStopEvents = false
+        sendRunCommand("continue", isStep = false)
+    }
+
+    /**
+     * Resumes the program if its current stop is only a side effect of a breakpoint change.
+     *
+     * LLDB interrupts a running program to change a breakpoint. WAMR answers the interrupt with `SIGTRAP`, which LLDB
+     * then reports as a stop without a breakpoint id instead of resuming. LLDB finishes the change only when the program
+     * has stopped, which takes seconds if the program sleeps in a host function. A stop long after the finished change
+     * has another cause and stays. A stop after [pause] or after a step is the user's and stays too.
+     *
+     * @return `true` if the program was resumed.
+     */
+    fun resumeAfterBreakpointChange(): Boolean {
+        synchronized(runStateLock) {
+            val change = changeWhileRunning ?: return false
+            if (pauseRequested || lastRunCommandWasStep || !lastStopWasSigtrap) return false
+            change.finishedAtNanos?.let { if (lastStopAtNanos - it > CHANGE_STOP_WINDOW_NANOS) return false }
+            resume()
+            return true
+        }
+    }
+
+    private fun sendRunCommand(command: String, isStep: Boolean) {
+        synchronized(runStateLock) {
+            isRunning = true
+            lastRunCommandWasStep = isStep
+            changeWhileRunning = null
+            pauseRequested = false
+            sendCommand(command)
+        }
     }
 
     fun pause() {
-        sendCommand("process interrupt")
+        synchronized(runStateLock) {
+            pauseRequested = true
+            sendCommand("process interrupt")
+        }
     }
 
     fun stepOver() {
-        isRunning = true
-        sendCommand("next")
+        sendRunCommand("next", isStep = true)
     }
 
     fun stepInto() {
-        isRunning = true
-        sendCommand("step")
+        sendRunCommand("step", isStep = true)
     }
 
     fun stepOut() {
-        isRunning = true
-        sendCommand("finish")
+        sendRunCommand("finish", isStep = true)
     }
 
     /**
@@ -557,8 +882,7 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
      * source lines.
      */
     fun stepInstInto() {
-        isRunning = true
-        sendCommand("thread step-inst")
+        sendRunCommand("thread step-inst", isStep = true)
     }
 
     /**
@@ -569,14 +893,12 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
      * selected.
      */
     fun stepInstOver() {
-        isRunning = true
-        sendCommand("thread step-inst-over")
+        sendRunCommand("thread step-inst-over", isStep = true)
     }
 
     fun runProcess() {
         LOG.debug("LLDB runProcess() called")
-        isRunning = true
-        sendCommand("run")
+        sendRunCommand("run", isStep = false)
     }
 
     /**
@@ -626,6 +948,10 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
         if (destroyed || debuggeeExited) return emptyList()
         commandLock.lock()
         try {
+            if (hasPython(timeoutMs) == false) {
+                LOG.debug("Skipping a script, LLDB has no Python")
+                return emptyList()
+            }
             val marker = "__HEXANA_END_${System.nanoTime()}__"
 
             // Write the Python script to a temp file, appending the
@@ -699,6 +1025,8 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
         commandLock.lock()
         try {
             LOG.debug("sendCommandAndCollectOutput: cmd=$command, timeoutMs=$timeoutMs")
+            val timeLeftMs = timeLeft(timeoutMs)
+            val usePython = isPythonConfirmed(timeoutMs)
 
             val marker = "__HEXANA_END_${System.nanoTime()}__"
             val latch = CountDownLatch(1)
@@ -713,10 +1041,11 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
             sendCommand(command)
             // The marker is printed by LLDB's built-in Python, so it
             // appears in the normal output stream right after the command
-            // output finishes.
-            sendCommand("script print(\"$marker\")")
+            // output finishes. Without Python, `apropos` finds nothing and
+            // repeats the marker in its reply, on the same stream.
+            sendCommand(if (usePython) "script print(\"$marker\")" else "apropos $marker")
 
-            val completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            val completed = latch.await(timeLeftMs(), TimeUnit.MILLISECONDS)
 
             synchronized(responseLock) {
                 responseCollector = null
@@ -769,7 +1098,7 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
      */
     fun reofferStopEvent(event: StopEvent) {
         LOG.debug("reofferStopEvent: $event, queueSize=${stopEvents.size}")
-        stopEvents.offer(event)
+        acceptStopEvent(event)
     }
 
     /**
@@ -781,10 +1110,17 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
      * fails to spontaneously output the "Process exited" line after
      * the debuggee terminates, leaving the event loop spinning.
      *
+     * A stop in the output is queued too, but only if the program counted as
+     * running, so that the stop was missed. For a stopped program LLDB repeats
+     * the stop that was already handled, and handling it again could resume the
+     * program, for example after its breakpoint was removed.
+     *
      * @return `true` if the process has exited.
      */
     fun queryProcessExited(): Boolean {
         if (debuggeeExited || destroyed) return debuggeeExited
+        // Read before asking: the user can resume while LLDB's answer still describes the old stop.
+        val wasRunning = isRunning
         val lines = sendCommandAndCollectOutput("process status", timeoutMs = 3_000)
         LOG.debug("queryProcessExited: process status output=$lines")
         // The onTextAvailable listener already parses "Process exited"
@@ -794,9 +1130,13 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
             LOG.debug("queryProcessExited: detected exit via process status")
             return true
         }
-        lines.firstNotNullOfOrNull(::parseStopEvent)?.let { event ->
+        // The second check is for a stop that was queued in the normal way meanwhile.
+        if (!wasRunning || !isRunning) return false
+        for (line in lines) {
+            val event = parseStopEvent(line) ?: continue
             LOG.debug("queryProcessExited: re-offering process-status stop event=$event")
-            stopEvents.offer(event)
+            acceptStopEvent(event, line)
+            break
         }
         return false
     }
@@ -825,53 +1165,58 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
      */
     fun destroy(detach: Boolean = false) {
         LOG.debug("LLDB destroy(detach=$detach) called, debuggeeExited=$debuggeeExited, isRunning=$isRunning")
-        try {
-            if (detach) {
-                // `process detach` needs a stopped process.
-                if (isRunning) {
-                    writer.write("process interrupt")
-                    writer.newLine()
+        // Like every other command, so that another thread's command is not cut in two and none follows `quit`.
+        synchronized(runStateLock) {
+            try {
+                if (detach) {
+                    // `process detach` needs a stopped process.
+                    if (isRunning) {
+                        writer.write("process interrupt")
+                        writer.newLine()
+                    }
+                    writer.write("process detach")
+                } else {
+                    writer.write("process kill")
                 }
-                writer.write("process detach")
-            } else {
-                writer.write("process kill")
+                writer.newLine()
+                writer.write("quit")
+                writer.newLine()
+                writer.flush()
+            } catch (_: Exception) {
+                // Ignore — process may already be dead
             }
-            writer.newLine()
-            writer.write("quit")
-            writer.newLine()
-            writer.flush()
-        } catch (_: Exception) {
-            // Ignore — process may already be dead
+            destroyed = true
         }
-        destroyed = true
     }
 
     /**
      * Parses an LLDB output line looking for a stop reason.
      *
      * Delegates to the shared [parseLldbStopEvent] parser and
-     * converts the result to the local [StopEvent] type.
+     * converts the result to the local [StopEvent] type. Changes no
+     * state, see [acceptStopEvent].
      */
     private fun parseStopEvent(line: String): StopEvent? {
         val shared = parseLldbStopEvent(line) ?: return null
-        isRunning = false
         return when (shared) {
             is LldbStopEvent.BreakpointHit -> StopEvent.BreakpointHit(
                 threadId = shared.threadId,
                 breakpointId = shared.breakpointId,
+                breakpointIds = shared.breakpointIds,
             )
             is LldbStopEvent.Stepped -> StopEvent.Stepped
             is LldbStopEvent.StoppedAtEntry -> StopEvent.StoppedAtEntry
-            is LldbStopEvent.ProcessExited -> {
-                debuggeeExited = true
-                LOG.debug("Debuggee process exited (code=${shared.exitCode}), will drop further commands")
-                StopEvent.ProcessExited(shared.exitCode)
-            }
+            is LldbStopEvent.ProcessExited -> StopEvent.ProcessExited(shared.exitCode)
         }
     }
 
     sealed class StopEvent {
-        data class BreakpointHit(val threadId: Int, val breakpointId: String) : StopEvent()
+        /** See [LldbStopEvent.BreakpointHit]: [breakpointIds] holds every id of the stop, [breakpointId] the first one. */
+        data class BreakpointHit(
+            val threadId: Int,
+            val breakpointId: String,
+            val breakpointIds: List<String> = listOf(breakpointId).filter { it.isNotEmpty() },
+        ) : StopEvent()
         data object Stepped : StopEvent()
         data object StoppedAtEntry : StopEvent()
         data class ProcessExited(val exitCode: Int) : StopEvent()
@@ -887,7 +1232,22 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
          */
         private const val LLDB_PROMPT_PREFIX = "(lldb) "
 
-        /** Matches the breakpoint id LLDB prints when a breakpoint is created. */
-        private val BREAKPOINT_ID_REGEX = Regex("""Breakpoint (\d+):""")
+        private const val SIGTRAP_STOP = "stop reason = signal SIGTRAP"
+
+        private const val CHANGE_TAG = "__HEXANA_CHANGED_"
+
+        /** How long after LLDB finished a breakpoint change its own stop can be printed. It takes a few milliseconds. */
+        private val CHANGE_STOP_WINDOW_NANOS = TimeUnit.SECONDS.toNanos(2)
+
+        private const val PYTHON_PROBE = "__HEXANA_PYTHON__"
+
+        /** The reply of `apropos` to a marker around a plain question. The quotes tell it from LLDB's echo of the command. */
+        private const val PLAIN_START = "START"
+        private const val PLAIN_END = "END"
+        private val PLAIN_MARKER_REGEX = Regex("""'__HEXANA_PLAIN_($PLAIN_START|$PLAIN_END)_([0-9a-f-]+)__'""")
+
+        /** Starts every answer of [ask]. LLDB's echo of a question does not contain it. */
+        private const val ANSWER_TAG = "__HEXANA_ANSWER_"
+        private val ANSWER_REGEX = Regex("""__HEXANA_ANSWER_([0-9a-fA-F-]+)__(.*?)__HEXANA_ANSWER_END__""")
     }
 }

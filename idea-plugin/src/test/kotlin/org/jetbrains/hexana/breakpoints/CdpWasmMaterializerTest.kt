@@ -3,6 +3,7 @@ package org.jetbrains.hexana.breakpoints
 import com.intellij.testFramework.UsefulTestCase
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.hexana.run.AddressBreakpointOutcome
+import org.jetbrains.hexana.run.GdbstubBreakpointLedger
 import org.jetbrains.hexana.shared.BinaryAnchor
 import org.jetbrains.hexana.shared.BinaryBreakpoint
 import org.jetbrains.hexana.shared.BinaryIdentity
@@ -103,7 +104,7 @@ class CdpWasmMaterializerTest : UsefulTestCase() {
         }
         val adapters: List<BreakpointMaterializer> = listOf(
             GdbElfMaterializer("gdb", transport),
-            GdbstubWasmMaterializer("wamr", { resolvedOutcome }, { }, { 0 }),
+            GdbstubWasmMaterializer("wamr", FakeLldb(resolvedOutcome), GdbstubBreakpointLedger(), false, { 5_000 }, { 0 }),
             LldbJitWasmMaterializer({ resolvedOutcome }, { }, { listOf(coveringMap) }),
             LldbJitWasmMaterializer({ resolvedOutcome }, { }, { emptyList() }), // pending path
             CdpWasmMaterializer(setBp = { CdpOffsetBreakpointResult.Set("cdp-1", null) }, removeBp = { }),

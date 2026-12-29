@@ -26,6 +26,31 @@ class LldbOutputParserTest {
         assertEquals("3.1", event.breakpointId)
     }
 
+    /** LLDB lists every breakpoint of a stop. Spaces and commas between the ids both count. */
+    @Test
+    fun breakpointHitKeepsAllIdsInOrder() {
+        val expectedIds = mapOf(
+            "* thread #1, stop reason = breakpoint 1.1" to listOf("1.1"),
+            "* thread #1, stop reason = breakpoint 1.1 2.1" to listOf("1.1", "2.1"),
+            "* thread #1, stop reason = breakpoint 1.1, 2.1" to listOf("1.1", "2.1"),
+            "* thread #1, stop reason = breakpoint 12.3 4.1 7.10" to listOf("12.3", "4.1", "7.10"),
+        )
+        for ((line, ids) in expectedIds) {
+            val event = parseLldbStopEvent(line)
+            assertIs<LldbStopEvent.BreakpointHit>(event, line)
+            assertEquals(ids, event.breakpointIds, line)
+            assertEquals(ids.first(), event.breakpointId, "breakpointId stays the first id: $line")
+        }
+    }
+
+    @Test
+    fun breakpointHitWithoutIdHasNoIds() {
+        val event = parseLldbStopEvent("* thread #1, stop reason = EXC_BREAKPOINT (code=1, subcode=0x1234)")
+        assertIs<LldbStopEvent.BreakpointHit>(event)
+        assertEquals(emptyList(), event.breakpointIds)
+        assertEquals("", event.breakpointId)
+    }
+
     @Test
     fun excBreakpoint() {
         val event = parseLldbStopEvent(

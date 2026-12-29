@@ -34,8 +34,8 @@ class LldbJitWasmMaterializer internal constructor(
         communicator: LldbCommunicator,
         addrmapsProvider: () -> List<WasmtimeAddrmap>,
     ) : this(
-        communicator::sendAddressBreakpointChecked,
-        communicator::removeBreakpointById,
+        { communicator.sendAddressBreakpointChecked(it) },
+        { communicator.removeBreakpointById(it) },
         addrmapsProvider,
     )
 
@@ -89,6 +89,7 @@ class LldbJitWasmMaterializer internal constructor(
     private fun setAndReport(bp: BinaryBreakpoint, pc: ULong, report: (MaterializationResult) -> Unit) {
         val outcome = setAddressBreakpoint(pc)
         if (outcome.error != null) {
+            outcome.breakpointId?.let(deleteBreakpoint)
             report(MaterializationResult.Failed(outcome.error))
             return
         }
