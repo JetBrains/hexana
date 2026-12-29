@@ -421,7 +421,7 @@ private fun WasmPanelWatVirtualizedContent(
         WasmWatNavigator(
             chunkTree = chunkTree,
             provider = provider,
-            listState = effectiveListState,
+            listState = LazyWatList(effectiveListState),
             foldedSectionsState = foldedSectionsState,
             focusMap = focusMap,
             scope = navScope,

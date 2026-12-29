@@ -1,5 +1,6 @@
 package org.jetbrains.hexana.ui.panel
 
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateListOf
@@ -43,6 +44,17 @@ internal class NavHistoryState {
     var current: NavTarget? by mutableStateOf(null)
 }
 
+/** What [WasmWatNavigator] needs of a [LazyListState], so that a test can lay out the list without drawing it. */
+internal interface WatList {
+    val layoutInfo: LazyListLayoutInfo
+    suspend fun scrollToItem(index: Int, scrollOffset: Int = 0)
+}
+
+internal class LazyWatList(private val state: LazyListState) : WatList {
+    override val layoutInfo get() = state.layoutInfo
+    override suspend fun scrollToItem(index: Int, scrollOffset: Int) = state.scrollToItem(index, scrollOffset)
+}
+
 /**
  * Drives "jump to function" in [WasmPanelWatVirtualized]. Bundles the
  * collaborators needed to:
@@ -63,7 +75,7 @@ internal class NavHistoryState {
 internal class WasmWatNavigator(
     private val chunkTree: WasmChunkTree,
     private val provider: WasmBinaryProvider,
-    private val listState: LazyListState,
+    private val listState: WatList,
     private val foldedSectionsState: MutableState<Set<ChunkId>>,
     private val focusMap: SnapshotStateMap<Pair<ChunkId, Int>, FocusRequester>,
     private val scope: CoroutineScope,
