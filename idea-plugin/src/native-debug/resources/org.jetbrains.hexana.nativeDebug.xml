@@ -1,0 +1,20 @@
+<!-- Content module that debugs the programs of org.jetbrains.hexana.nativeDebugProvider extensions through
+     the platform's DAP client. Ships as lib/modules/org.jetbrains.hexana.nativeDebug.jar and is skipped in IDEs
+     without intellij.platform.dap. The module also loads in 2025.2 and 2026.1, where NativeDebugSupport.isSupported
+     keeps it silent. The extension point is in plugin.xml, so that extensions of other plugins stay valid
+     where this module is skipped. -->
+<idea-plugin package="org.jetbrains.hexana.debugger.local">
+    <dependencies>
+        <module name="intellij.platform.dap"/>
+    </dependencies>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <programRunner implementation="org.jetbrains.hexana.debugger.local.NativeDebugRunner"/>
+        <xdebugger.breakpointType implementation="org.jetbrains.hexana.debugger.local.NativeLineBreakpointType"/>
+        <xdebugger.breakpointType implementation="org.jetbrains.hexana.debugger.local.NativeCrashBreakpointType"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij.platform.dap">
+        <debugAdapterSupportProvider implementation="org.jetbrains.hexana.debugger.local.LldbDapSupport"/>
+    </extensions>
+</idea-plugin>

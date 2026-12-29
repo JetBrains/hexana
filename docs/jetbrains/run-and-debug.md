@@ -115,6 +115,26 @@ Node.js and browser runtimes use a different debug path from the Wasmtime/WAMR `
 
 Start a session by selecting the Node.js or Browser runtime in the run configuration and clicking **Debug**.
 
+## Debugging native programs of other language plugins
+
+A plugin for a language that compiles to native code can leave debugging to Hexana. It implements the extension point `org.jetbrains.hexana.nativeDebugProvider` (experimental), and the **Debug** button and line breakpoints then work for its run configurations. No language plugin uses this yet.
+
+### Requirements
+
+- An IDE from 2026.2 on, on macOS or Linux. Windows is not supported, and neither is Android Studio, which lacks the platform's debug adapter support.
+- `lldb-dap`. On macOS it comes with Xcode and its Command Line Tools (`xcode-select --install`); Hexana also finds Homebrew's `lldb` and `llvm`. On Linux install the `lldb` package of your distribution.
+- To use another `lldb-dap`, put its path into the registry key `hexana.native.debugger.lldbDap` (**Help → Find Action → Registry…**).
+
+### Limitations
+
+- After installing a language plugin while a project is open, open the project again. Until then **Debug** asks for it.
+- The program gets no input.
+- The debugger always stops at crashes. Disabling **Any crash** in the Breakpoints dialog has no effect.
+- If you changed **Any crash** and then removed the language plugin, the entry can still appear once, the next time you open the project.
+- On 2026.2, if `lldb-dap` refuses to start the program, for example because it is built for another architecture, the session stays empty. Press **Stop**.
+- In a project opened through a symlink, a breakpoint is not hit if you add it during the session in another symlinked folder outside the content roots.
+- If a project has both a folder and a symlink to it as content roots, the debugger shows files under one of the two paths only.
+
 ## How do I run on Windows?
 
 Run configurations on Windows work the same way as on macOS and Linux: install the runtime, point Hexana at it in Settings, click **Run**. Breakpoint handling on Windows was made more reliable in **0.11** — if breakpoints did not bind for you on Windows previously, they should now.
