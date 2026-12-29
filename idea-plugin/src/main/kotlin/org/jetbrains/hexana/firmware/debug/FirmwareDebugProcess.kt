@@ -462,7 +462,10 @@ class FirmwareDebugProcess(
             return try {
                 val outcome = lldb.sendAddressBreakpointChecked(address)
                 when {
-                    outcome.error != null -> GdbBreakpointOutcome.Rejected(outcome.error)
+                    outcome.error != null -> {
+                        outcome.breakpointId?.let { lldb.removeBreakpointById(it) }
+                        GdbBreakpointOutcome.Rejected(outcome.error)
+                    }
                     outcome.breakpointId != null && outcome.resolved -> {
                         synchronized(lock) { breakIds[address] = outcome.breakpointId }
                         GdbBreakpointOutcome.Resolved

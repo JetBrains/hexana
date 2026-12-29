@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.hexana.breakpoints.BinaryBreakpointRegistry
+import org.jetbrains.hexana.breakpoints.BinaryExecutionNavigator
 import org.jetbrains.hexana.breakpoints.BinaryIdentityProvider
 import org.jetbrains.hexana.breakpoints.BreakpointMaterializationCoordinator
 import org.jetbrains.hexana.features.FileAssociationsConfigurable
@@ -512,6 +513,8 @@ class HexanaFileEditor(
                         identity = identity,
                         scope = editorScope,
                     )
+                    // The debugger may already be paused in this binary.
+                    myProject.getService(BinaryExecutionNavigator::class.java).applyPositionTo(this@HexanaFileEditor)
                 }
             }
         }

@@ -26,6 +26,7 @@
 - In a narrow editor column, the summary in the "Sections" tab of a Wasm file moves below the table instead of squeezing it
 - Run and Debug work again for components with an import whose name does not start with `wasi:`. Since 0.6.0, nothing happened after the dialog and no message appeared
 - A `.wasm` file in the workspace that cannot be read no longer prevents Run and Debug. When an import of a component stays without a match, a message names the skipped files. A start that fails shows a message, and a failed composition shows the reason the tool gave
+- The "WAT (virtualized)" tab shows the right offset for instructions without operands at the start of a function, such as `nop`, and for the rows after them
 # 0.14.0 - 27.10.2026
 - **replay HTTP requests from a PCAP**: right-click an HTTP request in a capture's "Packets" tab and choose "Replay HTTP Request…" to edit the method, URL, headers and body, send it again, and see the response below; the dialog stays open for the next attempt. Cleartext requests are reassembled across TCP segments; HTTPS requests work once an SSL key log decrypts them. Redirects are reported rather than followed, and connection headers and `Content-Length` are recomputed
 - "Open Request as .http File" (in the menu and the replay dialog) writes the request to an `.http` file for the **REST Client** extension, with a binary body in a file next to it read with `<`; without REST Client installed the file opens as text and the extension is offered

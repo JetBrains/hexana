@@ -5,10 +5,6 @@ import com.intellij.execution.ui.ExecutionConsole
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.xdebugger.XDebugSession
-import com.intellij.xdebugger.impl.XDebuggerUtilImpl
-import com.intellij.openapi.vfs.LocalFileSystem
-import org.jetbrains.hexana.shared.parseLldbFrameLocation
-import org.jetbrains.hexana.shared.parseLldbFunctionName
 import org.jetbrains.hexana.shared.wasmModuleIdForGdbPc
 import org.jetbrains.hexana.shared.wasmOffsetForGdbPc
 
@@ -81,10 +77,19 @@ class WamrDebugProcess(
         WasmStopLocation(moduleId = wasmModuleIdForGdbPc(pc), offset = wasmOffsetForGdbPc(pc))
 
     override fun sessionInitialized() {
-        // The base sessionInitialized() is intentionally not called (see
-        // below), so register the "Wasm" tab resume listener here.
+        // Do NOT call super.sessionInitialized() — the parent
+        // implementation calls lldb.runProcess() which sends `run`
+        // to LLDB, but for WAMR the process is already running via
+        // iwasm and LLDB is connected as a remote debugger. So
+        // register the "Wasm" tab resume listener here.
         registerWasmTabClearOnResume()
 
+        val communicator = getLldb() ?: return
+        // Connecting and setting the breakpoints wait for LLDB.
+        ApplicationManager.getApplication().executeOnPooledThread { connectAndStart(communicator) }
+    }
+
+    private fun connectAndStart(communicator: LldbCommunicator) {
         // Connect LLDB to the WAMR GDB remote stub.
         //
         // WAMR uses its own Wasm process plugin in LLDB, so the
@@ -98,125 +103,27 @@ class WamrDebugProcess(
         // to silently fail (no process is created, and subsequent
         // commands like `continue` error with "Command requires a
         // current process").
-        val communicator = getLldb()
-        if (communicator != null) {
-            val connected = connectWithRetry(communicator)
-            if (!connected) {
-                LOG.error(
-                    "Failed to connect LLDB to WAMR debug stub at " +
-                        "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
-                )
-                session.reportMessage(
-                    "Failed to connect LLDB to the WAMR debug server at " +
-                        "$debugHost:$debugPort. Make sure iwasm was built with " +
-                        "debug support (WAMR_BUILD_DEBUG_INTERP=1) and that " +
-                        "LLDB 22+ with the Wasm process plugin is configured.",
-                    com.intellij.openapi.ui.MessageType.ERROR,
-                )
-                return
-            }
-
-            // Now that the connection is established and LLDB has a
-            // proper wasm target/process, replay all breakpoints that
-            // were deferred during registerBreakpoint() calls.
-            replayBreakpointsToLldb()
-            startBinaryBreakpointSession()
+        val connected = connectWithRetry(communicator)
+        if (session.isStopped) return
+        if (!connected) {
+            LOG.error(
+                "Failed to connect LLDB to WAMR debug stub at " +
+                    "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
+            )
+            session.reportMessage(
+                "Failed to connect LLDB to the WAMR debug server at " +
+                    "$debugHost:$debugPort. Make sure iwasm was built with " +
+                    "debug support (WAMR_BUILD_DEBUG_INTERP=1) and that " +
+                    "LLDB 22+ with the Wasm process plugin is configured.",
+                com.intellij.openapi.ui.MessageType.ERROR,
+            )
+            return
         }
 
-        // Do NOT call super.sessionInitialized() — the parent
-        // implementation calls lldb.runProcess() which sends `run`
-        // to LLDB, but for WAMR the process is already running via
-        // iwasm and LLDB is connected as a remote debugger. Instead,
-        // resume the already-connected process and start the event
-        // loop directly.
-        if (communicator != null) {
-            // Drain any extra stop events that may have been queued
-            // after the primary stop event consumed by connectWithRetry
-            // so they don't confuse the event loop.
-            communicator.drainPendingStopEvents()
-
-            // WAMR's initial `trace` stop may already be at a location
-            // that matches a user breakpoint (e.g. the first line of
-            // the function where the breakpoint is set). In that case,
-            // issuing `continue` would resume past the breakpoint
-            // address — the PC has already advanced beyond it, so the
-            // breakpoint is never re-triggered and the process runs to
-            // completion without stopping.
-            //
-            // To handle this, query `frame info` before resuming to
-            // check if the current stop location matches any registered
-            // breakpoint. If it does, present the stop to the IDE
-            // immediately instead of resuming.
-            val initialBreakpoint = checkInitialStopMatchesBreakpoint(communicator)
-
-            // Start the event loop BEFORE resuming so that the consumer
-            // thread is already waiting when a fast program hits a
-            // breakpoint or exits. Without this ordering, the stop
-            // event can arrive in the queue before the loop thread
-            // starts, and a very short program may exit before the
-            // event is ever consumed.
-            startEventLoopForSession()
-
-            if (initialBreakpoint != null) {
-                val bp = initialBreakpoint.key
-                val loc = initialBreakpoint.value
-                LOG.info(
-                    "Initial WAMR trace stop matches breakpoint at " +
-                        "${loc.first}:${loc.second} " +
-                        "— presenting stop instead of resuming"
-                )
-
-                // Query the actual frame info from LLDB so we can
-                // populate the stack frame with the correct function
-                // name and source position (instead of just the IDE
-                // breakpoint registration data).
-                val frameLines = communicator.sendCommandAndCollectOutput(
-                    "frame info", timeoutMs = 10_000
-                )
-
-                // Populate the "Wasm" disassembly tab for this initial
-                // stop; later stops go through the event loop, which
-                // updates the tab itself.
-                updateWasmDisassemblyTab(communicator, frameLines)
-
-                val frameLocation = parseLldbFrameLocation(frameLines)
-                val functionName = parseLldbFunctionName(frameLines)
-
-                // Try to resolve the source position from LLDB's
-                // frame output (exact path, then DWARF suffix match).
-                val sourcePosition = if (frameLocation != null && frameLocation.line > 0) {
-                    val vFile = LocalFileSystem.getInstance()
-                        .findFileByPath(frameLocation.filePath)
-                        ?: resolveFileByDwarfPath(frameLocation.filePath)
-                    if (vFile != null) {
-                        XDebuggerUtilImpl.getInstance()
-                            .createPosition(vFile, frameLocation.line - 1)
-                    } else null
-                } else null
-
-                // Fall back to the breakpoint registration position
-                // when `frame info` couldn't provide a source.
-                val effectivePosition = sourcePosition ?: run {
-                    val bpFile = LocalFileSystem.getInstance().findFileByPath(loc.first)
-                    if (bpFile != null) {
-                        XDebuggerUtilImpl.getInstance()
-                            .createPosition(bpFile, loc.second - 1)
-                    } else null
-                }
-
-                val frame = WasmStackFrame(
-                    effectivePosition, functionName, getLldb(),
-                    dwarfVariableResolver = dwarfVariableResolver,
-                    engine = engine,
-                )
-                val context = WasmSuspendContext(frame, getLldb(), this)
-                ApplicationManager.getApplication().invokeLater {
-                    session.breakpointReached(bp, null, context)
-                }
-            } else {
-                communicator.resume()
-            }
-        }
+        // WAMR's initial `trace` stop may already be at a user breakpoint
+        // (e.g. on the first line of the function). `continue` would then
+        // run past it, so the start checks the first stop before resuming.
+        startDebugServerSession(communicator)
     }
 
     /**

@@ -138,6 +138,17 @@ fun CommonByteBuffer.parseCodeEntry(entryOffset: Int): WasmCodeRecord {
     return consumeCodeEntry()
 }
 
+/**
+ * Position of the first instruction of the code entry that starts at [entryOffset], that is, behind the entry's
+ * size and its local declarations. Moves the position of this buffer, so pass a duplicate of a shared one.
+ */
+fun CommonByteBuffer.codeEntryOpcodesStart(entryOffset: Int): Int {
+    position(entryOffset)
+    getULEB128() // size of the entry
+    consumeLocals(mutableListOf())
+    return position()
+}
+
 data class WasmCodeLocalRecord(val local: Int, val type: WasmValueType<*>)
 data class WasmCodeRecord(
     override val offset: Int,

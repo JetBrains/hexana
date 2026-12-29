@@ -40,6 +40,8 @@
 - **Nested components after an unreadable import or alias.** In the Dependencies graph, nested components after an import or alias that cannot be read could have a wrong number and wrong edges. They now have no number and no edges, and a line above the graph says so.
 - **Component dependencies.** Running a component no longer treats the component itself as one of its dependencies.
 - **Run and Debug next to an unreadable file.** A `.wasm` file in the project that cannot be read no longer prevents Run and Debug: Hexana skips it and looks for another provider. When an import of a component stays without a match, a notification names the skipped files. A start that fails shows a message, and a failed composition shows the reason the tool gave.
+- **Breakpoints in WAT (virtualized) with Wasmtime and WAMR.** A breakpoint set in "WAT (virtualized)" now stops the program at the clicked instruction, with or without debug info, and the view opens there. A breakpoint is shown as set only after LLDB confirmed it. Changes made while the program runs apply at once with WAMR and at the next stop with Wasmtime. Line breakpoints follow the same rules. LLDB does not need Python for this. Removing a breakpoint now also reaches the debugger in firmware and Node.js sessions.
+- **Offsets in WAT (virtualized).** Instructions without operands at the start of a function, such as `nop`, had a wrong offset, which could also shift the rows after them. Breakpoints saved at such a wrong offset match no row: remove them in the Breakpoints dialog and set them again.
 
 ### Security
 

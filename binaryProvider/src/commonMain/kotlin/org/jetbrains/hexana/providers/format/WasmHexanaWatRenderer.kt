@@ -78,6 +78,7 @@ import org.jetbrains.hexana.wasm.sections.WasmValueType
 import org.jetbrains.hexana.wasm.sections.WasmVecType
 import org.jetbrains.hexana.wasm.sections.UnparsedOpCode
 import org.jetbrains.hexana.wasm.sections.WasmExactHeapType
+import org.jetbrains.hexana.wasm.sections.codeEntryOpcodesStart
 
 /**
  * Hexana-flavored WAT renderer with three-column layout for code chunks:
@@ -554,7 +555,7 @@ public class WasmHexanaWatRenderer(
         val localsByteStart = entryStart + funcSizeULEBLen.toLong()
         val initialCursor = (codeRecord.opCodes.firstOrNull() as? OpCodeWithOffset)
             ?.offset?.toLong()?.takeIf { it > 0L }
-            ?: estimateBodyStart(codeRecord)
+            ?: provider.bytes.codeEntryOpcodesStart(codeRecord.offset).toLong()
         return LocalsRowMeta(
             byteStart = localsByteStart,
             byteLength = (initialCursor - localsByteStart).toInt(),
@@ -625,7 +626,7 @@ public class WasmHexanaWatRenderer(
         val out = HashMap<Long, OpAtOffset>()
         val initialCursor = (codeRecord.opCodes.firstOrNull() as? OpCodeWithOffset)
             ?.offset?.toLong()?.takeIf { it > 0L }
-            ?: estimateBodyStart(codeRecord)
+            ?: provider.bytes.codeEntryOpcodesStart(codeRecord.offset).toLong()
         walkOpsForOffsets(codeRecord.opCodes, initialCursor, source, out)
         return out
     }
@@ -2019,7 +2020,7 @@ public class WasmHexanaWatRenderer(
         val functionEnd = codeRecord.offset.toLong() + codeRecord.size.toLong() - 1L
         val initialCursor = (codeRecord.opCodes.firstOrNull() as? OpCodeWithOffset)
             ?.offset?.toLong()?.takeIf { it > 0L }
-            ?: estimateBodyStart(codeRecord)
+            ?: provider.bytes.codeEntryOpcodesStart(codeRecord.offset).toLong()
 
         // Locals: (local <type> ...) — RLE-expanded so each slot's type is visible.
         // Hex column shows the locals-decl bytes (count ULEB + per-group encoding).
@@ -2049,21 +2050,6 @@ public class WasmHexanaWatRenderer(
 
         // Closing line for the function: bytes column shows the 0x0B end byte.
         emitFunctionClose(functionEnd, source, tokens)
-    }
-
-    /**
-     * Falls back when the first opcode is a singleton with offset 0. Walks
-     * the locals declarations from `codeRecord.offset` to find the first
-     * opcode byte. The `WasmCodeRecord.locals` list holds RLE pairs and the
-     * record itself is preceded by a count ULEB128.
-     */
-    private fun estimateBodyStart(codeRecord: WasmCodeRecord): Long {
-        // codeRecord.offset typically points at the locals-count ULEB128.
-        // Walk: 1 ULEB128 (count) + N * (1 ULEB128 (run length) + 1 valuetype byte).
-        // Using 4 bytes per group as a safe upper bound; if we overshoot the
-        // emitted offset will simply be too high but won't crash.
-        val groupBytes = codeRecord.locals.size.toLong() * 4L
-        return codeRecord.offset.toLong() + 1L + groupBytes
     }
 
     /**

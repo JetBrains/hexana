@@ -16,8 +16,12 @@ import com.intellij.openapi.util.Key
  * WAT virtualized panel delegates to [WasmWatNavigator.gotoFunc], which
  * handles imported functions (redirects to the Import section entry) and
  * out-of-range indices (no-op).
+ *
+ * With a [byteOffset] in the file, the target is the instruction there, and
+ * [funcIdx] is not used (the debugger sends -1). The panel delegates to
+ * [WasmWatNavigator.gotoOffset].
  */
-data class WasmFunctionNavTarget(val funcIdx: Int)
+data class WasmFunctionNavTarget(val funcIdx: Int, val byteOffset: Long? = null)
 
 val WASM_FUNCTION_NAV_TARGET_KEY: Key<WasmFunctionNavTarget> =
     Key.create("hexana.wasm.functionNavTarget")

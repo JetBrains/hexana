@@ -5,10 +5,6 @@ import com.intellij.execution.ui.ExecutionConsole
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.xdebugger.XDebugSession
-import com.intellij.xdebugger.impl.XDebuggerUtilImpl
-import com.intellij.openapi.vfs.LocalFileSystem
-import org.jetbrains.hexana.shared.parseLldbFrameLocation
-import org.jetbrains.hexana.shared.parseLldbFunctionName
 import org.jetbrains.hexana.shared.wasmModuleIdForGdbPc
 import org.jetbrains.hexana.shared.wasmOffsetForGdbPc
 import org.jetbrains.hexana.wasisdk.WasiSdkOffer
@@ -85,85 +81,35 @@ class WasmtimeGdbDebugProcess(
     override val guestOnlyDebugging: Boolean = true
 
     override fun sessionInitialized() {
-        val communicator = getLldb()
-        if (communicator != null) {
-            val connected = connectWithRetry(communicator)
-            if (!connected) {
-                LOG.error(
-                    "Failed to connect LLDB to Wasmtime gdbstub at " +
-                        "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
-                )
-                session.reportMessage(
-                    "Failed to connect LLDB to the Wasmtime debug server at " +
-                        "$debugHost:$debugPort. Make sure the installed wasmtime " +
-                        "supports guest debugging (-g / --gdbstub; needs wasmtime 44+) " +
-                        "and that LLDB with the Wasm process plugin is configured.",
-                    com.intellij.openapi.ui.MessageType.ERROR,
-                )
-                return
-            }
-
-            replayBreakpointsToLldb()
-            startBinaryBreakpointSession()
-            captureGdbstubAddress?.let { address ->
-                communicator.sendCommand("breakpoint set --address 0x${address.toString(16)}")
-            }
-        }
-
         // Do NOT call super.sessionInitialized(): the parent issues `run`
         // which is wrong here — wasmtime is already running and LLDB is
         // connected as a remote debugger (same as WAMR).
-        if (communicator != null) {
-            communicator.drainPendingStopEvents()
+        val communicator = getLldb() ?: return
+        // Connecting and setting the breakpoints wait for LLDB.
+        ApplicationManager.getApplication().executeOnPooledThread { connectAndStart(communicator) }
+    }
 
-            val initialBreakpoint = checkInitialStopMatchesBreakpoint(communicator)
+    private fun connectAndStart(communicator: LldbCommunicator) {
+        val connected = connectWithRetry(communicator)
+        if (session.isStopped) return
+        if (!connected) {
+            LOG.error(
+                "Failed to connect LLDB to Wasmtime gdbstub at " +
+                    "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
+            )
+            session.reportMessage(
+                "Failed to connect LLDB to the Wasmtime debug server at " +
+                    "$debugHost:$debugPort. Make sure the installed wasmtime " +
+                    "supports guest debugging (-g / --gdbstub; needs wasmtime 44+) " +
+                    "and that LLDB with the Wasm process plugin is configured.",
+                com.intellij.openapi.ui.MessageType.ERROR,
+            )
+            return
+        }
 
-            startEventLoopForSession()
-
-            if (initialBreakpoint != null) {
-                val bp = initialBreakpoint.key
-                val loc = initialBreakpoint.value
-                LOG.info(
-                    "Initial wasmtime gdbstub stop matches breakpoint at " +
-                        "${loc.first}:${loc.second} — presenting stop instead of resuming"
-                )
-
-                val frameLines = communicator.sendCommandAndCollectOutput(
-                    "frame info", timeoutMs = 10_000
-                )
-                val frameLocation = parseLldbFrameLocation(frameLines)
-                val functionName = parseLldbFunctionName(frameLines)
-
-                val sourcePosition = if (frameLocation != null && frameLocation.line > 0) {
-                    val vFile = LocalFileSystem.getInstance()
-                        .findFileByPath(frameLocation.filePath)
-                        ?: resolveFileByDwarfPath(frameLocation.filePath)
-                    if (vFile != null) {
-                        XDebuggerUtilImpl.getInstance()
-                            .createPosition(vFile, frameLocation.line - 1)
-                    } else null
-                } else null
-
-                val effectivePosition = sourcePosition ?: run {
-                    val bpFile = LocalFileSystem.getInstance().findFileByPath(loc.first)
-                    if (bpFile != null) {
-                        XDebuggerUtilImpl.getInstance()
-                            .createPosition(bpFile, loc.second - 1)
-                    } else null
-                }
-
-                val frame = WasmStackFrame(
-                    effectivePosition, functionName, getLldb(),
-                    dwarfVariableResolver = dwarfVariableResolver,
-                    engine = engine,
-                    guestOnly = true,
-                )
-                val context = WasmSuspendContext(frame, getLldb(), this)
-                ApplicationManager.getApplication().invokeLater {
-                    session.breakpointReached(bp, null, context)
-                }
-            } else {
-                communicator.resume()
+        startDebugServerSession(communicator) {
+            captureGdbstubAddress?.let { address ->
+                communicator.sendCommand("breakpoint set --address 0x${address.toString(16)}")
             }
         }
     }

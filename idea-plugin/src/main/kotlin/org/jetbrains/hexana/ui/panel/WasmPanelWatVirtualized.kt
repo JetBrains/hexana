@@ -439,6 +439,14 @@ private fun WasmPanelWatVirtualizedContent(
                     bigFuncRowCache[chunkId] = decoded
                 }
             },
+            rowsOf = { chunkId ->
+                val c = chunkTree.chunkForId(chunkId)?.let { chunkTree.chunkAt(it) } as? BinaryChunk.Element
+                bigFuncRowCache[chunkId] ?: c?.let {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        renderer.renderRows(snapshot, it, DataViewMode.U8_HEX)
+                    }
+                }.orEmpty()
+            },
         )
     }
 
@@ -479,7 +487,7 @@ private fun WasmPanelWatVirtualizedContent(
     val navTarget by navTargetFlow.collectAsState()
     androidx.compose.runtime.LaunchedEffect(navTarget) {
         val target = navTarget ?: return@LaunchedEffect
-        navigator.gotoFunc(target.funcIdx)
+        if (target.byteOffset != null) navigator.gotoOffset(target.byteOffset) else navigator.gotoFunc(target.funcIdx)
         navTargetFlow.value = null
     }
 
@@ -825,7 +833,7 @@ private fun WasmPanelWatVirtualizedContent(
                     val editableIdx = bigFuncEditableIndices[chunk.id] ?: emptyList()
                     items(
                         count = cachedRows.size,
-                        key = { rowIndex -> "bigfunc:${chunk.id}:$rowIndex" },
+                        key = { rowIndex -> bigFuncRowKey(chunk.id, rowIndex) },
                     ) { rowIndex ->
                         val graal = if (rowIndex == 0 && project != null) {
                             remember(chunk.id, provider) {
@@ -843,8 +851,7 @@ private fun WasmPanelWatVirtualizedContent(
                             null
                         }
                         val row = cachedRows[rowIndex]
-                        val rowByteOffset = row.editable?.opStart
-                            ?: row.tokens.firstOrNull { it.kind == RenderTokenKind.OFFSET_ANNOTATION }?.sourceOffset
+                        val rowByteOffset = watRowByteOffset(row)
                         val bigFuncIdx = provider.importFuncCount + chunk.indexInSection
                         WatRowItem(
                             chunk = chunk,
@@ -1282,8 +1289,7 @@ private fun ChunkRow(
             .padding(horizontal = 16.dp, vertical = 1.dp),
     ) {
         rows.forEachIndexed { rowIndex, row ->
-            val rowByteOffset = row.editable?.opStart
-                ?: row.tokens.firstOrNull { it.kind == RenderTokenKind.OFFSET_ANNOTATION }?.sourceOffset
+            val rowByteOffset = watRowByteOffset(row)
             WatRowItem(
                 chunk = chunk,
                 row = row,
@@ -1536,8 +1542,7 @@ private fun WatRowItem(
     // get per-typeLink "Go to <name>" items and, when the Type Graph tab is
     // wired up, a "Show Type Graph" item. Items are built lazily at popup
     // time — no per-row resolution while scrolling.
-    val rowSourceOffset = row.editable?.opStart
-        ?: row.tokens.firstOrNull { it.kind == RenderTokenKind.OFFSET_ANNOTATION }?.sourceOffset
+    val rowSourceOffset = watRowByteOffset(row)
     val isTypeRow = chunk.kind == WasmSectionKinds.TYPE
     val hasContextItems = project != null &&
         (rowSourceOffset != null || row.indirectCallTypeIdx != null ||
