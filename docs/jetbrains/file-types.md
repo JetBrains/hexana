@@ -35,8 +35,6 @@ Two file-size checkers run before the file opens:
 - `WasmFileSizeChecker` — gates expensive operations for very large `.wasm` files.
 - `WatFileSizeChecker` — sibling check for `.wat`.
 
-When a `.wasm` opens, FUS records the `wasm.file.opened` event.
-
 ## `.wat` — WebAssembly Text format
 
 WAT is the S-expression text representation of WebAssembly. Hexana provides full language support:

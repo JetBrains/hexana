@@ -2,7 +2,6 @@ package org.jetbrains.hexana.ui.panel
 
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptDiagnostic
 import org.jetbrains.hexana.mcp.scripting.SliceCellValue
-import org.jetbrains.hexana.mcp.scripting.SlicePageResult
 import org.jetbrains.hexana.mcp.scripting.SliceRow
 import org.jetbrains.hexana.shared.scripting.CheckFinding
 import org.jetbrains.hexana.shared.scripting.CheckRegistrationInfo
@@ -135,19 +134,6 @@ internal class SliceTabModel(val info: SliceRegistrationInfo) {
         _rows.add(SliceRow(anchor = null, cells = cells))
         hasError = true
     }
-}
-
-/** Builds a [SliceTabModel] and applies [result] to it. For tests. */
-internal fun buildSliceTabModel(
-    info: SliceRegistrationInfo,
-    result: SlicePageResult,
-): SliceTabModel {
-    val model = SliceTabModel(info)
-    when (result) {
-        is SlicePageResult.Ok -> model.applyPage(result.page)
-        is SlicePageResult.Err -> model.applyError(result.error.diagnostic)
-    }
-    return model
 }
 
 /** Generates TableColumn descriptors for a [SliceRegistrationInfo] schema. */

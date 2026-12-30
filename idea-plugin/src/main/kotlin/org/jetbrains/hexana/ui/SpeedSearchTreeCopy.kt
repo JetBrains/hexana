@@ -17,8 +17,6 @@ import org.jetbrains.jewel.foundation.lazy.DefaultMacOsSelectableColumnKeybindin
 import org.jetbrains.jewel.foundation.lazy.DefaultMacOsSelectableColumnKeybindings.Companion.isSelectNextItem
 import org.jetbrains.jewel.foundation.lazy.DefaultMacOsSelectableColumnKeybindings.Companion.isSelectPreviousItem
 import org.jetbrains.jewel.foundation.lazy.DefaultSelectableOnKeyEvent.Companion.onSelectAll
-import org.jetbrains.jewel.foundation.lazy.DefaultSelectableOnKeyEvent.Companion.onSelectNextItem
-import org.jetbrains.jewel.foundation.lazy.DefaultSelectableOnKeyEvent.Companion.onSelectPreviousItem
 import org.jetbrains.jewel.foundation.lazy.tree.*
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.LazyTree
@@ -107,6 +105,22 @@ private fun <T> Tree<T>.toList(
     return (texts to keys)
 }
 
+/** Selects the first of [indexes] whose key is selectable; changes nothing when there is none. */
+internal fun selectFirst(
+    keys: List<SelectableLazyListKey>,
+    state: SelectableLazyListState,
+    indexes: List<Int>,
+) {
+    for (index in indexes) {
+        val key = keys[index]
+        if (key is SelectableLazyListKey.Selectable) {
+            state.selectedKeys = setOf(key.key)
+            state.lastActiveItemIndex = index
+            return
+        }
+    }
+}
+
 internal class SpeedSearchableLazyColumnKeyActions(
     private val delegate: KeyActions,
     private val speedSearchState: SpeedSearchState,
@@ -127,15 +141,11 @@ internal class SpeedSearchableLazyColumnKeyActions(
                     return@lambda true
                 }
                 isSelectNextItem && speedSearchState.isVisible -> {
-                    onSelectNextItem(keys, state, speedSearchState.matchingIndexes.filter { it > initialIndex })
+                    selectFirst(keys, state, speedSearchState.matchingIndexes.filter { it > initialIndex })
                     return@lambda true
                 }
                 isSelectPreviousItem && speedSearchState.isVisible -> {
-                    onSelectPreviousItem(
-                        keys,
-                        state,
-                        speedSearchState.matchingIndexes.filter { it < initialIndex }.asReversed(),
-                    )
+                    selectFirst(keys, state, speedSearchState.matchingIndexes.filter { it < initialIndex }.asReversed())
                     return@lambda true
                 }
                 else -> Unit

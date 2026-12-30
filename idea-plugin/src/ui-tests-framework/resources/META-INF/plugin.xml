@@ -1,0 +1,22 @@
+<!-- Companion plugin with the Driver @Remote probes for ui-driver-tests. Built together with Hexana, never published. -->
+<idea-plugin>
+    <id>org.jetbrains.hexana.uitest</id>
+    <name>Hexana UI Test Probes</name>
+    <version>1.0</version>
+    <vendor url="https://jetbrains.github.io/hexana/">JetBrains</vendor>
+    <description>Reports the state of Hexana's editors and debug sessions to the UI tests of Hexana.</description>
+    <idea-version since-build="252"/>
+
+    <depends>org.jetbrains.hexana</depends>
+
+    <!-- Only modules that Hexana itself requires; verifyUiTestPackaging checks this. -->
+    <dependencies>
+        <module name="intellij.libraries.skiko"/>
+        <module name="intellij.libraries.compose.foundation.desktop"/>
+
+        <module name="intellij.platform.compose"/>
+        <module name="intellij.platform.jewel.foundation"/>
+        <module name="intellij.platform.jewel.ui"/>
+        <module name="intellij.platform.jewel.ideLafBridge"/>
+    </dependencies>
+</idea-plugin>

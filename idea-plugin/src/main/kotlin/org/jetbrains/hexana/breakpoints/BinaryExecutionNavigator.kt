@@ -97,7 +97,7 @@ final class BinaryExecutionNavigator(private val project: Project) {
         file: VirtualFile,
         sourceFile: VirtualFile,
     ): SimpleMessageBusConnection {
-        val connection = project.messageBus.simpleConnect()
+        val connection = project.messageBus.connect()
         connection.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun selectionChanged(event: FileEditorManagerEvent) {
                 if (event.newFile != sourceFile) return

@@ -31,6 +31,8 @@ import org.jetbrains.concurrency.rejectedPromise
 import org.jetbrains.hexana.HexanaBundle
 import org.jetbrains.hexana.debugger.api.NativeDebugProvider
 import org.jetbrains.hexana.debugger.api.NativeDebugTarget
+import org.jetbrains.hexana.debugger.askIsApplicable
+import org.jetbrains.hexana.debugger.askPrepareTarget
 import org.jetbrains.hexana.run.startDebugSessionForRunner
 import java.io.IOException
 import java.nio.file.Path
@@ -44,7 +46,7 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
     override fun canRun(executorId: String, profile: RunProfile): Boolean =
         executorId == DefaultDebugExecutor.EXECUTOR_ID &&
             NativeDebugSupport.isSupported() &&
-            NativeDebugSupport.PROVIDERS.findFirstSafe { it.isApplicable(profile) } != null
+            NativeDebugSupport.PROVIDERS.findFirstSafe { it.askIsApplicable(profile) } != null
 
     override fun execute(environment: ExecutionEnvironment, state: RunProfileState): Promise<RunContentDescriptor?> {
         val project = environment.project
@@ -69,7 +71,7 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
                 adapter = LldbDapLocator.local(indicator).find(Registry.stringValue(LldbDapLocator.OVERRIDE_KEY))
                 // The platform can write saved documents to disk later, in the background. The build must not read the old text.
                 ManagingFS.getInstance().flushPendingUpdates()
-                arguments = when (val target = provider.prepareTarget(environment)) {
+                arguments = when (val target = provider.askPrepareTarget(environment)) {
                     is NativeDebugTarget.LocalProgram -> {
                         LldbDapLaunch.checkProgram(target.commandLine)
                         LldbDapLaunch.arguments(target, sourceMap(project), SystemInfo.isLinux)
@@ -101,7 +103,7 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
 
     private fun provider(profile: RunProfile): NativeDebugProvider? {
         val applicable = mutableListOf<NativeDebugProvider>()
-        NativeDebugSupport.PROVIDERS.forEachExtensionSafe { if (it.isApplicable(profile)) applicable += it }
+        NativeDebugSupport.PROVIDERS.forEachExtensionSafe { if (it.askIsApplicable(profile)) applicable += it }
         if (applicable.size > 1) {
             LOG.warn("Several plugins debug ${profile.javaClass.name}, the first one is used: ${applicable.map { it.javaClass.name }}")
         }

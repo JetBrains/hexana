@@ -353,17 +353,20 @@ class HexanaScriptRunner private constructor(
      * Builds a sandboxed GraalJS [Context]. Extracted so [executeInContext] and
      * session mode share identical sandbox settings.
      */
-    internal fun buildScriptContext(): Context = Context.newBuilder("js")
-        .allowAllAccess(false)
-        .allowHostAccess(HostAccess.NONE)
-        .allowHostClassLookup { false }
-        .allowIO(IOAccess.NONE)
-        .allowCreateProcess(false)
-        .allowCreateThread(false)
-        .allowNativeAccess(false)
-        .allowExperimentalOptions(true)
-        .option("engine.WarnInterpreterOnly", "false")
-        .build()
+    internal fun buildScriptContext(): Context {
+        disablePolyglotMultiReleaseCheck()
+        return Context.newBuilder("js")
+            .allowAllAccess(false)
+            .allowHostAccess(HostAccess.NONE)
+            .allowHostClassLookup { false }
+            .allowIO(IOAccess.NONE)
+            .allowCreateProcess(false)
+            .allowCreateThread(false)
+            .allowNativeAccess(false)
+            .allowExperimentalOptions(true)
+            .option("engine.WarnInterpreterOnly", "false")
+            .build()
+    }
 
     /**
      * If [value] looks like a thenable whose then-callback has not yet fired,
@@ -644,6 +647,15 @@ class HexanaScriptRunner private constructor(
             }
         }
     }
+}
+
+/**
+ * Sets `polyglotimpl.DisableMultiReleaseCheck` to `true` if it is unset. Call it before a [Context] is created.
+ * `graalwasm/common` has the same function; the two modules do not depend on each other.
+ */
+internal fun disablePolyglotMultiReleaseCheck() {
+    val property = "polyglotimpl.DisableMultiReleaseCheck"
+    if (System.getProperty(property) == null) System.setProperty(property, "true")
 }
 
 private fun readScriptFileBounded(path: java.nio.file.Path, maxBytes: Int): ScriptFileReadResult {

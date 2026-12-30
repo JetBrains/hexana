@@ -672,4 +672,4 @@ Two registered `applicationConfigurable` entries (see [`settings.md`](settings.m
 
 ## Usage statistics
 
-`HexanaCounterUsagesCollector` registers event group `org.jetbrains.hexana` (recorder `FUS`) with one event in 0.9: `wasm.file.opened`. Subject to the IDE's standard statistics-collection consent.
+Hexana sends no events to the IDE's own usage statistics. Its own anonymous analytics go to PostHog and can be switched off with **Send usage statistics** (see [`settings.md`](settings.md)).

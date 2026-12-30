@@ -1,16 +1,16 @@
-import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import org.gradle.api.GradleException
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
 import org.jetbrains.intellij.platform.gradle.tasks.PublishPluginTask
-import org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask
 import org.jetbrains.intellij.platform.gradle.tasks.SignPluginTask
-import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
-import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware
+import org.w3c.dom.Element
+import java.security.MessageDigest
+import java.util.jar.Manifest
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
     id("java")
@@ -42,8 +42,6 @@ val hexanaPublishPluginArchiveFile =
     providers.gradleProperty("hexanaPublishPluginArchiveFile").orNull?.takeIf { it.isNotBlank() }
 val hexanaPublishChannel = providers.gradleProperty("hexanaPublishChannel").orNull?.takeIf { it.isNotBlank() }
 val defaultIdeaType = ideLibs.versions.defaultIdeType.map(IntelliJPlatformType::valueOf)
-// Checks binary compatibility with the default and the next IDE only; see the verifyPlugin section at the end.
-val verifyCompatibilityOnly = providers.gradleProperty("verifyCompatibilityOnly").isPresent
 version = when (hexanaBuild) {
     "release" -> {
         baseVersion
@@ -161,23 +159,12 @@ intellijPlatform {
     }
 
     pluginConfiguration {
-        if (verifyCompatibilityOnly) {
-            // The Verifier refuses the long dash of the public name.
-            name = "Hexana - WebAssembly & Binary Inspector"
-        }
         ideaVersion {
             sinceBuild = ideLibs.versions.defaultSinceBuild.get()
         }
     }
 
     pluginVerification {
-        if (verifyCompatibilityOnly) {
-            failureLevel = listOf(
-                VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
-                VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
-                VerifyPluginTask.FailureLevel.MISSING_DEPENDENCIES,
-            )
-        }
         ides {
             create(defaultIdeaType, ideLibs.versions.defaultIdeVersion) {
                 useInstaller = false
@@ -185,7 +172,20 @@ intellijPlatform {
             create(defaultIdeaType, ideLibs.versions.nextIdeVersion) {
                 useInstaller = false
             }
-            if (verifyCompatibilityOnly) return@ides
+            // Adds IDEA versions, never removes one: -Phexana.verifier.extraIdeaVersions=2025.3,2026.1
+            providers.gradleProperty("hexana.verifier.extraIdeaVersions").orNull.orEmpty()
+                .split(',').map(String::trim).filter(String::isNotEmpty)
+                .forEach { extraVersion ->
+                    // IDEA has a single distribution only since 2025.3.
+                    val type = if (extraVersion.startsWith("2025.2")) {
+                        IntelliJPlatformType.IntellijIdeaUltimate
+                    } else {
+                        IntelliJPlatformType.IntellijIdea
+                    }
+                    create(type, extraVersion) {
+                        useInstaller = false
+                    }
+                }
             // Cross-IDE checks for the "installable in any JetBrains IDE" goal: these IDEs
             // lack the Java/Maven/Gradle/JS plugins, so the verifier confirms the core loads
             // and no extension references a missing (Java-only) EP. Explicit entries — not
@@ -280,44 +280,6 @@ tasks {
                     .withEmptySections(false),
                 Changelog.OutputType.HTML
             )
-        }
-    }
-
-    register<RunIdeTask>("buildEventsScheme") {
-        group = "verification"
-        description = "Generates Hexana FUS scheme artifact using the built-in IDE headless command"
-
-        val rawOutputFile = layout.buildDirectory.file("fus/raw-scheme.txt")
-        val outputFile = layout.buildDirectory.file("fus/scheme.txt")
-        val errorsFile = layout.buildDirectory.file("fus/scheme.errors.txt")
-        val pluginsFile = layout.buildDirectory.file("fus/plugins.txt")
-        applySandboxFrom(project.tasks.named<PrepareSandboxTask>("prepareSandbox"))
-        splitMode.set(false)
-        pluginInstallationTarget.set(SplitModeAware.PluginInstallationTarget.BACKEND)
-        outputs.file(outputFile)
-        environment("FUS_DESCRIPTION_REGISTRATION_ENABLED", "true")
-        environment("FUS_COLLECTOR_FILENAME_ENABLED", "true")
-        // oldest version we can encounter
-        environment("IDEA_BUILD_NUMBER", "243")
-        args(
-            "buildEventsScheme",
-            "--pluginId=org.jetbrains.hexana",
-            "--outputFile=${rawOutputFile.get().asFile.absolutePath}",
-            "--errorsFile=${errorsFile.get().asFile.absolutePath}",
-            "--pluginsFile=${pluginsFile.get().asFile.absolutePath}",
-        )
-        doLast {
-            @Suppress("UNCHECKED_CAST")
-            val rawScheme = JsonSlurper().parse(rawOutputFile.get().asFile) as MutableMap<String, Any?>
-
-            @Suppress("UNCHECKED_CAST")
-            val groups = rawScheme["scheme"] as List<Map<String, Any?>>
-            rawScheme["scheme"] = groups.filter { group ->
-                val pluginId = (group["plugin"] as? Map<*, *>)?.get("id") as? String
-                val groupId = group["id"] as? String
-                pluginId == "org.jetbrains.hexana" && groupId == "org.jetbrains.hexana"
-            }
-            outputFile.get().asFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(rawScheme)))
         }
     }
 }
@@ -543,10 +505,6 @@ sourceSets {
             srcDir("src/main/java")
             srcDir("src/main/gen")
         }
-        kotlin {
-            // Packaged for Driver @Remote UI tests; intentionally not registered as a plugin extension.
-            srcDir("src/ui-tests-framework/kotlin")
-        }
     }
 }
 
@@ -608,15 +566,29 @@ tasks.withType<PrepareSandboxTask>().configureEach {
     }
 }
 
-// The idea-plugin unit tests exercise the suite run configuration and native debugging classes directly
-// (including internal declarations, hence the friend-path association).
+// Driver @Remote probes for ui-driver-tests: a companion plugin of their own (org.jetbrains.hexana.uitest), so that
+// no test code ships in the Hexana ZIP. Like suiteRunner, a friend of main.
+val uiTestProbes: SourceSet = sourceSets.create("uiTestProbes") {
+    kotlin {
+        srcDir("src/ui-tests-framework/kotlin")
+    }
+    resources.srcDir("src/ui-tests-framework/resources")
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+}
+kotlin.target.compilations.named("uiTestProbes") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
+// The idea-plugin unit tests exercise the suite run configuration and native debugging classes and the UI-test probes
+// directly (including internal declarations, hence the friend-path association).
 sourceSets.test {
-    compileClasspath += suiteRunner.output + nativeDebug.output
-    runtimeClasspath += suiteRunner.output + nativeDebug.output
+    compileClasspath += suiteRunner.output + nativeDebug.output + uiTestProbes.output
+    runtimeClasspath += suiteRunner.output + nativeDebug.output + uiTestProbes.output
 }
 kotlin.target.compilations.named("test") {
     associateWith(kotlin.target.compilations.getByName("suiteRunner"))
     associateWith(kotlin.target.compilations.getByName("nativeDebug"))
+    associateWith(kotlin.target.compilations.getByName("uiTestProbes"))
 }
 
 // --- Tests of native debugging -------------------------------------------------
@@ -715,6 +687,45 @@ dependencies {
                 configurationName = "intellijPlatformTestDependencies_$task",
             )
         }
+    }
+}
+
+// The probes jar carries the SHA-256 of Hexana's own jar in the finished plugin ZIP. ui-driver-tests compares it before
+// the IDE starts, so probes and plugin always come from one build. The jar and not the ZIP: signing changes the ZIP.
+// Not named uiTestProbesJar: associateWith takes a task of that name for the friend path, and then every compilation of
+// the unit tests would first build the plugin ZIP.
+val uiTestProbesJar = tasks.register<Jar>("packUiTestProbesJar") {
+    description = "Builds the jar of the UI-test probes plugin, marked with the plugin jar that it belongs to."
+    val pluginArchive = tasks.named<Zip>("buildPlugin").flatMap { it.archiveFile }
+    val ownJarName = "${project.name}-${project.version}.jar"
+    dependsOn(tasks.named("buildPlugin"))
+    inputs.file(pluginArchive)
+    inputs.property("ownJarName", ownJarName)
+    archiveFileName.set("ui-test-probes.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("ui-test-probes/jar"))
+    from(uiTestProbes.output.classesDirs)
+    // The source files and not the processed ones: the IntelliJ Platform Gradle plugin puts Hexana's own plugin.xml
+    // into the processed resources of every source set.
+    from(uiTestProbes.resources)
+    doFirst {
+        val ownJar = ZipFile(pluginArchive.get().asFile).use { zip ->
+            val entry = zip.entries().asSequence().singleOrNull { it.name.endsWith("/lib/$ownJarName") }
+                ?: throw GradleException("The plugin ZIP has no lib/$ownJarName")
+            zip.getInputStream(entry).use { it.readBytes() }
+        }
+        val mark = MessageDigest.getInstance("SHA-256").digest(ownJar).joinToString("") { "%02x".format(it) }
+        manifest.attributes("Hexana-Plugin-Jar-Sha256" to mark)
+    }
+}
+
+// Not in build/distributions, and not named hexana-*: the UI tests look for the plugin ZIP by that pattern.
+val uiTestProbesZip = tasks.register<Zip>("uiTestProbesZip") {
+    group = "build"
+    description = "Builds build/ui-test-probes/ui-test-probes.zip, the companion plugin with the UI-test probes."
+    archiveFileName.set("ui-test-probes.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("ui-test-probes"))
+    from(uiTestProbesJar) {
+        into("ui-test-probes/lib")
     }
 }
 
@@ -823,40 +834,103 @@ val verifyNativeDebugPackaging = tasks.register("verifyNativeDebugPackaging") {
     }
 }
 
-tasks.named("buildPlugin") {
-    finalizedBy(verifyPluginThirdPartyNotices, verifyNativeDebugPackaging)
-}
+// The Driver @Remote probes are a companion plugin of their own. No test class may ship in the plugin ZIP, and the
+// probes ZIP must be complete and marked with the plugin jar that it was built with.
+val verifyUiTestPackaging = tasks.register("verifyUiTestPackaging") {
+    group = "verification"
+    description = "Verifies that UI-test code is absent from the plugin ZIP and that the UI-test probes ZIP is complete."
+    val pluginArchive = tasks.named<Zip>("buildPlugin").flatMap { it.archiveFile }
+    val probesArchive = uiTestProbesZip.flatMap { it.archiveFile }
+    val ownJarName = "${project.name}-${project.version}.jar"
+    dependsOn(tasks.named("buildPlugin"), uiTestProbesZip)
+    inputs.file(pluginArchive)
+    inputs.files(probesArchive)
+    inputs.property("ownJarName", ownJarName)
 
-// --- verifyPlugin -PverifyCompatibilityOnly ------------------------------------
-// The whole plugin has uses of internal API, so INTERNAL_API_USAGES can't be a failure level. The new package must not
-// have any, and that is read from the Verifier's own reports.
-if (verifyCompatibilityOnly) {
-    tasks.named<VerifyPluginTask>("verifyPlugin") {
-        val reports = layout.buildDirectory.dir("reports/pluginVerifier")
-        val expectedIdes = listOf("IU-262.", "IU-263.")
-        doFirst { reports.get().asFile.deleteRecursively() }
-        doLast {
-            val problems = mutableListOf<String>()
-            for (prefix in expectedIdes) {
-                val verdicts = reports.get().asFile.listFiles().orEmpty()
-                    .filter { it.name.startsWith(prefix) }
-                    .flatMap { ide -> ide.resolve("plugins/org.jetbrains.hexana").listFiles().orEmpty().toList() }
-                    .map { it.resolve("verification-verdict.txt") }
-                    .filter { it.isFile }
-                if (verdicts.isEmpty()) problems += "no report for $prefix*"
-                for (file in verdicts) {
-                    val ide = file.parentFile.parentFile.parentFile.parentFile.name
-                    val verdict = file.readText().trim()
-                    val internal = file.resolveSibling("internal-api-usages.txt").takeIf { it.isFile }?.readLines().orEmpty()
-                        .filter { "org.jetbrains.hexana.debugger" in it }
-                    logger.lifecycle("$ide: $verdict; internal API in org.jetbrains.hexana.debugger: ${internal.size}")
-                    if (!verdict.startsWith("Compatible")) problems += "$ide: $verdict"
-                    internal.mapTo(problems) { "$ide: $it" }
-                }
-            }
-            if (problems.isNotEmpty()) {
-                throw GradleException("Not compatible:\n" + problems.joinToString("\n") { "  $it" })
+    doLast {
+        fun jarEntries(jar: ByteArray): Map<String, ByteArray> = ZipInputStream(jar.inputStream()).use { input ->
+            generateSequence { input.nextEntry }.filterNot { it.isDirectory }.associate { it.name to input.readBytes() }
+        }
+
+        fun descriptor(jar: Map<String, ByteArray>): Element? = jar["META-INF/plugin.xml"]?.let {
+            DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it.inputStream()).documentElement
+        }
+
+        fun Element.elements(tag: String): List<Element> =
+            getElementsByTagName(tag).let { nodes -> (0 until nodes.length).map { nodes.item(it) as Element } }
+
+        fun Element.requiredModules(): Set<String> = elements("dependencies").flatMap { dependencies ->
+            dependencies.elements("module").map { "module " + it.getAttribute("name") } +
+                dependencies.elements("plugin").map { "plugin " + it.getAttribute("id") }
+        }.toSet()
+
+        val problems = mutableListOf<String>()
+        val testOnlyClass = Regex(
+            "org/jetbrains/hexana/(uitestframework/.*|(.*/)?(WasmRunConfigTestHelper|WasmDebuggerCaptureState|" +
+                "CdpDebuggerCaptureState|WasmDebuggerTabState|NativeDiffUiTestState)(Kt)?([$].*)?[.]class)"
+        )
+
+        var ownJar: ByteArray? = null
+        ZipFile(pluginArchive.get().asFile).use { zip ->
+            for (entry in zip.entries().asSequence().filter { it.name.endsWith(".jar") }) {
+                val jar = zip.getInputStream(entry).use { it.readBytes() }
+                if (entry.name.endsWith("/lib/$ownJarName")) ownJar = jar
+                val shipped = jarEntries(jar).keys.filter(testOnlyClass::matches)
+                if (shipped.isNotEmpty()) problems += "${entry.name} ships UI-test code: $shipped"
             }
         }
+        val pluginJar = ownJar ?: throw GradleException("The plugin ZIP has no lib/$ownJarName")
+
+        val probesFile = probesArchive.get().asFile
+        val probesJar = if (!probesFile.isFile) {
+            problems += "The probes ZIP is missing: $probesFile"
+            null
+        } else ZipFile(probesFile).use { zip ->
+            val entry = zip.getEntry("ui-test-probes/lib/ui-test-probes.jar")
+            if (entry == null) problems += "The probes ZIP has no ui-test-probes/lib/ui-test-probes.jar"
+            entry?.let { zip.getInputStream(it).use { input -> input.readBytes() } }
+        }
+
+        if (probesJar != null) {
+            val probes = jarEntries(probesJar)
+            val missing = listOf(
+                "org/jetbrains/hexana/uitestframework/HexanaEditorUiTestProbe.class",
+                "org/jetbrains/hexana/uitestframework/HexanaRunConfigurationUiTestProbe.class",
+                "org/jetbrains/hexana/run/WasmRunConfigTestHelper.class",
+            ) - probes.keys
+            if (missing.isNotEmpty()) problems += "The probes jar lacks $missing"
+
+            // ZipInputStream and not JarInputStream: the latter finds the manifest only when it is the first entry.
+            val mark = probes["META-INF/MANIFEST.MF"]
+                ?.let { Manifest(it.inputStream()).mainAttributes.getValue("Hexana-Plugin-Jar-Sha256") }
+            val expectedMark = MessageDigest.getInstance("SHA-256").digest(pluginJar).joinToString("") { "%02x".format(it) }
+            if (mark != expectedMark) problems += "Hexana-Plugin-Jar-Sha256 of the probes jar is $mark, expected $expectedMark"
+
+            val probesDescriptor = descriptor(probes)
+            if (probesDescriptor == null) {
+                problems += "The probes jar has no META-INF/plugin.xml"
+            } else {
+                val id = probesDescriptor.elements("id").firstOrNull()?.textContent?.trim()
+                if (id != "org.jetbrains.hexana.uitest") problems += "The probes plugin id is $id, expected org.jetbrains.hexana.uitest"
+                if (probesDescriptor.elements("depends").none { it.textContent.trim() == "org.jetbrains.hexana" }) {
+                    problems += "The probes plugin does not declare <depends>org.jetbrains.hexana</depends>"
+                }
+                val hexanaDescriptor = descriptor(jarEntries(pluginJar))
+                    ?: throw GradleException("lib/$ownJarName has no META-INF/plugin.xml")
+                val foreign = probesDescriptor.requiredModules() - hexanaDescriptor.requiredModules()
+                if (foreign.isNotEmpty()) problems += "The probes plugin requires what Hexana does not: $foreign"
+            }
+        }
+
+        if (problems.isNotEmpty()) {
+            throw GradleException(problems.joinToString("\n  ", prefix = "UI-test packaging is wrong:\n  "))
+        }
     }
+}
+
+tasks.named("buildPlugin") {
+    finalizedBy(
+        verifyPluginThirdPartyNotices, verifyNativeDebugPackaging,
+        uiTestProbesZip, verifyUiTestPackaging,
+    )
 }

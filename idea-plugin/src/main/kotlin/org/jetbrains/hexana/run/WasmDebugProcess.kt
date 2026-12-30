@@ -22,6 +22,7 @@ import com.intellij.util.concurrency.EdtExecutorService
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebugSessionListener
+import com.intellij.xdebugger.XDebuggerUtil
 import com.intellij.xdebugger.XExpression
 import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.breakpoints.XBreakpointHandler
@@ -29,9 +30,7 @@ import com.intellij.xdebugger.breakpoints.XLineBreakpoint
 import com.intellij.xdebugger.evaluation.EvaluationMode
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.frame.XSuspendContext
-import com.intellij.xdebugger.impl.XDebuggerUtilImpl
 import com.intellij.xdebugger.ui.XDebugTabLayouter
-import org.jetbrains.annotations.TestOnly
 import org.jetbrains.hexana.breakpoints.BinaryBreakpointRegistry
 import org.jetbrains.hexana.breakpoints.BinaryExecutionNavigator
 import org.jetbrains.hexana.breakpoints.BinaryExecutionPosition
@@ -242,38 +241,13 @@ open class WasmDebugProcess(
 
     // --- "Wasm" debugger tab (wasmtime only): per-instruction disassembly highlight ---
 
-    private val wasmDisassemblyModel = WasmDisassemblyTableModel()
-    private val wasmDisassemblyPanel = WasmDisassemblyPanel(wasmDisassemblyModel)
-    private val wasmStackModel = WasmStackTableModel()
+    internal val wasmDisassemblyModel = WasmDisassemblyTableModel()
+    internal val wasmDisassemblyPanel = WasmDisassemblyPanel(wasmDisassemblyModel)
+    internal val wasmStackModel = WasmStackTableModel()
 
     @Volatile
-    private var selectedWasmModuleId: Int? = null
-
-    @TestOnly
-    internal fun whatsNewCaptureState(): WasmDebuggerCaptureState {
-        val selectedRow = wasmDisassemblyPanel.table.selectedRow
-        val selectedOffset = selectedRow.takeIf { it >= 0 }?.let(wasmDisassemblyModel::offsetAt)
-        val selectedInstruction = selectedRow.takeIf { it >= 0 }
-            ?.let { wasmDisassemblyModel.getValueAt(it, 1).toString() }
-        val operandRows = (0 until wasmStackModel.rowCount).map { row ->
-            WasmDebuggerCaptureState.OperandRow(
-                index = wasmStackModel.getValueAt(row, 0).toString().toInt(),
-                type = wasmStackModel.getValueAt(row, 1).toString(),
-                value = wasmStackModel.getValueAt(row, 2).toString(),
-            )
-        }
-        return WasmDebuggerCaptureState(
-            sessionSuspended = session.isSuspended,
-            engine = engine.name,
-            wasmTabAvailable = wasmTabAvailable,
-            wasmTabSelected = disassemblyTabSelected,
-            disassemblyRowCount = wasmDisassemblyModel.rowCount(),
-            selectedDisassemblyRow = selectedRow,
-            selectedOffset = selectedOffset,
-            selectedInstruction = selectedInstruction,
-            operandRows = operandRows,
-        )
-    }
+    internal var selectedWasmModuleId: Int? = null
+        private set
 
     /**
      * Whether this session shows the "Wasm" disassembly tab. Wasmtime
@@ -281,7 +255,7 @@ open class WasmDebugProcess(
      * to wasm stop locations via [wasmLocationForPc]; [executedWasmPath]
      * supplies the binary to disassemble.
      */
-    private val wasmTabAvailable: Boolean
+    internal val wasmTabAvailable: Boolean
         get() = (engine == WasmEngine.WASMTIME || engine == WasmEngine.WAMR) && executedWasmPath != null
 
     /**
@@ -492,7 +466,8 @@ open class WasmDebugProcess(
      * when [supportsInstructionStepping] is `true`.
      */
     @Volatile
-    private var disassemblyTabSelected = false
+    internal var disassemblyTabSelected = false
+        private set
 
     /**
      * True while [handleStopImpl] is executing. The console transport checks
@@ -505,21 +480,8 @@ open class WasmDebugProcess(
 
     /** `true` once the "Wasm" tab has been added to the debugger layout. */
     @Volatile
-    private var wasmTabRegistered = false
-
-    /**
-     * What the "Wasm" tab currently presents: row count, highlighted
-     * instruction, operand-stack size, and whether the tab is selected (i.e.
-     * whether stepping is per-instruction). State-only; must be read on the EDT.
-     */
-    internal fun wasmTabState(): WasmDebuggerTabState = wasmDebuggerTabStateOf(
-        sessionSuspended = session.isSuspended,
-        tabRegistered = wasmTabRegistered,
-        tabSelected = disassemblyTabSelected,
-        disassemblyPanel = wasmDisassemblyPanel,
-        stackModel = wasmStackModel,
-        selectedModuleId = selectedWasmModuleId,
-    )
+    internal var wasmTabRegistered = false
+        private set
 
     override fun getEditorsProvider(): XDebuggerEditorsProvider = WasmDebuggerEditorsProvider()
 
@@ -995,7 +957,7 @@ open class WasmDebugProcess(
         // Fall back to the breakpoint's own position when `frame info` has no source.
         val effectivePosition = sourcePosition ?: loc?.let { (path, line) ->
             LocalFileSystem.getInstance().findFileByPath(path)
-                ?.let { XDebuggerUtilImpl.getInstance().createPosition(it, line - 1) }
+                ?.let { XDebuggerUtil.getInstance().createPosition(it, line - 1) }
         }
         val frame = WasmStackFrame(
             effectivePosition, functionName, lldb,
@@ -1407,7 +1369,7 @@ open class WasmDebugProcess(
             if (cuPath != null && rawDwarfLine != null) {
                 val vFile = LocalFileSystem.getInstance().findFileByPath(cuPath)
                 if (vFile != null) {
-                    sourcePosition = XDebuggerUtilImpl.getInstance()
+                    sourcePosition = XDebuggerUtil.getInstance()
                         .createPosition(vFile, rawDwarfLine - 1)
                 }
             }
@@ -1596,7 +1558,7 @@ open class WasmDebugProcess(
             if (bp != null && loc != null) {
                 val bpFile = LocalFileSystem.getInstance().findFileByPath(loc.first)
                 val bpPosition = if (bpFile != null) {
-                    XDebuggerUtilImpl.getInstance()
+                    XDebuggerUtil.getInstance()
                         .createPosition(bpFile, loc.second - 1)
                 } else null
                 LOG.info(
@@ -2006,7 +1968,7 @@ open class WasmDebugProcess(
         // Try the exact path first (works for non-composed modules)
         val vFile = LocalFileSystem.getInstance().findFileByPath(filePath)
         if (vFile != null) {
-            return XDebuggerUtilImpl.getInstance().createPosition(vFile, lineNum - 1)
+            return XDebuggerUtil.getInstance().createPosition(vFile, lineNum - 1)
         }
 
         // Fall back: match the DWARF filename against known breakpoint
@@ -2014,7 +1976,7 @@ open class WasmDebugProcess(
         // IDE knows "/Users/.../calculator/src/lib.rs").
         val resolvedFile = resolveFileByDwarfPath(filePath)
         if (resolvedFile != null) {
-            return XDebuggerUtilImpl.getInstance().createPosition(resolvedFile, lineNum - 1)
+            return XDebuggerUtil.getInstance().createPosition(resolvedFile, lineNum - 1)
         }
         return null
     }
@@ -2140,21 +2102,6 @@ open class WasmDebugProcess(
         private const val DEBUG_TAB_MOUNT_POLL_INTERVAL_MS = 50L
         private const val DEBUG_TAB_MOUNT_MAX_POLLS = 100
     }
-}
-
-@TestOnly
-internal data class WasmDebuggerCaptureState(
-    val sessionSuspended: Boolean,
-    val engine: String,
-    val wasmTabAvailable: Boolean,
-    val wasmTabSelected: Boolean,
-    val disassemblyRowCount: Int,
-    val selectedDisassemblyRow: Int,
-    val selectedOffset: Int?,
-    val selectedInstruction: String?,
-    val operandRows: List<OperandRow>,
-) {
-    data class OperandRow(val index: Int, val type: String, val value: String)
 }
 
 private class WasmDebuggerEditorsProvider : XDebuggerEditorsProvider() {

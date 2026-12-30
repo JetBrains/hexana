@@ -116,20 +116,23 @@ private fun rememberShareFeedbackButtonColors(): ShareFeedbackButtonColors {
         val panelBackground = UIManager.getColor("Panel.background") ?: defaultBackgroundColor()
 
         ShareFeedbackButtonColors(
-            foreground = colorOrFallback(TrialWidget.Default.FOREGROUND) { panelForeground }.toComposeColor(),
-            background = colorOrFallback(TrialWidget.Default.BACKGROUND) { panelBackground }.toComposeColor(),
-            borderColor = colorOrFallback(TrialWidget.Default.BORDER_COLOR) { panelForeground }.toComposeColor(),
-            hoverForeground = colorOrFallback(TrialWidget.Default.HOVER_FOREGROUND) { panelForeground }.toComposeColor(),
-            hoverBackground = colorOrFallback(TrialWidget.Default.HOVER_BACKGROUND) { JBUI.CurrentTheme.ActionButton.hoverBackground() }.toComposeColor(),
-            hoverBorderColor = colorOrFallback(TrialWidget.Default.HOVER_BORDER_COLOR) { panelForeground }.toComposeColor(),
+            foreground = colorOrFallback("foreground", TrialWidget.Default.FOREGROUND) { panelForeground }.toComposeColor(),
+            background = colorOrFallback("background", TrialWidget.Default.BACKGROUND) { panelBackground }.toComposeColor(),
+            borderColor = colorOrFallback("borderColor", TrialWidget.Default.BORDER_COLOR) { panelForeground }.toComposeColor(),
+            hoverForeground = colorOrFallback("hoverForeground", TrialWidget.Default.HOVER_FOREGROUND) { panelForeground }
+                .toComposeColor(),
+            hoverBackground = colorOrFallback("hoverBackground", TrialWidget.Default.HOVER_BACKGROUND) {
+                JBUI.CurrentTheme.ActionButton.hoverBackground()
+            }.toComposeColor(),
+            hoverBorderColor = colorOrFallback("hoverBorderColor", TrialWidget.Default.HOVER_BORDER_COLOR) { panelForeground }
+                .toComposeColor(),
         )
     }
 }
 
-private fun colorOrFallback(color: AwtColor, fallbackColor: () -> AwtColor): AwtColor {
-    val colorName = (color as? JBColor)?.name ?: return color
-    return if (UIManager.getColor(colorName) != null) color else fallbackColor()
-}
+/** Keeps [color] only if the theme defines [key], the name of the color under `TrialWidget.Default`. */
+private fun colorOrFallback(key: String, color: AwtColor, fallbackColor: () -> AwtColor): AwtColor =
+    if (UIManager.getColor("TrialWidget.Default.$key") != null) color else fallbackColor()
 
 private fun defaultForegroundColor(): AwtColor = if (JBColor.isBright()) AwtColor.BLACK else AwtColor.WHITE
 

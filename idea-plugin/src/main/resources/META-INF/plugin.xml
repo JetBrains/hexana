@@ -1,10 +1,10 @@
-<idea-plugin>
+<idea-plugin require-restart="true">
     <!-- Unique identifier of the plugin. It should be FQN. It cannot be changed between the plugin versions. -->
     <id>org.jetbrains.hexana</id>
 
     <!-- Public plugin name should be written in Title Case.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/best-practices-for-listing.html#plugin-name -->
-    <name>Hexana — WebAssembly &amp; Binary Inspector</name>
+    <name>Hexana - WebAssembly &amp; Binary Inspector</name>
 
     <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
     <vendor url="https://jetbrains.github.io/hexana/">JetBrains</vendor>
@@ -303,8 +303,6 @@
         <fileTypeOverrider implementation="org.jetbrains.hexana.actions.HexFileTypeOverrider"/>
         <fileTypeDetector implementation="org.jetbrains.hexana.NativeBinaryFileTypeDetector"/>
         <fileTypeDetector implementation="org.jetbrains.hexana.ColumnarBinaryFileTypeDetector"/>
-        <statistics.counterUsagesCollector
-                implementationClass="org.jetbrains.hexana.statistics.HexanaCounterUsagesCollector"/>
         <useScopeOptimizer implementation="org.jetbrains.hexana.wat.WatScopeOptimizer"/>
         <lang.parserDefinition language="wat" implementationClass="org.jetbrains.hexana.wat.psi.WatParserDefinition" />
         <lang.syntaxHighlighter language="wat" implementationClass="org.jetbrains.hexana.wat.WatSyntaxHighlighter"/>
@@ -318,8 +316,6 @@
         <lang.findUsagesProvider language="wat" implementationClass="org.jetbrains.hexana.wat.WatFindUsagesProvider"/>
         <usageTargetProvider order="first" implementation="org.jetbrains.hexana.wat.WatUsageTargetProvider"/>
 
-        <!-- actionConfigurationCustomizer implementation="org.jetbrains.hexana.mcp.McpServerCustomizer"/-->
-        <actionConfigurationCustomizer implementation="org.jetbrains.hexana.graalvm.GraalInstallationCustomizer"/>
         <mcpServer.mcpToolsProvider implementation="org.jetbrains.hexana.mcp.HexanaToolset"/>
         <notificationGroup id="hexana" displayType="BALLOON" bundle="messages.HexanaBundle" key="notifications.groupKey"/>
 

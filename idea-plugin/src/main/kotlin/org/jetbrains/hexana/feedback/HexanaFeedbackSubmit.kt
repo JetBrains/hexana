@@ -1,10 +1,11 @@
 package org.jetbrains.hexana.feedback
 
-import com.intellij.ide.RegionUrlMapper
+import com.intellij.ide.Region
+import com.intellij.ide.RegionSettings
+import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ApplicationNamesInfo
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.util.PlatformUtils
 import com.intellij.util.io.HttpRequests
 import com.intellij.util.io.HttpRequests.JSON_CONTENT_TYPE
 import kotlinx.serialization.json.encodeToJsonElement
@@ -25,12 +26,13 @@ internal fun submitHexanaFeedback(
     onError: () -> Unit,
 ) {
     ApplicationManager.getApplication().executeOnPooledThread {
-        val feedbackUrl = RegionUrlMapper.tryMapUrlBlocking(HexanaFeedbackUrl)
+        // The platform requires a background thread for getRegion() since 2026.3.
+        val url = feedbackUrl(RegionSettings.getRegion())
         val requestData = buildFeedbackRequest(state, technicalContextPreview).toString()
 
         try {
             HttpRequests
-                .post(feedbackUrl, JSON_CONTENT_TYPE)
+                .post(url, JSON_CONTENT_TYPE)
                 .productNameAsUserAgent()
                 .accept("application/json")
                 .connect { request ->
@@ -95,25 +97,37 @@ private fun buildFeedbackRequest(
     ),
 ).jsonObject
 
-private fun getProductTag(): String = when {
-    PlatformUtils.isIntelliJ() -> "ij_idea1"
-    PlatformUtils.isPhpStorm() -> "ij_phpstorm1"
-    PlatformUtils.isWebStorm() -> "ij_webstorm1"
-    PlatformUtils.isPyCharm() -> "ij_pycharm1"
-    PlatformUtils.isRubyMine() -> "ij_rubymine1"
-    PlatformUtils.isAppCode() -> "ij_appcode1"
-    PlatformUtils.isCLion() && !isCLionNova() -> "ij_clion1"
-    PlatformUtils.isCLion() && isCLionNova() -> "ij_clion_nova1"
-    PlatformUtils.isDataGrip() -> "ij_datagrip1"
-    PlatformUtils.isGoIde() -> "ij_goland1"
-    PlatformUtils.isJetBrainsClient() -> "ij_code_with_me1"
-    PlatformUtils.getPlatformPrefix() == "DataSpell" -> "ij_dataspell1"
-    PlatformUtils.isRider() -> "ij_rider1"
-    PlatformUtils.isRustRover() -> "ij_rustrover1"
-    PlatformUtils.isAqua() -> "ij_aqua1"
+/** Tag of the IDE in the feedback form. [productCode] is the prefix of the build number. */
+internal fun feedbackProductTag(productCode: String, fullProductName: String): String = when (productCode) {
+    "IU", "IC", "IE" -> "ij_idea1"
+    "PS" -> "ij_phpstorm1"
+    "WS" -> "ij_webstorm1"
+    "PY", "PC", "PE" -> "ij_pycharm1"
+    "RM" -> "ij_rubymine1"
+    "OC" -> "ij_appcode1"
+    "CL" -> if (fullProductName.contains("Nova")) "ij_clion_nova1" else "ij_clion1"
+    "DB" -> "ij_datagrip1"
+    "GO" -> "ij_goland1"
+    "JBC" -> "ij_code_with_me1"
+    "DS" -> "ij_dataspell1"
+    "RD" -> "ij_rider1"
+    "RR" -> "ij_rustrover1"
+    "QA" -> "ij_aqua1"
     else -> "undefined"
 }
 
-private fun isCLionNova(): Boolean {
-    return ApplicationNamesInfo.getInstance().fullProductNameWithEdition.contains("Nova")
+/**
+ * Address of the feedback service for [region].
+ *
+ * The address for China follows `https://www.jetbrains.com.cn/config/JetBrainsResourceMapping.json`. The platform class
+ * that reads this list is internal, so a change of the list must be repeated here by hand.
+ */
+internal fun feedbackUrl(region: Region): String = when (region) {
+    Region.CHINA -> "https://forms-service.jetbrains.com.cn/feedback"
+    else -> HexanaFeedbackUrl
 }
+
+private fun getProductTag(): String = feedbackProductTag(
+    ApplicationInfo.getInstance().build.productCode,
+    ApplicationNamesInfo.getInstance().fullProductNameWithEdition,
+)

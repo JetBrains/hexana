@@ -6,7 +6,6 @@ import com.intellij.execution.process.ProcessHandler
 import com.intellij.execution.ui.ConsoleView
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.util.ShutDownTracker
 import com.intellij.util.concurrency.AppExecutorUtil
 
 import java.util.concurrent.ScheduledFuture
@@ -61,22 +60,11 @@ internal fun buildTimeoutDiagnostic(
 }
 
 /**
- * Registers a [ProcessHandler] with the IDE shutdown tracker so orphan processes
- * are killed when the IDE exits. The registration is removed when the process terminates.
+ * Makes sure that the process of [handler] does not outlive the IDE: a JVM shutdown hook destroys it if it still runs.
+ * The registration is removed when the process terminates.
  */
 fun registerNoOrphan(handler: ProcessHandler) {
-    val shutdownTask = Runnable {
-        if (!handler.isProcessTerminated) {
-            handler.destroyProcess()
-        }
-    }
-    ShutDownTracker.getInstance().registerShutdownTask(shutdownTask)
-
-    handler.addProcessListener(object : ProcessAdapter() {
-        override fun processTerminated(event: ProcessEvent) {
-            ShutDownTracker.getInstance().unregisterShutdownTask(shutdownTask)
-        }
-    })
+    registerNoOrphan(handler, processesEndedOnJvmExit)
 }
 
 /**

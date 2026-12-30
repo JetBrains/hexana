@@ -7,6 +7,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpointProperties
 import com.intellij.xdebugger.breakpoints.XBreakpointType
 import com.intellij.xdebugger.breakpoints.XLineBreakpointType
 import org.jetbrains.hexana.HexanaBundle
+import org.jetbrains.hexana.debugger.askCanPutLineBreakpoint
 
 // The ids of both types are saved in workspaces and must not change.
 
@@ -17,7 +18,7 @@ internal class NativeLineBreakpointType : XLineBreakpointType<XBreakpointPropert
 ) {
     override fun canPutAt(file: VirtualFile, line: Int, project: Project): Boolean =
         NativeDebugSupport.isSupported() &&
-            NativeDebugSupport.PROVIDERS.findFirstSafe { it.canPutLineBreakpoint(file, line, project) } != null
+            NativeDebugSupport.PROVIDERS.findFirstSafe { it.askCanPutLineBreakpoint(file, line, project) } != null
 
     override fun createBreakpointProperties(file: VirtualFile, line: Int): XBreakpointProperties<*>? = null
 }

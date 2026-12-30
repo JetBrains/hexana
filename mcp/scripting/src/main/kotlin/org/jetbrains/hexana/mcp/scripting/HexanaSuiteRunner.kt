@@ -523,19 +523,22 @@ class HexanaSuiteRunner(
      * Builds the suite-profile GraalJS [Context]: the base hardening plus the
      * custom module [fileSystem], ESM namespace eval, and native text encoding.
      */
-    internal fun buildSuiteContext(fileSystem: SuiteModuleFileSystem): Context = Context.newBuilder("js")
-        .allowAllAccess(false)
-        .allowHostAccess(HostAccess.NONE)
-        .allowHostClassLookup { false }
-        .allowIO(IOAccess.newBuilder().fileSystem(fileSystem).build())
-        .allowCreateProcess(false)
-        .allowCreateThread(false)
-        .allowNativeAccess(false)
-        .allowExperimentalOptions(true)
-        .option("engine.WarnInterpreterOnly", "false")
-        .option("js.esm-eval-returns-exports", "true")
-        .option("js.text-encoding", "true")
-        .build()
+    internal fun buildSuiteContext(fileSystem: SuiteModuleFileSystem): Context {
+        disablePolyglotMultiReleaseCheck()
+        return Context.newBuilder("js")
+            .allowAllAccess(false)
+            .allowHostAccess(HostAccess.NONE)
+            .allowHostClassLookup { false }
+            .allowIO(IOAccess.newBuilder().fileSystem(fileSystem).build())
+            .allowCreateProcess(false)
+            .allowCreateThread(false)
+            .allowNativeAccess(false)
+            .allowExperimentalOptions(true)
+            .option("engine.WarnInterpreterOnly", "false")
+            .option("js.esm-eval-returns-exports", "true")
+            .option("js.text-encoding", "true")
+            .build()
+    }
 
     // -------------------------------------------------------------------------
     // hexana global (suite variant)

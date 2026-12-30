@@ -74,11 +74,15 @@ internal class CdpDebugProcess(
     private val cdp = CdpClient(scope)
 
     // --- Debugger tab panels ---
-    private val wasmStackModel = WasmStackTableModel()
-    private val wasmDisassemblyModel = WasmDisassemblyTableModel()
-    private val wasmDisassemblyPanel = WasmDisassemblyPanel(wasmDisassemblyModel)
+    internal val wasmStackModel = WasmStackTableModel()
+    internal val wasmDisassemblyModel = WasmDisassemblyTableModel()
+    internal val wasmDisassemblyPanel = WasmDisassemblyPanel(wasmDisassemblyModel)
     private val wasmDisassemblySource = WasmDisassemblySource(mapWasmFileToBuffer(wasmFilePath))
-    private val wasmTabRegistered = AtomicBoolean(false)
+
+    /** `true` once the "Wasm" tab has been added to the debugger layout. */
+    @Volatile
+    internal var wasmTabRegistered = false
+        private set
 
     private val breakpointHandler = CdpBreakpointHandler(this)
     private val stopping = AtomicBoolean(false)
@@ -127,7 +131,7 @@ internal class CdpDebugProcess(
             )
             wasmContent.isCloseable = false
             ui.addContent(wasmContent)
-            wasmTabRegistered.set(true)
+            wasmTabRegistered = true
 
             // Track whether the Wasm tab is the selected one: stepping is
             // per-instruction while it is visible, per-source-line otherwise.
@@ -141,39 +145,10 @@ internal class CdpDebugProcess(
         }
     }
 
-    /**
-     * A compact, state-only view used by the packaged UI-driver capture probe.
-     * It deliberately exposes no debugger controls or test-only behavior.
-     */
-    internal fun whatsNewCaptureState(): CdpDebuggerCaptureState {
-        val frame = session.currentStackFrame
-        return CdpDebuggerCaptureState(
-            sessionSuspended = session.isSuspended,
-            wasmFrame = frame is CdpStackFrame || frame is CdpInlinedStackFrame,
-            wasmTabRegistered = wasmTabRegistered.get(),
-            disassemblyRowCount = wasmDisassemblyModel.rowCount(),
-            selectedDisassemblyRow = wasmDisassemblyPanel.table.selectedRow,
-            operandStackRowCount = wasmStackModel.rowCount,
-        )
-    }
-
-    /**
-     * What the "Wasm" tab currently presents. State-only, like
-     * [whatsNewCaptureState], but also reports the highlighted instruction and
-     * whether the tab is selected (i.e. whether stepping is per-instruction),
-     * which the UI-driver debugger-tab tests assert on.
-     */
-    internal fun wasmTabState(): WasmDebuggerTabState = wasmDebuggerTabStateOf(
-        sessionSuspended = session.isSuspended,
-        tabRegistered = wasmTabRegistered.get(),
-        tabSelected = disassemblyTabSelected,
-        disassemblyPanel = wasmDisassemblyPanel,
-        stackModel = wasmStackModel,
-    )
-
     /** True while the "Wasm Disassembly" tab is selected; switches stepping to instruction granularity. */
     @Volatile
-    private var disassemblyTabSelected = false
+    internal var disassemblyTabSelected = false
+        private set
 
     /**
      * In-flight source-line step: V8 steps wasm one instruction at a time, so a
@@ -1602,15 +1577,6 @@ internal class CdpDebugProcess(
         private const val MAX_AUTO_STEPS = 256
     }
 }
-
-internal data class CdpDebuggerCaptureState(
-    val sessionSuspended: Boolean,
-    val wasmFrame: Boolean,
-    val wasmTabRegistered: Boolean,
-    val disassemblyRowCount: Int,
-    val selectedDisassemblyRow: Int,
-    val operandStackRowCount: Int,
-)
 
 // ---- Condition translation ----
 

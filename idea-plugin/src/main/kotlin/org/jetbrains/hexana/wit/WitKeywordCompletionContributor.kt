@@ -4,13 +4,14 @@ import com.intellij.codeInsight.completion.*
 import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.lang.Language
+import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.lang.parser.GeneratedParserUtilBase
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.psi.*
 import com.intellij.psi.impl.source.tree.TreeUtil
-import com.intellij.psi.impl.source.tree.injected.InjectedLanguageUtilBase
 import com.intellij.psi.tree.IElementType
 import com.intellij.psi.tree.TokenSet
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.elementType
 import com.intellij.psi.util.prevLeaf
 import org.jetbrains.hexana.wit.psi.WitElementTypes
@@ -62,7 +63,7 @@ class WitKeywordCompletionContributor: CompletionContributor() {
     fun suggestKeywords(position: PsiElement): List<String> {
         val sqlFile = position.containingFile as WitPsiFile
         val language: Language = sqlFile.language
-        val fragment = InjectedLanguageUtilBase.getUnescapedText(sqlFile, null, position)
+        val fragment = textBefore(sqlFile, position)
         val empty = StringUtil.isEmptyOrSpaces(fragment)
         val text = if (empty) CompletionInitializationContext.DUMMY_IDENTIFIER else fragment
         val completionOffset = if (empty) 0 else fragment.length
@@ -79,5 +80,15 @@ class WitKeywordCompletionContributor: CompletionContributor() {
         file.putUserData(GeneratedParserUtilBase.COMPLETION_STATE_KEY, state)
         TreeUtil.ensureParsed(file.node)
         return state.items.filterNotNull()
+    }
+
+    /** Text of [file] before [position]; for injected WIT without the escapes of the host string. */
+    private fun textBefore(file: PsiFile, position: PsiElement): String {
+        val end = position.textRange.startOffset
+        val manager = InjectedLanguageManager.getInstance(file.project)
+        if (manager.getInjectionHost(file) == null) return file.text.substring(0, end)
+        return generateSequence(PsiTreeUtil.firstChild(file)) { PsiTreeUtil.nextLeaf(it) }
+            .takeWhile { it.textRange.startOffset < end }
+            .joinToString("") { manager.getUnescapedText(it) }
     }
 }

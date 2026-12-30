@@ -11,6 +11,7 @@ import com.intellij.driver.sdk.waitForIndicators
 import com.intellij.ide.starter.driver.engine.runIdeWithDriver
 import com.intellij.ide.starter.ide.IDETestContext
 import org.jetbrains.hexana.ui.FakePostHogServer
+import org.jetbrains.hexana.ui.HEXANA_UI_TEST_PROBES_PLUGIN_ID
 import org.jetbrains.hexana.ui.HexanaUiDriverTestSupport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -19,7 +20,6 @@ import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-private const val HEXANA_PLUGIN_ID = "org.jetbrains.hexana"
 private val defaultRunTimeout = 15.minutes
 private val defaultIndicatorTimeout = 5.minutes
 
@@ -597,7 +597,7 @@ internal data class HexanaArchiveMemberState(
 
 @Remote(
     "org.jetbrains.hexana.uitestframework.HexanaEditorUiTestProbe",
-    plugin = HEXANA_PLUGIN_ID,
+    plugin = HEXANA_UI_TEST_PROBES_PLUGIN_ID,
 )
 internal interface HexanaEditorUiTestProbeRef {
     fun frameworkVersion(): String

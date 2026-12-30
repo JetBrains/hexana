@@ -9,7 +9,8 @@ This module contains end-to-end UI tests for the Hexana IntelliJ plugin using Je
 
 - Downloads IDEA Ultimate installer from TeamCity.
 - Resolves the Hexana plugin — either from a local ZIP or by downloading from TeamCity (see configuration below).
-- Installs the plugin into test IDE.
+- Finds the UI-test probes ZIP built together with that plugin and stops if the two do not match.
+- Installs both plugins into test IDE.
 - Opens a local wasm project and verifies `hello.wasm` can be opened.
 - Runs and debugs Wasm configurations with Wasmtime and Node.js: core modules (`_start`), exported functions
   (`--invoke`), component models, and DWARF breakpoint variable-inspection flows.
@@ -38,7 +39,7 @@ for normal IDE workflows:
   `getAllTexts()` only observes rendered text and loses earlier output when the console scrolls.
 - Keep the low-level launch/debug plumbing inside `HexanaRunConfigurationUiTestProbe` and the framework helpers, not
   in the visible test body. The breakpoint-inspection helper `org.jetbrains.hexana.run.WasmRunConfigTestHelper`
-  lives in `idea-plugin/src/ui-tests-framework/kotlin` with the packaged probe boundary.
+  lives with the probes in `idea-plugin/src/ui-tests-framework/kotlin`.
 - `HexanaWasmDebuggerTabDriverTest` drives the paused-session debugger DSL in `HexanaWasmRunDsl.kt`. Selecting the
   "Wasm" tab is a Driver click, because only the production `ContentManagerListener` switches stepping to wasm
   instruction granularity; start-paused, step, and stop go through `WasmRunConfigTestHelper`, which calls the same
@@ -55,8 +56,8 @@ Use plugin-side `@Remote` probes when Driver cannot observe a stable Swing compo
 mostly Compose and virtualized content, so tests use the hybrid approach:
 
 - Driver still owns the user workflow: launch IDE, open files, wait for tabs, read console text from standard IDE UI.
-- `HexanaEditorUiTestProbe` is packaged into the plugin from `idea-plugin/src/ui-tests-framework/kotlin` and is exposed
-  to tests through `HexanaEditorUiTestProbeRef`.
+- `HexanaEditorUiTestProbe` comes from `idea-plugin/src/ui-tests-framework/kotlin`, is packaged into the companion plugin
+  `org.jetbrains.hexana.uitest` and is exposed to tests through `HexanaEditorUiTestProbeRef`.
 - The probe reports product-level state such as provider kind, available Hexana tabs, cursor offset, search state, and
   WAT conversion state.
 - The MCP smoke test verifies Hexana through the real MCP client path while the framework owns the IDE service and
@@ -77,9 +78,9 @@ Start from the public test DSL, not from remote helpers:
 - Common editor assertions belong in `HexanaEditorExpectations`. Prefer the typed concepts `HexanaProviderKind` and
   `HexanaEditorTab`; string fallbacks are acceptable for dynamic tabs such as `.debug_*`.
 - MCP workflows belong in `HexanaMcpDsl.kt` and should enter through `HexanaIde.withGlobalMcpClient { ... }`.
-- Packaged probes belong under `idea-plugin/src/ui-tests-framework/kotlin`. They are intentionally included in the
-  plugin ZIP so the tests validate the packaged artifact; keep them tiny and limited to state observation or narrow
-  unavoidable setup that cannot be driven reliably through UI.
+- Probes belong under `idea-plugin/src/ui-tests-framework/kotlin`. They go into the companion plugin, so the tests run the
+  same plugin ZIP that users get; keep them tiny and limited to state observation or narrow unavoidable setup that cannot
+  be driven reliably through UI.
 
 ## Compose Accessibility Names
 
@@ -150,6 +151,10 @@ put a JUnit 5 test class under `ui-driver-tests/src/test/kotlin`, use the normal
 `@Tag("hexana")` convention. No TeamCity DSL change is needed for a new class in this module unless the build itself
 needs new environment variables or artifacts.
 
+The build that publishes the plugin ZIP must also publish `idea-plugin/build/ui-test-probes/ui-test-probes.zip`. Tests that
+download the plugin take the probes from the same build and stop before the IDE starts when they are missing. Plugin ZIPs
+built before the probes became a companion plugin have no probes ZIP: test them with the tests of their own commit.
+
 ### Plugin source (mutually exclusive — exactly one must be enabled)
 
 | Variable | Default | Description |
@@ -162,6 +167,7 @@ Truthy values: `true`, `1`, `yes` (case-insensitive). If both are enabled or nei
 | Variable | Default | Description |
 |---|---|---|
 | `HEXANA_LOCAL_PLUGIN_ZIP` | — | Absolute or relative path to a locally built plugin ZIP. Required when `HEXANA_USE_LOCAL_PLUGIN` is enabled. |
+| `HEXANA_LOCAL_PROBES_ZIP` | `../ui-test-probes/ui-test-probes.zip` next to the folder of the plugin ZIP | Path to the probes ZIP built together with the local plugin ZIP. `./gradlew :idea-plugin:buildPlugin` puts it in the default place, so set this only when the plugin ZIP was copied elsewhere. |
 | `HEXANA_PLUGIN_BUILD_TYPE` | — | TeamCity build configuration ID that publishes the plugin ZIP. Required when `HEXANA_DOWNLOAD_PLUGIN` is enabled; the run fails naming the variable if it is missing. |
 | `HEXANA_PLUGIN_BUILD_NUMBER` | latest | When downloading: target a specific TeamCity build number instead of the latest successful build. |
 
