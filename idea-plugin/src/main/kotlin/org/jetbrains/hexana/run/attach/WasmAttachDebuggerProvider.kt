@@ -257,7 +257,8 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         return when (target) {
             is WasmAttachTarget.GdbStub -> {
                 val endpoint = if (target.needsPortDiscovery) gdbStubEndpoint(processInfo.pid) else target
-                Prepared.Ready(gdbStubStarter(project, endpoint, wasmPath, dwarfResolver))
+                val lldbPath = WasmDebugRunner.checkedLldbPath(project, WasmRuntimeSettings.getInstance().resolveLldb())
+                Prepared.Ready(gdbStubStarter(project, endpoint, wasmPath, dwarfResolver, lldbPath))
             }
             is WasmAttachTarget.NodeInspector -> {
                 val wsUrl = if (target.needsPortDiscovery) {
@@ -306,12 +307,11 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         target: WasmAttachTarget.GdbStub,
         wasmPath: String?,
         dwarfResolver: WasmDwarfVariableResolver?,
+        lldbPath: String,
     ): XDebugProcessStarter = object : XDebugProcessStarter() {
         override fun start(session: XDebugSession): XDebugProcess {
-            val lldbExe = WasmRuntimeSettings.getInstance().effectiveLldbPath()
-            WasmDebugRunner.notifyIfLldbMissing(project, lldbExe)
             val lldbCommandLine = GeneralCommandLine().apply {
-                exePath = lldbExe
+                exePath = lldbPath
                 withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.CONSOLE)
             }
             LOG.info("Starting LLDB to attach to ${target.runtime.id} gdbstub at ${target.host}:${target.port}")
@@ -337,6 +337,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                     debugPort = target.port,
                     executedWasmPath = wasmPath,
                     engine = WasmEngine.WAMR,
+                    lldbPath = lldbPath,
                 )
             } else {
                 WasmtimeGdbDebugProcess(
@@ -344,6 +345,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                     debugHost = target.host,
                     debugPort = target.port,
                     executedWasmPath = wasmPath,
+                    lldbPath = lldbPath,
                 )
             }
             return process.also { it.dwarfVariableResolver = dwarfResolver }

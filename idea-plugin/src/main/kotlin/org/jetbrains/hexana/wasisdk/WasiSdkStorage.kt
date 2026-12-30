@@ -10,6 +10,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.util.SystemInfo
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.hexana.shared.WasiSdkReleases
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -119,7 +120,7 @@ class WasiSdkStorage @TestOnly constructor(
      * If [version] is null, the active version is cleared.
      */
     fun setActiveVersion(version: Int?) {
-        val manifest = readManifest()
+        val manifest = readManifestForUpdate()
         writeManifest(manifest.copy(activeVersion = version))
     }
 
@@ -154,12 +155,13 @@ class WasiSdkStorage @TestOnly constructor(
         return tmpDir.resolve("wasi-sdk-$version.tar.gz.part")
     }
 
-    /** Records an installed version in the manifest and sets it as active. */
-    fun recordInstalled(version: Int) {
-        val manifest = readManifest()
+    /** Records an installed version in the manifest and, unless [activate] is false, sets it as active. */
+    fun recordInstalled(version: Int, activate: Boolean = true) {
+        val manifest = readManifestForUpdate()
         val existing = manifest.installed.filter { it.version != version }
         val updated = existing + InstalledEntry(version, System.currentTimeMillis())
-        writeManifest(manifest.copy(activeVersion = version, installed = updated.sortedByDescending { it.version }))
+        val activeVersion = if (activate) version else manifest.activeVersion
+        writeManifest(manifest.copy(activeVersion = activeVersion, installed = updated.sortedByDescending { it.version }))
     }
 
     /**
@@ -228,10 +230,18 @@ class WasiSdkStorage @TestOnly constructor(
     // ── Manifest I/O ─────────────────────────────────────────────────────────
 
     /**
-     * Reads the manifest from disk. On missing or corrupt manifest, rebuilds
-     * from the disk state (installed directories) with no active version.
+     * Reads the manifest from disk. On a missing, unreadable or corrupt manifest,
+     * rebuilds from the disk state (installed directories) with no active version.
      */
-    fun readManifest(): Manifest {
+    fun readManifest(): Manifest = try {
+        readManifestForUpdate()
+    } catch (e: IOException) {
+        LOG.warn("wasi-sdk manifest cannot be read, rebuilding from disk", e)
+        rebuildManifest()
+    }
+
+    /** Like [readManifest], but throws for a file that cannot be read: writing over it would lose what it says. */
+    private fun readManifestForUpdate(): Manifest {
         if (!manifestFile.exists()) return rebuildManifest()
         return try {
             val json = manifestFile.readText()

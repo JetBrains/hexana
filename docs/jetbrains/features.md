@@ -544,7 +544,7 @@ Conditional breakpoints work in wasm debug sessions. Condition expressions are t
 
 The WebAssembly settings page has a JDK-style selector that lists installed wasi-sdk versions and ends with a **Download wasi-sdk…** action opening a version chooser fed from the GitHub releases (download sizes shown, sha256 verified against the release digest, cancellable, versions installed side by side). The SDK lands under the IDE's common data directory, so one download serves every project and every JetBrains IDE on the machine.
 
-The LLDB selection is unchanged: the managed SDK takes effect only through an explicit **Use as LLDB path** action (in the settings row and in the install notification). When a debug session cannot find LLDB, a notification offers the download.
+In versions after 0.22, Wasm debugging uses the first LLDB of this list: the path in the run configuration, the LLDB path on the settings page, the LLDB of the chosen wasi-sdk, an LLDB found on the computer. The settings page names the LLDB that will be used. A downloaded wasi-sdk is chosen automatically if its LLDB starts. Firmware debugging does not use the wasi-sdk, because its LLDB supports only WebAssembly. When no LLDB path is set and none is found, a notification offers the download.
 
 ### Breakpoints in binary views (0.20)
 

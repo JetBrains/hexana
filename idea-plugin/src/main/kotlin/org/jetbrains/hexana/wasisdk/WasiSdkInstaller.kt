@@ -11,7 +11,14 @@ import com.intellij.openapi.project.Project
 import com.intellij.util.io.Decompressor
 import com.intellij.util.io.HttpRequests
 import org.jetbrains.hexana.HexanaBundle
+import org.jetbrains.hexana.run.LldbSource
+import org.jetbrains.hexana.run.LldbStartProblem
 import org.jetbrains.hexana.run.WasmRuntimeSettings
+import org.jetbrains.hexana.run.describeEnd
+import org.jetbrains.hexana.run.escapeMarkup
+import org.jetbrains.hexana.run.findLldbStartProblem
+import org.jetbrains.hexana.run.isSameLldb
+import org.jetbrains.hexana.run.toNotificationContent
 import org.jetbrains.hexana.shared.WasiSdkReleases
 import java.io.IOException
 import java.nio.file.Files
@@ -21,13 +28,15 @@ import java.security.MessageDigest
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 
+/** What a download led to. Not activated and no problem: the user cancelled the check. */
+internal data class WasiSdkInstallResult(val version: Int, val activated: Boolean, val lldbProblem: LldbStartProblem?)
+
 /**
  * Downloads and installs a wasi-sdk version into [WasiSdkStorage.root].
  *
  * Each install runs as a [Task.Backgroundable] so it never blocks the EDT.
- * On success the user is offered an explicit action to write the managed
- * lldb path into the existing [WasmRuntimeSettings] lldbPath field.
- * The resolution order of [WasmRuntimeSettings.effectiveLldbPath] is unchanged.
+ * An installed version becomes the active one only if its LLDB starts. The LLDB path
+ * of the settings is never written, and it wins over the active version.
  */
 object WasiSdkInstaller {
 
@@ -38,12 +47,12 @@ object WasiSdkInstaller {
      *
      * @param project the project context for the progress task (may be null for app-level)
      * @param release the release to install
-     * @param onSuccess called on the EDT after a successful install
+     * @param onInstalled called on the EDT once the version is installed, also if the check of its LLDB was cancelled
      */
-    fun install(
+    internal fun install(
         project: Project?,
         release: WasiSdkReleasesClient.AvailableRelease,
-        onSuccess: (Int) -> Unit = {},
+        onInstalled: (WasiSdkInstallResult) -> Unit = {},
     ) {
         val storage = WasiSdkStorage.getInstance()
         ProgressManager.getInstance().run(
@@ -52,18 +61,21 @@ object WasiSdkInstaller {
                 "Downloading wasi-sdk ${release.version}",
                 true,
             ) {
-                private var installedLldbPath: String? = null
+                /** Null until the files are in place. */
+                @Volatile
+                private var result: WasiSdkInstallResult? = null
 
                 override fun run(indicator: ProgressIndicator) {
-                    installedLldbPath = doInstall(storage, release, indicator)
+                    doInstall(storage, release, indicator) { result = it }
+                    result?.let { showInstallNotification(project, it, lldbPath(storage, it.version)) }
                 }
 
                 override fun onSuccess() {
-                    val lldbPath = installedLldbPath
-                    if (lldbPath != null) {
-                        showInstallSuccessNotification(project, release.version, lldbPath)
-                    }
-                    onSuccess(release.version)
+                    result?.let(onInstalled)
+                }
+
+                override fun onCancel() {
+                    result?.let(onInstalled)
                 }
 
                 override fun onThrowable(error: Throwable) {
@@ -80,13 +92,14 @@ object WasiSdkInstaller {
     }
 
     /**
-     * Returns the path to the installed lldb binary on success; throws on failure.
+     * Throws on failure. [onResult] is called when the files are in place, then again after the check of LLDB.
      */
     private fun doInstall(
         storage: WasiSdkStorage,
         release: WasiSdkReleasesClient.AvailableRelease,
         indicator: ProgressIndicator,
-    ): String {
+        onResult: (WasiSdkInstallResult) -> Unit,
+    ) {
         storage.sweepTmp()
 
         val lock = storage.acquireLock()
@@ -128,9 +141,7 @@ object WasiSdkInstaller {
                 storage.currentOs(),
                 storage.currentArch(),
             )
-            Decompressor.Tar(tempFile)
-                .removePrefixPath(topDir)
-                .extract(stagingDir)
+            unpack(tempFile, topDir, stagingDir)
             indicator.fraction = 0.9
 
             // Step 4: validate lldb binary in staging
@@ -145,10 +156,9 @@ object WasiSdkInstaller {
             Files.move(stagingDir, targetDir, StandardCopyOption.ATOMIC_MOVE)
             indicator.fraction = 1.0
 
-            // Step 6: update manifest (records the install; does NOT touch lldbPath setting)
-            storage.recordInstalled(release.version)
-
-            return targetDir.resolve(WasiSdkReleases.lldbRelativePath(storage.currentOs())).toString()
+            // Step 6: update manifest and check LLDB (does NOT touch lldbPath setting)
+            onResult(WasiSdkInstallResult(release.version, activated = false, lldbProblem = null))
+            onResult(registerInstalled(storage, release.version, indicator))
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Exception) {
@@ -161,37 +171,67 @@ object WasiSdkInstaller {
         }
     }
 
+    /** Unpacks the `.tar.gz` [archive] into [target], without its top folder [topDir]. */
+    internal fun unpack(archive: Path, topDir: String, target: Path) {
+        Decompressor.Tar(archive)
+            .removePrefixPath(topDir)
+            .extract(target)
+    }
+
+    /** Records [version], whose files are in place, and makes it active if its LLDB starts. */
+    internal fun registerInstalled(
+        storage: WasiSdkStorage,
+        version: Int,
+        indicator: ProgressIndicator?,
+    ): WasiSdkInstallResult {
+        storage.recordInstalled(version, activate = false)
+        val problem = findLldbStartProblem(
+            lldbPath(storage, version),
+            indicator,
+            stepText = HexanaBundle.message("hexana.wasisdk.checking.lldb", version.toString()),
+        )
+        if (problem == null) storage.setActiveVersion(version)
+        return WasiSdkInstallResult(version, activated = problem == null, problem)
+    }
+
+    private fun lldbPath(storage: WasiSdkStorage, version: Int): String =
+        storage.installDir(version).resolve(WasiSdkReleases.lldbRelativePath(storage.currentOs())).toString()
+
     /**
-     * Shows an install-success notification with a "Use as LLDB path" action.
-     *
-     * Clicking the action writes [lldbPath] into [WasmRuntimeSettings.lldbPathInUi],
-     * the same field the textFieldWithBrowseButton in Settings binds. The user can
-     * see and clear it there like any manually-entered path.
-     * The resolution order of [WasmRuntimeSettings.effectiveLldbPath] is unchanged.
+     * Says which LLDB Wasm debugging uses after the install, or that the installed one at [lldbPath] does not start.
+     * Shows nothing if the check was cancelled. Can search PATH; not for the EDT.
      */
-    private fun showInstallSuccessNotification(project: Project?, version: Int, lldbPath: String) {
-        val notification = NotificationGroupManager.getInstance()
-            .getNotificationGroup("hexana")
-            .createNotification(
-                HexanaBundle.message("hexana.notification.wasisdk.installed.title", version),
-                HexanaBundle.message("hexana.notification.wasisdk.installed.content"),
-                NotificationType.INFORMATION,
+    internal fun showInstallNotification(project: Project?, result: WasiSdkInstallResult, lldbPath: String) {
+        val problem = result.lldbProblem
+        if (!result.activated && problem == null) return
+        val version = "${result.version}.0"
+        val settingsPath = WasmRuntimeSettings.getInstance().resolveLldb().takeIf { it.source == LldbSource.SETTINGS }?.path
+        val isSettingsPath = settingsPath != null && isSameLldb(settingsPath, lldbPath)
+        val group = NotificationGroupManager.getInstance().getNotificationGroup("hexana")
+
+        if (problem != null) {
+            val lines = listOfNotNull(
+                lldbPath,
+                problem.describeEnd(),
+                HexanaBundle.message("hexana.notification.wasisdk.broken.unchanged"),
+                if (isSettingsPath) HexanaBundle.message("hexana.notification.wasisdk.broken.same") else null,
             )
+            val title = HexanaBundle.message("hexana.notification.wasisdk.broken.title", version)
+            val warning = group.createNotification(title, toNotificationContent(lines), NotificationType.WARNING)
+            WasiSdkOffer.addDownloadAction(warning, project)
+            WasiSdkOffer.addSettingsAction(warning, project)
+            warning.notify(project)
+            return
+        }
 
-        notification.addAction(object : com.intellij.openapi.actionSystem.AnAction(
-            HexanaBundle.message("hexana.notification.wasisdk.installed.action.use"),
-        ) {
-            override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) {
-                notification.expire()
-                WasmRuntimeSettings.getInstance().lldbPathInUi = lldbPath
-                WasiSdkOffer.notify(
-                    project,
-                    HexanaBundle.message("hexana.notification.wasisdk.lldb.set", lldbPath),
-                    NotificationType.INFORMATION,
-                )
-            }
-        })
-
+        val content = when {
+            settingsPath == null -> HexanaBundle.message("hexana.notification.wasisdk.installed.content")
+            isSettingsPath -> HexanaBundle.message("hexana.notification.wasisdk.installed.content.same")
+            else -> HexanaBundle.message("hexana.notification.wasisdk.installed.content.path", escapeMarkup(settingsPath))
+        }
+        val title = HexanaBundle.message("hexana.notification.wasisdk.installed.title", version)
+        val notification = group.createNotification(title, content, NotificationType.INFORMATION)
+        if (settingsPath != null && !isSettingsPath) WasiSdkOffer.addSettingsAction(notification, project)
         notification.notify(project)
     }
 
