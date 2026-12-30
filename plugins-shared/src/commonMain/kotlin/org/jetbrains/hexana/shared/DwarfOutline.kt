@@ -7,11 +7,15 @@ import org.jetbrains.hexana.dwarf.DwarfAccessor
 import org.jetbrains.hexana.dwarf.DwarfInfoSection
 import org.jetbrains.hexana.dwarf.DwarfLineSection
 import org.jetbrains.hexana.dwarf.DwarfLineUnitHeader
+import org.jetbrains.hexana.dwarf.DwarfUnitContext
+import org.jetbrains.hexana.dwarf.DwarfUnitFailure
 import org.jetbrains.hexana.dwarf.Form
 import org.jetbrains.hexana.dwarf.LneOpcode
 import org.jetbrains.hexana.dwarf.LnsOpcode
 import org.jetbrains.hexana.dwarf.LnsSpecialOpcode
-import org.jetbrains.hexana.dwarf.StringTableEntry
+import org.jetbrains.hexana.dwarf.Tag
+import org.jetbrains.hexana.dwarf.UnsupportedDwarfFormException
+import org.jetbrains.hexana.dwarf.isStringIndex
 import org.jetbrains.hexana.io.CommonByteBuffer
 
 /**
@@ -95,7 +99,7 @@ fun dwarfAbbrevOutline(section: DwarfAbbrevSection, bytes: CommonByteBuffer): Li
                     val childrenTag = if (entry.hasChildren) "DW_CHILDREN_yes" else "DW_CHILDREN_no"
                     DwarfOutlineNode(
                         id = entryId,
-                        label = "[${entry.number}] ${entry.tag.name}  $childrenTag",
+                        label = "[${entry.number}] ${dwarfTagLabel(entry.tag, entry.tagCode)}  $childrenTag",
                         offset = entry.offset,
                         size = entry.size,
                         childrenProvider = if (entry.attributes.isEmpty()) {
@@ -125,34 +129,58 @@ fun dwarfAbbrevOutline(section: DwarfAbbrevSection, bytes: CommonByteBuffer): Li
 // ---------------------------------------------------------------------------
 
 fun dwarfInfoOutline(section: DwarfInfoSection, bytes: CommonByteBuffer): List<DwarfOutlineNode> {
-    val headers = dwarfOutlineCatching(".debug_info") {
-        with(section) { bytes.duplicate().scanDwarfInfo() }
+    val scan = dwarfOutlineCatching(".debug_info") {
+        with(section) { bytes.duplicate().scanUnits() }
     } ?: return dwarfOutlineError(".debug_info")
 
-    // Indexed once. The label runs for every visible row and for every row of the search haystack,
-    // so a linear scan of the string table per row would be quadratic.
-    val stringEntries: Map<UInt, StringTableEntry> = if (section.accessor.debugStrSection() == null) {
-        emptyMap()
+    // Read once, because the label runs for every visible row and for every row of the search haystack.
+    val stringStarts: Set<ULong> = if (section.accessor.debugStrSection() == null) {
+        emptySet()
     } else {
         dwarfOutlineCatching(".debug_str") {
-            with(section) { bytes.duplicate().getStringTable() }.associateBy { it.originalOffset }
-        } ?: emptyMap()
+            with(section) { bytes.duplicate().getStringTable() }.mapTo(mutableSetOf()) { it.originalOffset.toULong() }
+        } ?: emptySet()
     }
 
-    return headers.mapIndexedNotNull { headerIndex, header ->
+    val units = scan.units.mapIndexedNotNull { headerIndex, header ->
         val root = header.children.firstOrNull() ?: return@mapIndexedNotNull null
-        dwarfDieNode(root, "cu/$headerIndex", bytes, stringEntries)
+        header.offset to dwarfDieNode(root, "cu/$headerIndex", bytes, stringStarts, DwarfUnitContext(header, section.accessor))
+    }
+    return withFailureRows(units, scan.failures) { failure ->
+        val offset = "0x${failure.offset.toString(16)}"
+        val cause = failure.cause
+        when {
+            failure.scanStopped -> "Data from $offset to the end of .debug_info could not be decoded"
+            cause is UnsupportedDwarfFormException ->
+                "Unit @ $offset could not be decoded: unsupported form 0x${cause.code.toString(16)}"
+
+            else -> "Unit @ $offset could not be decoded"
+        }
     }
 }
+
+/** Adds a row for each failure to the rows of the units, which are given with their offsets in the file. */
+private fun withFailureRows(
+    units: List<Pair<Int, DwarfOutlineNode>>,
+    failures: List<DwarfUnitFailure>,
+    label: (DwarfUnitFailure) -> String,
+): List<DwarfOutlineNode> {
+    val failed = failures.map { it.offset to DwarfOutlineNode("failed/${it.offset}", label(it), it.offset, it.headerSize) }
+    return (units + failed).sortedBy { it.first }.map { it.second }
+}
+
+private fun dwarfTagLabel(tag: Tag, code: UShort): String =
+    if (tag == Tag.DW_TAG_unknown) "DW_TAG_unknown(0x${code.toString(16)})" else tag.name
 
 private fun dwarfDieNode(
     die: DebugInformationEntry,
     id: String,
     bytes: CommonByteBuffer,
-    stringEntries: Map<UInt, StringTableEntry>,
+    stringStarts: Set<ULong>,
+    context: DwarfUnitContext,
 ): DwarfOutlineNode = DwarfOutlineNode(
     id = id,
-    label = "${die.tag} @ 0x${die.offset.toString(16)}",
+    label = "${dwarfTagLabel(die.tag, die.tagCode)} @ 0x${die.offset.toString(16)}",
     offset = die.offset,
     size = die.size,
     childrenProvider = if (die.attributes.isEmpty() && die.children.isEmpty()) {
@@ -164,7 +192,7 @@ private fun dwarfDieNode(
                     add(
                         DwarfOutlineNode(
                             id = "$id/a$index",
-                            label = dwarfDieFieldLabel(field, bytes, stringEntries),
+                            label = dwarfDieFieldLabel(field, bytes, stringStarts, context),
                             // The field's own bytes in `.debug_info`, not `field.attribute`, which
                             // is the shared `.debug_abbrev` declaration and lives in another
                             // section. Forms that occupy no bytes stay non-navigable.
@@ -174,33 +202,33 @@ private fun dwarfDieNode(
                     )
                 }
                 die.children.forEachIndexed { index, child ->
-                    add(dwarfDieNode(child, "$id/c$index", bytes, stringEntries))
+                    add(dwarfDieNode(child, "$id/c$index", bytes, stringStarts, context))
                 }
             }
         }
     },
 )
 
+/** An offset as the reader returns it: [UInt] in a 32-bit unit, [ULong] in a 64-bit one. */
+private fun dwarfOffset(value: Any): ULong? = value as? ULong ?: (value as? UInt)?.toULong()
+
 private fun dwarfDieFieldLabel(
     field: DieField,
     bytes: CommonByteBuffer,
-    stringEntries: Map<UInt, StringTableEntry>,
+    stringStarts: Set<ULong>,
+    context: DwarfUnitContext,
 ): String {
-    val attribute = field.attribute
-    val base = "${attribute.name} ${attribute.form}"
-    if (attribute.form != Form.DW_FORM_strp) return base
-    // A DWARF64 unit encodes strp as 8 bytes, which readForm yields as a ULong. `.debug_str`
-    // offsets are indexed by UInt, matching StringTableEntry.originalOffset.
-    val strpOffset = when (val value = field.value) {
-        is UInt -> value
-        is ULong -> value.toUInt()
-        else -> null
+    val base = "${field.attribute.name} ${field.form}"
+    // Only these rows show a string. The context finds it.
+    val unresolved = when {
+        field.form.isStringIndex -> "index not resolved"
+        field.form == Form.DW_FORM_strp -> "'Unknown string'"
+        else -> return base
     }
-    val resolved = strpOffset
-        ?.let { stringEntries[it] }
-        ?.let { entry -> dwarfOutlineCatching(".debug_str") { with(entry) { bytes.duplicate().str() } } }
-        ?: "Unknown string"
-    return "$base ${field.value}: '$resolved'"
+    val string = dwarfOutlineCatching(".debug_str") { with(context) { bytes.duplicate().string(field) } }
+        // The linker stores "sum" as the end of "ghost_sum". Such a strp has always been shown as unknown.
+        ?.takeIf { field.form.isStringIndex || dwarfOffset(field.value) in stringStarts }
+    return "$base ${field.value}: ${string?.let { "'$it'" } ?: unresolved}"
 }
 
 // ---------------------------------------------------------------------------
@@ -208,19 +236,24 @@ private fun dwarfDieFieldLabel(
 // ---------------------------------------------------------------------------
 
 fun dwarfLineOutline(section: DwarfLineSection, bytes: CommonByteBuffer): List<DwarfOutlineNode> {
-    val units = dwarfOutlineCatching(".debug_line") {
-        with(section) { bytes.duplicate().scanLineTable() }
+    val scan = dwarfOutlineCatching(".debug_line") {
+        with(section) { bytes.duplicate().scanLineUnits() }
     } ?: return dwarfOutlineError(".debug_line")
 
-    return units.mapIndexed { unitIndex, unit ->
+    val units = scan.units.mapIndexed { unitIndex, unit ->
         val unitId = "unit/$unitIndex"
         val unitOffset = (unit.contentOffset - section.contentOffset).toHexString()
-        DwarfOutlineNode(
+        unit.contentOffset to DwarfOutlineNode(
             id = unitId,
             label = "debug line [$unitOffset]",
             offset = unit.contentOffset,
             childrenProvider = { dwarfLineUnitRows(section, unit, unitId, bytes) },
         )
+    }
+    return withFailureRows(units, scan.failures) { failure ->
+        val offset = (failure.offset - section.contentOffset).toHexString()
+        if (failure.scanStopped) "Data from [$offset] to the end of .debug_line could not be decoded"
+        else "debug line [$offset] could not be decoded"
     }
 }
 

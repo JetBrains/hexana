@@ -34,6 +34,23 @@ class DwarfLineNamesTest {
         assertEquals(listOf(0x10uL to "/work/src/main.c"), data.locations())
     }
 
+    /** The standard starts the file register at 1 in every version, although version 5 counts files from 0 (section 6.2.2). */
+    @Test
+    fun `sequence that does not set the file starts with file 1`() {
+        val rows = listOf(Row(0x10u, file = null), Row(0x20u, file = 0, endsSequence = true), Row(0x30u, file = null))
+        val v5 = dwarfData(
+            v5Unit(
+                directories = Names(FORM_STRING, inline("src")),
+                files = Names(FORM_STRING, inline("main.c"), inline("other.h")),
+                rows = rows,
+            ),
+        )
+        val v4 = dwarfData(v4Unit(files = listOf("main.c" to 0, "other.h" to 0), rows = rows.filter { it.file == null }))
+
+        assertEquals(listOf(0x10uL to "src/other.h", 0x20uL to "src/main.c", 0x30uL to "src/other.h"), v5.locations())
+        assertEquals(listOf(0x10uL to "main.c", 0x30uL to "main.c"), v4.locations())
+    }
+
     @Test
     fun `v5 strp names are read from debug_str`() {
         val data = dwarfData(
@@ -309,7 +326,8 @@ private val skippedForms = listOf(
 /** Encoded [values] of a name column, all in the form with code [form]. */
 private class Names(val form: Int, vararg val values: List<Int>)
 
-private class Row(val address: UInt, val file: Int)
+/** Without a [file] the program does not set one. */
+private class Row(val address: UInt, val file: Int?, val endsSequence: Boolean = false)
 
 /** A line table unit and the `DW_AT_comp_dir` of the compilation unit that refers to it. */
 private class LineUnit(
@@ -375,8 +393,9 @@ private fun MutableList<Int>.addProgramParameters() {
 }
 
 private fun lineProgram(rows: List<Row>): List<Int> = rows.flatMap { row ->
-    listOf(0x04, row.file) + // DW_LNS_set_file
-        dwarfSetAddressProgram(row.address.toULong()).map { it.toUByte().toInt() }
+    row.file?.let { listOf(0x04, it) }.orEmpty() + // DW_LNS_set_file
+        dwarfSetAddressProgram(row.address.toULong()).map { it.toUByte().toInt() } +
+        if (row.endsSequence) listOf(0, 1, 1) else emptyList() // DW_LNE_end_sequence
 }
 
 private fun withLength(body: List<Int>): List<Int> = uint32(body.size) + body

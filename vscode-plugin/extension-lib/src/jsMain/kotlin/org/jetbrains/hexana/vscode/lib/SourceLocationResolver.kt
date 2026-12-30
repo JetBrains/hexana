@@ -5,6 +5,10 @@ package org.jetbrains.hexana.vscode.lib
 import org.jetbrains.hexana.dwarf.DwarfTypeInfo
 import org.jetbrains.hexana.dwarf.Tag
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
+import org.jetbrains.hexana.shared.logLine
+import org.jetbrains.hexana.shared.vscodeWarning
 
 /**
  * JS-exported wrapper around [CdpSourceLocationResolver] for use
@@ -63,12 +67,18 @@ class SourceLocationResolver private constructor(
     /**
      * Returns Wasm local-index to DWARF source-name mappings for the
      * given CDP function name.
+     *
+     * @param moduleOffset the CDP columnNumber of the frame. With it the function is found by its address first.
      */
-    fun wasmLocalNames(functionName: String?): Array<WasmLocalName> {
-        return delegate.wasmLocalNames(functionName)
+    fun wasmLocalNames(functionName: String?, moduleOffset: Int? = null): Array<WasmLocalName> {
+        return delegate.wasmLocalNames(functionName, moduleOffset?.toULong())
             .map { WasmLocalName(it.key.toInt(), it.value) }
             .toTypedArray()
     }
+
+    /** True when some variable of the function could not be read, so its unnamed Wasm locals must stay visible. */
+    fun hasUnreadVariables(functionName: String?, moduleOffset: Int): Boolean =
+        delegate.hasUnreadVariables(functionName, moduleOffset.toULong())
 
     /**
      * Returns the inlined call chain covering [offset] (module-absolute
@@ -131,8 +141,54 @@ class SourceLocationResolver private constructor(
             val delegate = CdpSourceLocationResolver.create(wasmBytes) ?: return null
             return SourceLocationResolver(delegate)
         }
+
+        /**
+         * Reads the debug info as far as possible and says what is missing. Never throws.
+         *
+         * @param fileName name of the module for the message, or `null` for an attached module without a local file
+         * @param isLldbSession whether LLDB runs the session (Wasmtime, WAMR); it reads debug info on its own
+         */
+        @JsStatic
+        fun load(wasmBytes: ByteArray, fileName: String?, isLldbSession: Boolean): SourceLocationLoad =
+            sourceLocationLoad(CdpSourceLocationResolver.load(wasmBytes), fileName, isLldbSession)
+
+        /** The result for an attached module whose bytes the target did not give: every part is missing. */
+        @JsStatic
+        fun unreadModule(cause: String): SourceLocationLoad = sourceLocationLoad(
+            WasmDebugInfoLoad(null, WasmDebugInfoPart.entries.toSet(), failedUnits = 0, firstCause = Exception(cause)),
+            fileName = null,
+            isLldbSession = false,
+        )
+
+        private fun sourceLocationLoad(
+            load: WasmDebugInfoLoad<CdpSourceLocationResolver>,
+            fileName: String?,
+            isLldbSession: Boolean,
+        ) = SourceLocationLoad(
+            resolver = load.resolver?.let { SourceLocationResolver(it) },
+            sourcePositionsMissing = WasmDebugInfoPart.SOURCE_POSITIONS in load.missing,
+            variablesMissing = WasmDebugInfoPart.VARIABLES in load.missing,
+            message = load.vscodeWarning(fileName, isLldbSession),
+            logLine = load.logLine(fileName),
+        )
     }
 }
+
+/**
+ * What [SourceLocationResolver.load] could read.
+ *
+ * @property resolver `null` if the module has no debug info, or if nothing of it could be read
+ * @property message text for the user, or `null` if nothing is missing
+ * @property logLine cause for the output channel, or `null` if nothing is missing
+ */
+@JsExport
+class SourceLocationLoad(
+    val resolver: SourceLocationResolver?,
+    val sourcePositionsMissing: Boolean,
+    val variablesMissing: Boolean,
+    val message: String?,
+    val logLine: String?,
+)
 
 /**
  * A resolved source location returned by [SourceLocationResolver.wasmOffsetToSource].

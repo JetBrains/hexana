@@ -172,8 +172,15 @@ export interface SourceLocationResolver {
     /** Returns whether the given CDP function name has a matching DWARF subprogram entry. */
     hasDwarfSubprogram(functionName: string | null): boolean;
 
-    /** Returns Wasm local-index to DWARF source-name mappings for the given CDP function name. */
-    wasmLocalNames(functionName: string | null): WasmLocalName[];
+    /**
+     * Returns Wasm local-index to DWARF source-name mappings for the given CDP function name.
+     *
+     * @param moduleOffset the CDP columnNumber of the frame. With it the function is found by its address first.
+     */
+    wasmLocalNames(functionName: string | null, moduleOffset?: number | null): WasmLocalName[];
+
+    /** True when some variable of the function could not be read, so its unnamed Wasm locals must stay visible. */
+    hasUnreadVariables(functionName: string | null, moduleOffset: number): boolean;
 
     /**
      * Returns the inlined call chain covering `offset` (module-absolute byte offset,
@@ -201,6 +208,29 @@ export namespace SourceLocationResolver {
      * Returns `null` if the binary has no DWARF line info or parsing fails.
      */
     function create(wasmBytes: Int8Array): SourceLocationResolver | null;
+
+    /**
+     * Reads the debug info as far as possible and says what is missing. Never throws.
+     *
+     * @param fileName name of the module for the message, or `null` for an attached module without a local file
+     * @param isLldbSession whether LLDB runs the session (Wasmtime, WAMR); it reads debug info on its own
+     */
+    function load(wasmBytes: Int8Array, fileName: string | null, isLldbSession: boolean): SourceLocationLoad;
+
+    /** The result for an attached module whose bytes the target did not give: every part is missing. */
+    function unreadModule(cause: string): SourceLocationLoad;
+}
+
+/** What {@link SourceLocationResolver.load} could read. */
+export interface SourceLocationLoad {
+    /** `null` if the module has no debug info, or if nothing of it could be read. */
+    readonly resolver: SourceLocationResolver | null;
+    readonly sourcePositionsMissing: boolean;
+    readonly variablesMissing: boolean;
+    /** Text for the user, or `null` if nothing is missing. */
+    readonly message: string | null;
+    /** Cause for the output channel, or `null` if nothing is missing. */
+    readonly logLine: string | null;
 }
 
 // ── WasmDisassembly ─────────────────────────────────────────────────

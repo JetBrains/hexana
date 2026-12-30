@@ -8,6 +8,7 @@ import org.jetbrains.hexana.dwarf.DwarfLineSection
 import org.jetbrains.hexana.dwarf.DwarfLineStrSection
 import org.jetbrains.hexana.dwarf.DwarfLocSection
 import org.jetbrains.hexana.dwarf.DwarfSection
+import org.jetbrains.hexana.dwarf.DwarfStrOffsetsSection
 import org.jetbrains.hexana.dwarf.DwarfStrSection
 
 /**
@@ -37,6 +38,7 @@ class MachODwarfAccessor(
             ".debug_line_str" -> DwarfLineStrSection(start, size, this)
             ".debug_addr" -> DwarfAddressSection(start, size, this)
             ".debug_loc" -> DwarfLocSection(start, size, this)
+            ".debug_str_offsets" -> DwarfStrOffsetsSection(start, size, this)
             else -> DwarfSection(start, size, this)
         }
     }
@@ -71,5 +73,8 @@ fun machODebugSectionSpan(sections: List<MachOSection>): LongRange? {
     return ranges.minOf { it.start } until ranges.maxOf { it.end }
 }
 
+/** A section name in Mach-O has at most 16 bytes, so `.debug_str_offsets` is `__debug_str_offs`. */
+private const val MACH_O_NAME_LENGTH = 16
+
 private fun String.toMachODebugSectionName(): String =
-    if (startsWith(".debug_")) "__${removePrefix(".")}" else this
+    if (startsWith(".debug_")) "__${removePrefix(".")}".take(MACH_O_NAME_LENGTH) else this

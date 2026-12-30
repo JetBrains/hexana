@@ -6,6 +6,7 @@ import org.jetbrains.hexana.dwarf.DwarfInfoSection
 import org.jetbrains.hexana.dwarf.DwarfLineSection
 import org.jetbrains.hexana.dwarf.DwarfLineStrSection
 import org.jetbrains.hexana.dwarf.DwarfSection
+import org.jetbrains.hexana.dwarf.DwarfStrOffsetsSection
 import org.jetbrains.hexana.dwarf.DwarfStrSection
 import org.jetbrains.hexana.parsing.common.NativeByteRange
 import kotlin.test.Test
@@ -38,6 +39,17 @@ class MachODwarfAccessorTest {
         val generic = assertIs<DwarfSection>(accessor.section(".debug_rnglists"))
         assertEquals(0x1c0, generic.contentOffset)
         assertEquals(0x10, generic.contentSize)
+    }
+
+    /** Mach-O section names have at most 16 characters, so the name is cut. */
+    @Test
+    fun `finds the string offsets of DWARF 5 under their cut name`() {
+        val accessor = MachODwarfAccessor(listOf(section("__debug_str", 0x160, 0x40), section("__debug_str_offs", 0x1d0, 0x18)))
+
+        val offsets = assertIs<DwarfStrOffsetsSection>(accessor.section(".debug_str_offsets"))
+        assertEquals(0x1d0, offsets.contentOffset)
+        assertEquals(0x18, offsets.contentSize)
+        assertEquals(0x1d0, accessor.debugStrOffsetsSection()?.contentOffset)
     }
 
     @Test

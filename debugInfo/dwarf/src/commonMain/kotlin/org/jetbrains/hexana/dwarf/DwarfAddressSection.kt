@@ -25,12 +25,13 @@ class DwarfAddressSection(contentOffset: Int, contentSize: Int, accessor: DwarfA
         getIntLE().toUInt()
     }
 
-    fun CommonByteBuffer.addrx(off: Int, addressSize:Int): ULong = crossSectionOperation {
-        position(contentOffset + off)
-        when (addressSize) {
-            4 -> getIntLE().toUInt().toULong()
-            8 -> getLongLE().toULong()
-            else -> throw IllegalArgumentException("Unsupported address size: $addressSize")
+    /** Address [index] after [base], or null if it is not inside the section or [addressSize] is not 4 or 8. */
+    fun CommonByteBuffer.addrx(base: ULong, index: ULong, addressSize: Int): ULong? {
+        if (addressSize != 4 && addressSize != 8) return null
+        val start = entryPosition(base, index, addressSize) ?: return null
+        return crossSectionOperation {
+            position(start)
+            if (addressSize == 8) getLongLE().toULong() else getIntLE().toUInt().toULong()
         }
     }
 

@@ -47,6 +47,8 @@ import org.jetbrains.hexana.shared.BinaryIdentity
 import org.jetbrains.hexana.shared.CdpMemoryVariable
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
 import org.jetbrains.hexana.shared.DwarfMemoryDecoder
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
 
 /**
  * An [XDebugProcess] that communicates with Node.js or Chrome via the
@@ -62,12 +64,17 @@ internal class CdpDebugProcess(
     private val processHandler: ProcessHandler,
     private val wsUrl: String,
     internal val engine: WasmEngine,
-    internal var dwarfVariableResolver: WasmDwarfVariableResolver? = null,
-    internal var sourceLocationResolver: CdpSourceLocationResolver? = null,
+    @Volatile internal var dwarfVariableResolver: WasmDwarfVariableResolver? = null,
+    @Volatile internal var sourceLocationResolver: CdpSourceLocationResolver? = null,
     private val httpServer: HttpServer? = null,
     private val tempUserDataDir: File? = null,
     /** Absolute path to the wasm file; used to populate the Wasm Disassembly debugger tab. */
     private val wasmFilePath: String? = null,
+    /** Debug info of the module that Hexana could not read. Written before the resolvers, so nobody sees a resolver without it. */
+    @Volatile private var missing: Set<WasmDebugInfoPart> = emptySet(),
+    /** Gets [debugInfoLoads], the results of the resolvers above, once the debugger is connected. */
+    private val debugInfoNotice: DebugInfoNotice? = null,
+    private val debugInfoLoads: List<WasmDebugInfoLoad<*>> = emptyList(),
 ) : XDebugProcess(session) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -372,6 +379,7 @@ internal class CdpDebugProcess(
                 // Debug info read from the previous page's module.
                 sourceLocationResolver = null
                 dwarfVariableResolver = null
+                missing = emptySet()
                 debugInfoFromTargetScriptId = null
             }
         }
@@ -383,6 +391,7 @@ internal class CdpDebugProcess(
         // Debugger.enable replays scriptParsed for modules the target had
         // already compiled, so an attached session can read their DWARF now.
         loadDebugInfoFromTargetIfNeeded()
+        debugInfoNotice?.report(debugInfoLoads)
 
         // Set an instrumentation breakpoint so V8 pauses BEFORE
         // executing any newly compiled script — including wasm modules.
@@ -615,6 +624,7 @@ internal class CdpDebugProcess(
                         columnNumber = effectiveTopFrame.columnNumber,
                         dwarfVariableResolver = dwarfVariableResolver,
                         sourceLocationResolver = sourceLocationResolver,
+                        missing = missing,
                     )
                     val remainingFrames = filteredFrames.drop(1)
                     CdpSuspendContext(
@@ -646,6 +656,8 @@ internal class CdpDebugProcess(
      * - Functions whose DWARF source location doesn't resolve to a
      *   file the user can navigate to (runtime/library internals like
      *   `wasm_bindgen::__rt::maybe_catch_unwind`)
+     *
+     * Debug info that could not be read proves neither of the two.
      */
     private fun isWasmWrapperFrame(frame: CdpStackFrame): Boolean {
         // Only hide wasm frames (scriptId present, on a wasm:// script)
@@ -665,7 +677,7 @@ internal class CdpDebugProcess(
             return true
         }
         val resolver = dwarfVariableResolver
-        if (resolver != null) {
+        if (resolver != null && WasmDebugInfoPart.VARIABLES !in missing) {
             // Hide frames that have no DWARF subprogram entry — these are
             // generated wrappers (wasm-bindgen closures, thunks, etc.)
             // whose locals are compiler-internal garbage.
@@ -677,7 +689,7 @@ internal class CdpDebugProcess(
         }
         // Also hide frames whose source position couldn't be resolved
         // (runtime/library functions whose source isn't available).
-        if (frame.sourcePosition == null) {
+        if (frame.sourcePosition == null && WasmDebugInfoPart.SOURCE_POSITIONS !in missing) {
             LOG.debug("CDP: isWasmWrapperFrame fn='${frame.functionName}' -> true (no source position)")
             return true
         }
@@ -741,6 +753,7 @@ internal class CdpDebugProcess(
             columnNumber = columnNumber,
             dwarfVariableResolver = dwarfVariableResolver,
             sourceLocationResolver = sourceLocationResolver,
+            missing = missing,
         )
 
         // Only look up inlined frames for wasm:// frames that have a DWARF resolver.
@@ -791,6 +804,7 @@ internal class CdpDebugProcess(
             columnNumber = columnNumber,
             dwarfVariableResolver = dwarfVariableResolver,
             sourceLocationResolver = sourceLocationResolver,
+            missing = missing,
         )
 
         return syntheticFrames + physicalWithCallSite
@@ -1322,10 +1336,10 @@ internal class CdpDebugProcess(
             val scriptId = findWasmScriptId() ?: return
             try {
                 val result = cdp.send("Debugger.getScriptSource", mapOf("scriptId" to scriptId))
-                val bytecode = result["bytecode"] as? String ?: return
+                val bytecode = result["bytecode"] as? String ?: return reportUnreadModule(cause = null)
                 val bytes = java.util.Base64.getDecoder().decode(bytecode)
-                sourceLocationResolver = sourceLocationResolver ?: CdpSourceLocationResolver.create(bytes)
-                dwarfVariableResolver = dwarfVariableResolver ?: WasmDwarfVariableResolver.create(bytes)
+                val context = currentCoroutineContext()
+                useDebugInfo(bytes) { context.ensureActive() }
                 LOG.info(
                     "CDP: loaded debug info from target module scriptId=$scriptId " +
                         "(${bytes.size} bytes, dwarf=${sourceLocationResolver != null})"
@@ -1334,10 +1348,27 @@ internal class CdpDebugProcess(
                 throw e
             } catch (e: Exception) {
                 LOG.warn("CDP: failed to read wasm module bytes from the target", e)
+                reportUnreadModule(e)
             }
             // Recorded even when the module has no DWARF, so it is read once.
             debugInfoFromTargetScriptId = scriptId
         }
+    }
+
+    /** Takes the debug info from the [bytes] of a module that the target runs, and reports what could not be read. */
+    internal fun useDebugInfo(bytes: ByteArray, checkCancelled: () -> Unit = {}) {
+        val positions = CdpSourceLocationResolver.load(bytes, checkCancelled)
+        val variables = WasmDwarfVariableResolver.load(bytes, checkCancelled)
+        missing = positions.missing + variables.missing
+        sourceLocationResolver = positions.resolver
+        dwarfVariableResolver = variables.resolver
+        debugInfoNotice?.report(listOf(positions, variables))
+    }
+
+    /** The target did not give the bytes of its module, so nothing is known about the debug info. */
+    private fun reportUnreadModule(cause: Exception?) {
+        missing = WasmDebugInfoPart.entries.toSet()
+        debugInfoNotice?.report(listOf(WasmDebugInfoLoad(null, missing, failedUnits = 0, firstCause = cause)))
     }
 
     /**
@@ -1676,6 +1707,8 @@ internal class CdpStackFrame(
     internal val columnNumber: Int = 0,
     private val dwarfVariableResolver: WasmDwarfVariableResolver? = null,
     private val sourceLocationResolver: CdpSourceLocationResolver? = null,
+    /** Debug info of the module that Hexana could not read. */
+    private val missing: Set<WasmDebugInfoPart> = emptySet(),
 ) : XStackFrame() {
 
     /** For wasm frames, columnNumber is the byte offset within the module. */
@@ -1702,6 +1735,8 @@ internal class CdpStackFrame(
         // DWARF subprogram — their locals are compiler-internal
         // (stack pointers, etc.) and show garbage values.
         val hasDwarfMatch = dwarfVariableResolver?.hasDwarfSubprogram(functionName) ?: false
+        // A local without a name can be a variable that was not read.
+        val hasUnreadVariables = dwarfVariableResolver?.hasUnreadVariables(functionName, wasmByteOffset) ?: false
         LOG.debug("CDP: computeChildren fn=$functionName scriptId=$scriptId " +
             "hasDwarfMatch=$hasDwarfMatch localToName.size=${localToName.size} " +
             "scopeChain.size=${scopeChain.size} " +
@@ -1709,6 +1744,8 @@ internal class CdpStackFrame(
         scope.launch {
             try {
                 val list = XValueChildrenList()
+                // Possible unread variables, shown after the variables with a name.
+                val unnamedLocals = mutableListOf<CdpWasmLocalValue>()
                 // Names of variables whose DWARF location is linear memory (fbreg or
                 // absolute address). Their values come from the memory-read path; the
                 // positional wasm-local name fallback must NOT claim these names — at
@@ -1774,14 +1811,16 @@ internal class CdpStackFrame(
                         // 1. Function has no DWARF subprogram (wrapper/
                         //    generated function) — all its locals are
                         //    compiler-internal garbage (stack pointers etc.)
+                        //    unless the function could not be read
                         // 2. Function has DWARF info and localToName is
                         //    non-empty but this specific local has no
                         //    mapping — it's a compiler-internal spill slot
-                        if (dwarfVariableResolver != null && !hasDwarfMatch) {
+                        //    unless a variable of the function was not read
+                        if (dwarfVariableResolver != null && !hasDwarfMatch && WasmDebugInfoPart.VARIABLES !in missing) {
                             localIndex++
                             continue
                         }
-                        if (localToName.isNotEmpty() && displayName == name) {
+                        if (localToName.isNotEmpty() && displayName == name && !hasUnreadVariables) {
                             localIndex++
                             continue
                         }
@@ -1798,7 +1837,8 @@ internal class CdpStackFrame(
                         // type and value and present them directly
                         val wasmType = value["description"] as? String
                         val innerValue = resolveWasmValue(value, cdp)
-                        list.add(displayName, CdpWasmLocalValue(displayName, wasmType, innerValue, value, cdp, scope))
+                        val local = CdpWasmLocalValue(displayName, wasmType, innerValue, value, cdp, scope)
+                        if (displayName == name && hasUnreadVariables) unnamedLocals.add(local) else list.add(displayName, local)
                         shownNames.add(displayName)
                         localIndex++
                     }
@@ -1806,6 +1846,7 @@ internal class CdpStackFrame(
 
                 // Append DWARF linear-memory variables if the source location resolver is available.
                 appendMemoryVariables(list, wasmLocalValues, shownNames)
+                for (local in unnamedLocals) list.add(local.name, local)
 
                 node.addChildren(list, true)
             } catch (e: Exception) {

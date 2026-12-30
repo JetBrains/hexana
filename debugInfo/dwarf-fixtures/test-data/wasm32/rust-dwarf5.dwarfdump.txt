@@ -1,0 +1,1846 @@
+# sha256 5953b7d3285c325f8e4171111f9783127c938b9eaa336bc68448bf49a7c868a5
+rust-dwarf5.wasm:	file format WASM
+
+.debug_abbrev contents:
+Abbrev table for offset: 0x00000000
+[1] DW_TAG_compile_unit	DW_CHILDREN_yes
+	DW_AT_producer	DW_FORM_strx1
+	DW_AT_language	DW_FORM_data2
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_str_offsets_base	DW_FORM_sec_offset
+	DW_AT_stmt_list	DW_FORM_sec_offset
+	DW_AT_comp_dir	DW_FORM_strx1
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_ranges	DW_FORM_rnglistx
+	DW_AT_addr_base	DW_FORM_sec_offset
+	DW_AT_rnglists_base	DW_FORM_sec_offset
+
+[2] DW_TAG_namespace	DW_CHILDREN_yes
+	DW_AT_name	DW_FORM_strx1
+
+[3] DW_TAG_subprogram	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addrx
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_frame_base	DW_FORM_exprloc
+	DW_AT_linkage_name	DW_FORM_strx1
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_noreturn	DW_FORM_flag_present
+
+[4] DW_TAG_formal_parameter	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[5] DW_TAG_subprogram	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addrx
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_frame_base	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_external	DW_FORM_flag_present
+
+[6] DW_TAG_lexical_block	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addrx
+	DW_AT_high_pc	DW_FORM_data4
+
+[7] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_alignment	DW_FORM_udata
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[8] DW_TAG_base_type	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_encoding	DW_FORM_data1
+	DW_AT_byte_size	DW_FORM_data1
+
+[9] DW_TAG_pointer_type	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_address_class	DW_FORM_data4
+
+[10] DW_TAG_structure_type	DW_CHILDREN_yes
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_byte_size	DW_FORM_data1
+	DW_AT_accessibility	DW_FORM_data1
+	DW_AT_alignment	DW_FORM_udata
+
+[11] DW_TAG_member	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_alignment	DW_FORM_udata
+	DW_AT_data_member_location	DW_FORM_data1
+	DW_AT_accessibility	DW_FORM_data1
+
+[12] DW_TAG_variant_part	DW_CHILDREN_yes
+	DW_AT_discr	DW_FORM_ref4
+
+[13] DW_TAG_member	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_alignment	DW_FORM_udata
+	DW_AT_data_member_location	DW_FORM_data1
+	DW_AT_artificial	DW_FORM_flag_present
+
+[14] DW_TAG_variant	DW_CHILDREN_yes
+
+[15] DW_TAG_member	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_alignment	DW_FORM_udata
+	DW_AT_data_member_location	DW_FORM_data1
+
+[16] DW_TAG_variant	DW_CHILDREN_yes
+	DW_AT_discr_value	DW_FORM_data1
+
+[17] DW_TAG_structure_type	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_byte_size	DW_FORM_data1
+	DW_AT_accessibility	DW_FORM_data1
+	DW_AT_alignment	DW_FORM_udata
+
+[18] DW_TAG_template_type_parameter	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_name	DW_FORM_strx1
+
+[19] DW_TAG_subroutine_type	DW_CHILDREN_yes
+	DW_AT_type	DW_FORM_ref4
+
+[20] DW_TAG_formal_parameter	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+
+[21] DW_TAG_structure_type	DW_CHILDREN_yes
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_byte_size	DW_FORM_data1
+	DW_AT_alignment	DW_FORM_udata
+
+[22] DW_TAG_pointer_type	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_address_class	DW_FORM_data4
+
+[23] DW_TAG_structure_type	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_byte_size	DW_FORM_data1
+	DW_AT_alignment	DW_FORM_udata
+
+[24] DW_TAG_array_type	DW_CHILDREN_yes
+	DW_AT_type	DW_FORM_ref4
+
+[25] DW_TAG_subrange_type	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_count	DW_FORM_data1
+
+[26] DW_TAG_base_type	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strx1
+	DW_AT_byte_size	DW_FORM_data1
+	DW_AT_encoding	DW_FORM_data1
+
+
+.debug_info contents:
+0x00000000: Compile Unit: length = 0x00000396, format = DWARF32, version = 0x0005, unit_type = DW_UT_compile, abbr_offset = 0x0000, addr_size = 0x04 (next unit at 0x0000039a)
+
+0x0000000c: DW_TAG_compile_unit
+              DW_AT_producer	("clang LLVM (rustc version 1.93.1 (01f6ddf75 2026-02-11))")
+              DW_AT_language	(DW_LANG_Rust)
+              DW_AT_name	("wasm_debug.rs/@/wasm_debug.e6303baabe7b982a-cgu.0")
+              DW_AT_str_offsets_base	(0x00000008)
+              DW_AT_stmt_list	(0x00000000)
+              DW_AT_comp_dir	(".")
+              DW_AT_low_pc	(0x00000000)
+              DW_AT_ranges	(indexed (0x0) rangelist = 0x00000010
+                 [0x00000002, 0x00000030)
+                 [0x00000031, 0x00000085))
+              DW_AT_addr_base	(0x00000008)
+              DW_AT_rnglists_base	(0x0000000c)
+
+0x00000027:   DW_TAG_namespace
+                DW_AT_name	("wasm_debug")
+
+0x00000029:     DW_TAG_subprogram
+                  DW_AT_low_pc	(dead code)
+                  DW_AT_high_pc	(0x0000001b)
+                  DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x1, DW_OP_stack_value)
+                  DW_AT_linkage_name	("_RNvCsdBezzDwma51_7___rustc17rust_begin_unwind")
+                  DW_AT_name	("panic")
+                  DW_AT_decl_file	("./wasm_debug.rs")
+                  DW_AT_decl_line	(6)
+                  DW_AT_noreturn	(true)
+
+0x00000038:       DW_TAG_formal_parameter
+                    DW_AT_location	(DW_OP_fbreg +12)
+                    DW_AT_name	("_info")
+                    DW_AT_decl_file	("./wasm_debug.rs")
+                    DW_AT_decl_line	(6)
+                    DW_AT_type	(0x000000ae "core::panic::panic_info::PanicInfo *")
+
+0x00000043:       NULL
+
+0x00000044:     DW_TAG_subprogram
+                  DW_AT_low_pc	(0x00000002)
+                  DW_AT_high_pc	(0x00000030)
+                  DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x2, DW_OP_stack_value)
+                  DW_AT_name	("rust_add")
+                  DW_AT_decl_file	("./wasm_debug.rs")
+                  DW_AT_decl_line	(12)
+                  DW_AT_type	(0x000000aa "i32")
+                  DW_AT_external	(true)
+
+0x00000056:       DW_TAG_formal_parameter
+                    DW_AT_location	(DW_OP_fbreg +4)
+                    DW_AT_name	("left")
+                    DW_AT_decl_file	("./wasm_debug.rs")
+                    DW_AT_decl_line	(12)
+                    DW_AT_type	(0x000000aa "i32")
+
+0x00000061:       DW_TAG_formal_parameter
+                    DW_AT_location	(DW_OP_fbreg +8)
+                    DW_AT_name	("right")
+                    DW_AT_decl_file	("./wasm_debug.rs")
+                    DW_AT_decl_line	(12)
+                    DW_AT_type	(0x000000aa "i32")
+
+0x0000006c:       NULL
+
+0x0000006d:     DW_TAG_subprogram
+                  DW_AT_low_pc	(0x00000031)
+                  DW_AT_high_pc	(0x00000085)
+                  DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x2, DW_OP_stack_value)
+                  DW_AT_name	("rust_mix")
+                  DW_AT_decl_file	("./wasm_debug.rs")
+                  DW_AT_decl_line	(19)
+                  DW_AT_type	(0x000000aa "i32")
+                  DW_AT_external	(true)
+
+0x0000007f:       DW_TAG_formal_parameter
+                    DW_AT_location	(DW_OP_fbreg +0)
+                    DW_AT_name	("seed")
+                    DW_AT_decl_file	("./wasm_debug.rs")
+                    DW_AT_decl_line	(19)
+                    DW_AT_type	(0x000000aa "i32")
+
+0x0000008a:       DW_TAG_formal_parameter
+                    DW_AT_location	(DW_OP_fbreg +4)
+                    DW_AT_name	("mask")
+                    DW_AT_decl_file	("./wasm_debug.rs")
+                    DW_AT_decl_line	(19)
+                    DW_AT_type	(0x000000aa "i32")
+
+0x00000095:       DW_TAG_lexical_block
+                    DW_AT_low_pc	(0x00000068)
+                    DW_AT_high_pc	(0x00000076)
+
+0x0000009b:         DW_TAG_variable
+                      DW_AT_location	(DW_OP_fbreg +8)
+                      DW_AT_name	("mixed")
+                      DW_AT_alignment	(4)
+                      DW_AT_decl_file	("./wasm_debug.rs")
+                      DW_AT_decl_line	(20)
+                      DW_AT_type	(0x000000aa "i32")
+
+0x000000a7:         NULL
+
+0x000000a8:       NULL
+
+0x000000a9:     NULL
+
+0x000000aa:   DW_TAG_base_type
+                DW_AT_name	("i32")
+                DW_AT_encoding	(DW_ATE_signed)
+                DW_AT_byte_size	(0x04)
+
+0x000000ae:   DW_TAG_pointer_type
+                DW_AT_type	(0x000000be "core::panic::panic_info::PanicInfo")
+                DW_AT_name	("&core::panic::panic_info::PanicInfo")
+                DW_AT_address_class	(0x00000000)
+
+0x000000b8:   DW_TAG_namespace
+                DW_AT_name	("core")
+
+0x000000ba:     DW_TAG_namespace
+                  DW_AT_name	("panic")
+
+0x000000bc:       DW_TAG_namespace
+                    DW_AT_name	("panic_info")
+
+0x000000be:         DW_TAG_structure_type
+                      DW_AT_name	("PanicInfo")
+                      DW_AT_byte_size	(0x0c)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x000000c3:           DW_TAG_member
+                        DW_AT_name	("message")
+                        DW_AT_type	(0x000002b2 "core::fmt::Arguments *")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000000cc:           DW_TAG_member
+                        DW_AT_name	("location")
+                        DW_AT_type	(0x00000358 "core::panic::location::Location *")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x04)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000000d5:           DW_TAG_member
+                        DW_AT_name	("can_unwind")
+                        DW_AT_type	(0x00000395 "bool")
+                        DW_AT_alignment	(1)
+                        DW_AT_data_member_location	(0x08)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000000de:           DW_TAG_member
+                        DW_AT_name	("force_no_backtrace")
+                        DW_AT_type	(0x00000395 "bool")
+                        DW_AT_alignment	(1)
+                        DW_AT_data_member_location	(0x09)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000000e7:           NULL
+
+0x000000e8:         NULL
+
+0x000000e9:       DW_TAG_namespace
+                    DW_AT_name	("location")
+
+0x000000eb:         DW_TAG_structure_type
+                      DW_AT_name	("Location")
+                      DW_AT_byte_size	(0x10)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x000000f0:           DW_TAG_member
+                        DW_AT_name	("filename")
+                        DW_AT_type	(0x0000021d "core::ptr::non_null::NonNull<str>")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000000f9:           DW_TAG_member
+                        DW_AT_name	("line")
+                        DW_AT_type	(0x000002ca "u32")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x08)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000102:           DW_TAG_member
+                        DW_AT_name	("col")
+                        DW_AT_type	(0x000002ca "u32")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x0c)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x0000010b:           DW_TAG_member
+                        DW_AT_name	("_filename")
+                        DW_AT_type	(0x000002a4 "core::marker::PhantomData<&str>")
+                        DW_AT_alignment	(1)
+                        DW_AT_data_member_location	(0x10)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000114:           NULL
+
+0x00000115:         NULL
+
+0x00000116:       NULL
+
+0x00000117:     DW_TAG_namespace
+                  DW_AT_name	("fmt")
+
+0x00000119:       DW_TAG_structure_type
+                    DW_AT_name	("Arguments")
+                    DW_AT_byte_size	(0x08)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(4)
+
+0x0000011e:         DW_TAG_member
+                      DW_AT_name	("template")
+                      DW_AT_type	(0x000001de "core::ptr::non_null::NonNull<u8>")
+                      DW_AT_alignment	(4)
+                      DW_AT_data_member_location	(0x00)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000127:         DW_TAG_member
+                      DW_AT_name	("args")
+                      DW_AT_type	(0x000001f3 "core::ptr::non_null::NonNull<core::fmt::rt::Argument>")
+                      DW_AT_alignment	(4)
+                      DW_AT_data_member_location	(0x04)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000130:         NULL
+
+0x00000131:       DW_TAG_namespace
+                    DW_AT_name	("rt")
+
+0x00000133:         DW_TAG_structure_type
+                      DW_AT_name	("Argument")
+                      DW_AT_byte_size	(0x08)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x00000138:           DW_TAG_member
+                        DW_AT_name	("ty")
+                        DW_AT_type	(0x00000142 "core::fmt::rt::ArgumentType")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000141:           NULL
+
+0x00000142:         DW_TAG_structure_type
+                      DW_AT_name	("ArgumentType")
+                      DW_AT_byte_size	(0x08)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+                      DW_AT_alignment	(4)
+
+0x00000147:           DW_TAG_variant_part
+                        DW_AT_discr	(0x0000014c)
+
+0x0000014c:             DW_TAG_member
+                          DW_AT_type	(0x000002ca "u32")
+                          DW_AT_alignment	(4)
+                          DW_AT_data_member_location	(0x00)
+                          DW_AT_artificial	(true)
+
+0x00000153:             DW_TAG_variant
+
+0x00000154:               DW_TAG_member
+                            DW_AT_name	("Placeholder")
+                            DW_AT_type	(0x00000169 "core::fmt::rt::ArgumentType::Placeholder")
+                            DW_AT_alignment	(4)
+                            DW_AT_data_member_location	(0x00)
+
+0x0000015c:               NULL
+
+0x0000015d:             DW_TAG_variant
+                          DW_AT_discr_value	(0x00)
+
+0x0000015f:               DW_TAG_member
+                            DW_AT_name	("Count")
+                            DW_AT_type	(0x0000018a "core::fmt::rt::ArgumentType::Count")
+                            DW_AT_alignment	(4)
+                            DW_AT_data_member_location	(0x00)
+
+0x00000167:               NULL
+
+0x00000168:             NULL
+
+0x00000169:           DW_TAG_structure_type
+                        DW_AT_name	("Placeholder")
+                        DW_AT_byte_size	(0x08)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+                        DW_AT_alignment	(4)
+
+0x0000016e:             DW_TAG_member
+                          DW_AT_name	("value")
+                          DW_AT_type	(0x00000208 "core::ptr::non_null::NonNull<()>")
+                          DW_AT_alignment	(4)
+                          DW_AT_data_member_location	(0x00)
+                          DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000177:             DW_TAG_member
+                          DW_AT_name	("formatter")
+                          DW_AT_type	(0x000002dc "core::result::Result<(), core::fmt::Error> (*)(core::ptr::non_null::NonNull<()>, core::fmt::Formatter *)")
+                          DW_AT_alignment	(4)
+                          DW_AT_data_member_location	(0x04)
+                          DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000180:             DW_TAG_member
+                          DW_AT_name	("_lifetime")
+                          DW_AT_type	(0x00000298 "core::marker::PhantomData<&()>")
+                          DW_AT_alignment	(1)
+                          DW_AT_data_member_location	(0x08)
+                          DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000189:             NULL
+
+0x0000018a:           DW_TAG_structure_type
+                        DW_AT_name	("Count")
+                        DW_AT_byte_size	(0x08)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+                        DW_AT_alignment	(4)
+
+0x0000018f:             DW_TAG_member
+                          DW_AT_name	("__0")
+                          DW_AT_type	(0x00000300 "u16")
+                          DW_AT_alignment	(2)
+                          DW_AT_data_member_location	(0x04)
+                          DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000198:             NULL
+
+0x00000199:           NULL
+
+0x0000019a:         NULL
+
+0x0000019b:       DW_TAG_structure_type
+                    DW_AT_name	("Error")
+                    DW_AT_byte_size	(0x00)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(1)
+
+0x000001a0:       DW_TAG_structure_type
+                    DW_AT_name	("Formatter")
+                    DW_AT_byte_size	(0x10)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(4)
+
+0x000001a5:         DW_TAG_member
+                      DW_AT_name	("options")
+                      DW_AT_type	(0x000001b8 "core::fmt::FormattingOptions")
+                      DW_AT_alignment	(4)
+                      DW_AT_data_member_location	(0x08)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000001ae:         DW_TAG_member
+                      DW_AT_name	("buf")
+                      DW_AT_type	(0x00000304 "&mut dyn core::fmt::Write")
+                      DW_AT_alignment	(4)
+                      DW_AT_data_member_location	(0x00)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000001b7:         NULL
+
+0x000001b8:       DW_TAG_structure_type
+                    DW_AT_name	("FormattingOptions")
+                    DW_AT_byte_size	(0x08)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(4)
+
+0x000001bd:         DW_TAG_member
+                      DW_AT_name	("flags")
+                      DW_AT_type	(0x000002ca "u32")
+                      DW_AT_alignment	(4)
+                      DW_AT_data_member_location	(0x00)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000001c6:         DW_TAG_member
+                      DW_AT_name	("width")
+                      DW_AT_type	(0x00000300 "u16")
+                      DW_AT_alignment	(2)
+                      DW_AT_data_member_location	(0x04)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000001cf:         DW_TAG_member
+                      DW_AT_name	("precision")
+                      DW_AT_type	(0x00000300 "u16")
+                      DW_AT_alignment	(2)
+                      DW_AT_data_member_location	(0x06)
+                      DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000001d8:         NULL
+
+0x000001d9:       NULL
+
+0x000001da:     DW_TAG_namespace
+                  DW_AT_name	("ptr")
+
+0x000001dc:       DW_TAG_namespace
+                    DW_AT_name	("non_null")
+
+0x000001de:         DW_TAG_structure_type
+                      DW_AT_name	("NonNull<u8>")
+                      DW_AT_byte_size	(0x04)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x000001e3:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x000002bc "u8")
+                        DW_AT_name	("T")
+
+0x000001e9:           DW_TAG_member
+                        DW_AT_name	("pointer")
+                        DW_AT_type	(0x000002c0 "u8 *")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x000001f2:           NULL
+
+0x000001f3:         DW_TAG_structure_type
+                      DW_AT_name	("NonNull<core::fmt::rt::Argument>")
+                      DW_AT_byte_size	(0x04)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x000001f8:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x00000133 "core::fmt::rt::Argument")
+                        DW_AT_name	("T")
+
+0x000001fe:           DW_TAG_member
+                        DW_AT_name	("pointer")
+                        DW_AT_type	(0x0000034e "core::fmt::rt::Argument *")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000207:           NULL
+
+0x00000208:         DW_TAG_structure_type
+                      DW_AT_name	("NonNull<()>")
+                      DW_AT_byte_size	(0x04)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x0000020d:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x000002ce "()")
+                        DW_AT_name	("T")
+
+0x00000213:           DW_TAG_member
+                        DW_AT_name	("pointer")
+                        DW_AT_type	(0x000002d2 "() *")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x0000021c:           NULL
+
+0x0000021d:         DW_TAG_structure_type
+                      DW_AT_name	("NonNull<str>")
+                      DW_AT_byte_size	(0x08)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(4)
+
+0x00000222:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x000002bc "u8")
+                        DW_AT_name	("T")
+
+0x00000228:           DW_TAG_member
+                        DW_AT_name	("pointer")
+                        DW_AT_type	(0x00000362 "*const str")
+                        DW_AT_alignment	(4)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_accessibility	(DW_ACCESS_private)
+
+0x00000231:           NULL
+
+0x00000232:         NULL
+
+0x00000233:       NULL
+
+0x00000234:     DW_TAG_namespace
+                  DW_AT_name	("result")
+
+0x00000236:       DW_TAG_structure_type
+                    DW_AT_name	("Result<(), core::fmt::Error>")
+                    DW_AT_byte_size	(0x01)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(1)
+
+0x0000023b:         DW_TAG_variant_part
+                      DW_AT_discr	(0x00000240)
+
+0x00000240:           DW_TAG_member
+                        DW_AT_type	(0x000002bc "u8")
+                        DW_AT_alignment	(1)
+                        DW_AT_data_member_location	(0x00)
+                        DW_AT_artificial	(true)
+
+0x00000247:           DW_TAG_variant
+                        DW_AT_discr_value	(0x00)
+
+0x00000249:             DW_TAG_member
+                          DW_AT_name	("Ok")
+                          DW_AT_type	(0x0000025e "core::result::Result<(), core::fmt::Error>::Ok<(), core::fmt::Error>")
+                          DW_AT_alignment	(1)
+                          DW_AT_data_member_location	(0x00)
+
+0x00000251:             NULL
+
+0x00000252:           DW_TAG_variant
+                        DW_AT_discr_value	(0x01)
+
+0x00000254:             DW_TAG_member
+                          DW_AT_name	("Err")
+                          DW_AT_type	(0x00000279 "core::result::Result<(), core::fmt::Error>::Err<(), core::fmt::Error>")
+                          DW_AT_alignment	(1)
+                          DW_AT_data_member_location	(0x00)
+
+0x0000025c:             NULL
+
+0x0000025d:           NULL
+
+0x0000025e:         DW_TAG_structure_type
+                      DW_AT_name	("Ok")
+                      DW_AT_byte_size	(0x01)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(1)
+
+0x00000263:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x000002ce "()")
+                        DW_AT_name	("T")
+
+0x00000269:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x0000019b "core::fmt::Error")
+                        DW_AT_name	("E")
+
+0x0000026f:           DW_TAG_member
+                        DW_AT_name	("__0")
+                        DW_AT_type	(0x000002ce "()")
+                        DW_AT_alignment	(1)
+                        DW_AT_data_member_location	(0x01)
+                        DW_AT_accessibility	(DW_ACCESS_public)
+
+0x00000278:           NULL
+
+0x00000279:         DW_TAG_structure_type
+                      DW_AT_name	("Err")
+                      DW_AT_byte_size	(0x01)
+                      DW_AT_accessibility	(DW_ACCESS_public)
+                      DW_AT_alignment	(1)
+
+0x0000027e:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x000002ce "()")
+                        DW_AT_name	("T")
+
+0x00000284:           DW_TAG_template_type_parameter
+                        DW_AT_type	(0x0000019b "core::fmt::Error")
+                        DW_AT_name	("E")
+
+0x0000028a:           DW_TAG_member
+                        DW_AT_name	("__0")
+                        DW_AT_type	(0x0000019b "core::fmt::Error")
+                        DW_AT_alignment	(1)
+                        DW_AT_data_member_location	(0x01)
+                        DW_AT_accessibility	(DW_ACCESS_public)
+
+0x00000293:           NULL
+
+0x00000294:         NULL
+
+0x00000295:       NULL
+
+0x00000296:     DW_TAG_namespace
+                  DW_AT_name	("marker")
+
+0x00000298:       DW_TAG_structure_type
+                    DW_AT_name	("PhantomData<&()>")
+                    DW_AT_byte_size	(0x00)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(1)
+
+0x0000029d:         DW_TAG_template_type_parameter
+                      DW_AT_type	(0x00000344 "() *")
+                      DW_AT_name	("T")
+
+0x000002a3:         NULL
+
+0x000002a4:       DW_TAG_structure_type
+                    DW_AT_name	("PhantomData<&str>")
+                    DW_AT_byte_size	(0x00)
+                    DW_AT_accessibility	(DW_ACCESS_public)
+                    DW_AT_alignment	(1)
+
+0x000002a9:         DW_TAG_template_type_parameter
+                      DW_AT_type	(0x00000380 "&str")
+                      DW_AT_name	("T")
+
+0x000002af:         NULL
+
+0x000002b0:       NULL
+
+0x000002b1:     NULL
+
+0x000002b2:   DW_TAG_pointer_type
+                DW_AT_type	(0x00000119 "core::fmt::Arguments")
+                DW_AT_name	("&core::fmt::Arguments")
+                DW_AT_address_class	(0x00000000)
+
+0x000002bc:   DW_TAG_base_type
+                DW_AT_name	("u8")
+                DW_AT_encoding	(DW_ATE_unsigned)
+                DW_AT_byte_size	(0x01)
+
+0x000002c0:   DW_TAG_pointer_type
+                DW_AT_type	(0x000002bc "u8")
+                DW_AT_name	("*const u8")
+                DW_AT_address_class	(0x00000000)
+
+0x000002ca:   DW_TAG_base_type
+                DW_AT_name	("u32")
+                DW_AT_encoding	(DW_ATE_unsigned)
+                DW_AT_byte_size	(0x04)
+
+0x000002ce:   DW_TAG_base_type
+                DW_AT_name	("()")
+                DW_AT_encoding	(DW_ATE_unsigned)
+                DW_AT_byte_size	(0x00)
+
+0x000002d2:   DW_TAG_pointer_type
+                DW_AT_type	(0x000002ce "()")
+                DW_AT_name	("*const ()")
+                DW_AT_address_class	(0x00000000)
+
+0x000002dc:   DW_TAG_pointer_type
+                DW_AT_type	(0x000002e6 "core::result::Result<(), core::fmt::Error> (core::ptr::non_null::NonNull<()>, core::fmt::Formatter *)")
+                DW_AT_name	("unsafe fn(core::ptr::non_null::NonNull<()>, &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error>")
+                DW_AT_address_class	(0x00000000)
+
+0x000002e6:   DW_TAG_subroutine_type
+                DW_AT_type	(0x00000236 "core::result::Result<(), core::fmt::Error>")
+
+0x000002eb:     DW_TAG_formal_parameter
+                  DW_AT_type	(0x00000208 "core::ptr::non_null::NonNull<()>")
+
+0x000002f0:     DW_TAG_formal_parameter
+                  DW_AT_type	(0x000002f6 "core::fmt::Formatter *")
+
+0x000002f5:     NULL
+
+0x000002f6:   DW_TAG_pointer_type
+                DW_AT_type	(0x000001a0 "core::fmt::Formatter")
+                DW_AT_name	("&mut core::fmt::Formatter")
+                DW_AT_address_class	(0x00000000)
+
+0x00000300:   DW_TAG_base_type
+                DW_AT_name	("u16")
+                DW_AT_encoding	(DW_ATE_unsigned)
+                DW_AT_byte_size	(0x02)
+
+0x00000304:   DW_TAG_structure_type
+                DW_AT_name	("&mut dyn core::fmt::Write")
+                DW_AT_byte_size	(0x08)
+                DW_AT_alignment	(4)
+
+0x00000308:     DW_TAG_member
+                  DW_AT_name	("pointer")
+                  DW_AT_type	(0x00000319 "dyn core::fmt::Write *")
+                  DW_AT_alignment	(4)
+                  DW_AT_data_member_location	(0x00)
+
+0x00000310:     DW_TAG_member
+                  DW_AT_name	("vtable")
+                  DW_AT_type	(0x00000326 "usize (*)[6]")
+                  DW_AT_alignment	(4)
+                  DW_AT_data_member_location	(0x04)
+
+0x00000318:     NULL
+
+0x00000319:   DW_TAG_pointer_type
+                DW_AT_type	(0x00000322 "dyn core::fmt::Write")
+                DW_AT_address_class	(0x00000000)
+
+0x00000322:   DW_TAG_structure_type
+                DW_AT_name	("dyn core::fmt::Write")
+                DW_AT_byte_size	(0x00)
+                DW_AT_alignment	(1)
+
+0x00000326:   DW_TAG_pointer_type
+                DW_AT_type	(0x00000330 "usize[6]")
+                DW_AT_name	("&[usize; 6]")
+                DW_AT_address_class	(0x00000000)
+
+0x00000330:   DW_TAG_array_type
+                DW_AT_type	(0x0000033c "usize")
+
+0x00000335:     DW_TAG_subrange_type
+                  DW_AT_type	(0x00000340 "__ARRAY_SIZE_TYPE__")
+                  DW_AT_count	(0x06)
+
+0x0000033b:     NULL
+
+0x0000033c:   DW_TAG_base_type
+                DW_AT_name	("usize")
+                DW_AT_encoding	(DW_ATE_unsigned)
+                DW_AT_byte_size	(0x04)
+
+0x00000340:   DW_TAG_base_type
+                DW_AT_name	("__ARRAY_SIZE_TYPE__")
+                DW_AT_byte_size	(0x08)
+                DW_AT_encoding	(DW_ATE_unsigned)
+
+0x00000344:   DW_TAG_pointer_type
+                DW_AT_type	(0x000002ce "()")
+                DW_AT_name	("&()")
+                DW_AT_address_class	(0x00000000)
+
+0x0000034e:   DW_TAG_pointer_type
+                DW_AT_type	(0x00000133 "core::fmt::rt::Argument")
+                DW_AT_name	("*const core::fmt::rt::Argument")
+                DW_AT_address_class	(0x00000000)
+
+0x00000358:   DW_TAG_pointer_type
+                DW_AT_type	(0x000000eb "core::panic::location::Location")
+                DW_AT_name	("&core::panic::location::Location")
+                DW_AT_address_class	(0x00000000)
+
+0x00000362:   DW_TAG_structure_type
+                DW_AT_name	("*const str")
+                DW_AT_byte_size	(0x08)
+                DW_AT_alignment	(4)
+
+0x00000366:     DW_TAG_member
+                  DW_AT_name	("data_ptr")
+                  DW_AT_type	(0x00000377 "u8 *")
+                  DW_AT_alignment	(4)
+                  DW_AT_data_member_location	(0x00)
+
+0x0000036e:     DW_TAG_member
+                  DW_AT_name	("length")
+                  DW_AT_type	(0x0000033c "usize")
+                  DW_AT_alignment	(4)
+                  DW_AT_data_member_location	(0x04)
+
+0x00000376:     NULL
+
+0x00000377:   DW_TAG_pointer_type
+                DW_AT_type	(0x000002bc "u8")
+                DW_AT_address_class	(0x00000000)
+
+0x00000380:   DW_TAG_structure_type
+                DW_AT_name	("&str")
+                DW_AT_byte_size	(0x08)
+                DW_AT_alignment	(4)
+
+0x00000384:     DW_TAG_member
+                  DW_AT_name	("data_ptr")
+                  DW_AT_type	(0x00000377 "u8 *")
+                  DW_AT_alignment	(4)
+                  DW_AT_data_member_location	(0x00)
+
+0x0000038c:     DW_TAG_member
+                  DW_AT_name	("length")
+                  DW_AT_type	(0x0000033c "usize")
+                  DW_AT_alignment	(4)
+                  DW_AT_data_member_location	(0x04)
+
+0x00000394:     NULL
+
+0x00000395:   DW_TAG_base_type
+                DW_AT_name	("bool")
+                DW_AT_encoding	(DW_ATE_boolean)
+                DW_AT_byte_size	(0x01)
+
+0x00000399:   NULL
+
+.debug_line contents:
+debug_line[0x00000000]
+Line table prologue:
+    total_length: 0x0000007b
+          format: DWARF32
+         version: 5
+    address_size: 4
+ seg_select_size: 0
+ prologue_length: 0x0000002a
+ min_inst_length: 1
+max_ops_per_inst: 1
+ default_is_stmt: 1
+       line_base: -5
+      line_range: 14
+     opcode_base: 13
+standard_opcode_lengths[DW_LNS_copy] = 0
+standard_opcode_lengths[DW_LNS_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_advance_line] = 1
+standard_opcode_lengths[DW_LNS_set_file] = 1
+standard_opcode_lengths[DW_LNS_set_column] = 1
+standard_opcode_lengths[DW_LNS_negate_stmt] = 0
+standard_opcode_lengths[DW_LNS_set_basic_block] = 0
+standard_opcode_lengths[DW_LNS_const_add_pc] = 0
+standard_opcode_lengths[DW_LNS_fixed_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_set_prologue_end] = 0
+standard_opcode_lengths[DW_LNS_set_epilogue_begin] = 0
+standard_opcode_lengths[DW_LNS_set_isa] = 1
+include_directories[  0] = "."
+file_names[  0]:
+           name: "wasm_debug.rs/@/wasm_debug.e6303baabe7b982a-cgu.0"
+      dir_index: 0
+file_names[  1]:
+           name: "wasm_debug.rs"
+      dir_index: 0
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000000000002     12      0      1   0             0       0  is_stmt
+0x000000000000001e     13     15      1   0             0       0  is_stmt prologue_end
+0x000000000000002c     15      2      1   0             0       0  is_stmt
+0x0000000000000030     15      2      1   0             0       0  is_stmt end_sequence
+0x0000000000000031     19      0      1   0             0       0  is_stmt
+0x0000000000000055     20     17      1   0             0       0  is_stmt prologue_end
+0x0000000000000068     21     18      1   0             0       0  is_stmt
+0x0000000000000076     23      2      1   0             0       0  is_stmt
+0x0000000000000085     23      2      1   0             0       0  is_stmt end_sequence
+
+
+.debug_str contents:
+0x00000000: "clang LLVM (rustc version 1.93.1 (01f6ddf75 2026-02-11))"
+0x00000039: "wasm_debug.rs/@/wasm_debug.e6303baabe7b982a-cgu.0"
+0x0000006b: "."
+0x0000006d: "wasm_debug"
+0x00000078: "panic"
+0x0000007e: "_RNvCsdBezzDwma51_7___rustc17rust_begin_unwind"
+0x000000ad: "rust_add"
+0x000000b6: "rust_mix"
+0x000000bf: "i32"
+0x000000c3: "_info"
+0x000000c9: "&core::panic::panic_info::PanicInfo"
+0x000000ed: "core"
+0x000000f2: "panic_info"
+0x000000fd: "PanicInfo"
+0x00000107: "message"
+0x0000010f: "&core::fmt::Arguments"
+0x00000125: "fmt"
+0x00000129: "Arguments"
+0x00000133: "template"
+0x0000013c: "ptr"
+0x00000140: "non_null"
+0x00000149: "NonNull<u8>"
+0x00000155: "u8"
+0x00000158: "T"
+0x0000015a: "pointer"
+0x00000162: "*const u8"
+0x0000016c: "args"
+0x00000171: "NonNull<core::fmt::rt::Argument>"
+0x00000192: "rt"
+0x00000195: "Argument"
+0x0000019e: "ty"
+0x000001a1: "ArgumentType"
+0x000001ae: "u32"
+0x000001b2: "Placeholder"
+0x000001be: "value"
+0x000001c4: "NonNull<()>"
+0x000001d0: "()"
+0x000001d3: "*const ()"
+0x000001dd: "formatter"
+0x000001e7: "unsafe fn(core::ptr::non_null::NonNull<()>, &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error>"
+0x0000025c: "result"
+0x00000263: "Result<(), core::fmt::Error>"
+0x00000280: "Ok"
+0x00000283: "Error"
+0x00000289: "E"
+0x0000028b: "__0"
+0x0000028f: "Err"
+0x00000293: "&mut core::fmt::Formatter"
+0x000002ad: "Formatter"
+0x000002b7: "options"
+0x000002bf: "FormattingOptions"
+0x000002d1: "flags"
+0x000002d7: "width"
+0x000002dd: "u16"
+0x000002e1: "precision"
+0x000002eb: "buf"
+0x000002ef: "&mut dyn core::fmt::Write"
+0x00000309: "dyn core::fmt::Write"
+0x0000031e: "vtable"
+0x00000325: "&[usize; 6]"
+0x00000331: "usize"
+0x00000337: "__ARRAY_SIZE_TYPE__"
+0x0000034b: "_lifetime"
+0x00000355: "marker"
+0x0000035c: "PhantomData<&()>"
+0x0000036d: "&()"
+0x00000371: "Count"
+0x00000377: "*const core::fmt::rt::Argument"
+0x00000396: "location"
+0x0000039f: "&core::panic::location::Location"
+0x000003c0: "Location"
+0x000003c9: "filename"
+0x000003d2: "NonNull<str>"
+0x000003df: "*const str"
+0x000003ea: "data_ptr"
+0x000003f3: "length"
+0x000003fa: "line"
+0x000003ff: "col"
+0x00000403: "_filename"
+0x0000040d: "PhantomData<&str>"
+0x0000041f: "&str"
+0x00000424: "can_unwind"
+0x0000042f: "bool"
+0x00000434: "force_no_backtrace"
+0x00000447: "left"
+0x0000044c: "right"
+0x00000452: "seed"
+0x00000457: "mask"
+0x0000045c: "mixed"
+
+.debug_line_str contents:
+0x00000000: "."
+0x00000002: "wasm_debug.rs/@/wasm_debug.e6303baabe7b982a-cgu.0"
+0x00000034: "wasm_debug.rs"
+
+.debug_addr contents:
+Address table header: length = 0x00000014, format = DWARF32, version = 0x0005, addr_size = 0x04, seg_size = 0x00
+Addrs: [
+0xffffffff
+0x00000002
+0x00000031
+0x00000068
+]
+
+.debug_rnglists contents:
+range list header: length = 0x00000016, format = DWARF32, version = 0x0005, addr_size = 0x04, seg_size = 0x00, offset_entry_count = 0x00000001
+offsets: [
+0x00000004
+]
+ranges:
+[0xffffffff, 0x10000001a)
+[0x00000002, 0x00000030)
+[0x00000031, 0x00000085)
+<End of list>
+
+.debug_str_offsets contents:
+0x00000000: Contribution size = 360, Format = DWARF32, Version = 5
+0x00000008: 00000000 "clang LLVM (rustc version 1.93.1 (01f6ddf75 2026-02-11))"
+0x0000000c: 00000039 "wasm_debug.rs/@/wasm_debug.e6303baabe7b982a-cgu.0"
+0x00000010: 0000006b "."
+0x00000014: 0000006d "wasm_debug"
+0x00000018: 0000007e "_RNvCsdBezzDwma51_7___rustc17rust_begin_unwind"
+0x0000001c: 00000078 "panic"
+0x00000020: 000000ad "rust_add"
+0x00000024: 000000bf "i32"
+0x00000028: 000000b6 "rust_mix"
+0x0000002c: 000000c3 "_info"
+0x00000030: 000000ed "core"
+0x00000034: 000000f2 "panic_info"
+0x00000038: 00000107 "message"
+0x0000003c: 00000125 "fmt"
+0x00000040: 00000133 "template"
+0x00000044: 0000013c "ptr"
+0x00000048: 00000140 "non_null"
+0x0000004c: 00000155 "u8"
+0x00000050: 00000158 "T"
+0x00000054: 0000015a "pointer"
+0x00000058: 00000162 "*const u8"
+0x0000005c: 00000149 "NonNull<u8>"
+0x00000060: 0000016c "args"
+0x00000064: 00000192 "rt"
+0x00000068: 0000019e "ty"
+0x0000006c: 000001ae "u32"
+0x00000070: 000001b2 "Placeholder"
+0x00000074: 000001be "value"
+0x00000078: 000001d0 "()"
+0x0000007c: 000001d3 "*const ()"
+0x00000080: 000001c4 "NonNull<()>"
+0x00000084: 000001dd "formatter"
+0x00000088: 0000025c "result"
+0x0000008c: 00000280 "Ok"
+0x00000090: 00000283 "Error"
+0x00000094: 00000289 "E"
+0x00000098: 0000028b "__0"
+0x0000009c: 0000028f "Err"
+0x000000a0: 00000263 "Result<(), core::fmt::Error>"
+0x000000a4: 000002b7 "options"
+0x000000a8: 000002d1 "flags"
+0x000000ac: 000002d7 "width"
+0x000000b0: 000002dd "u16"
+0x000000b4: 000002e1 "precision"
+0x000000b8: 000002bf "FormattingOptions"
+0x000000bc: 000002eb "buf"
+0x000000c0: 00000309 "dyn core::fmt::Write"
+0x000000c4: 0000031e "vtable"
+0x000000c8: 00000331 "usize"
+0x000000cc: 00000337 "__ARRAY_SIZE_TYPE__"
+0x000000d0: 00000325 "&[usize; 6]"
+0x000000d4: 000002ef "&mut dyn core::fmt::Write"
+0x000000d8: 000002ad "Formatter"
+0x000000dc: 00000293 "&mut core::fmt::Formatter"
+0x000000e0: 000001e7 "unsafe fn(core::ptr::non_null::NonNull<()>, &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error>"
+0x000000e4: 0000034b "_lifetime"
+0x000000e8: 00000355 "marker"
+0x000000ec: 0000036d "&()"
+0x000000f0: 0000035c "PhantomData<&()>"
+0x000000f4: 00000371 "Count"
+0x000000f8: 000001a1 "ArgumentType"
+0x000000fc: 00000195 "Argument"
+0x00000100: 00000377 "*const core::fmt::rt::Argument"
+0x00000104: 00000171 "NonNull<core::fmt::rt::Argument>"
+0x00000108: 00000129 "Arguments"
+0x0000010c: 0000010f "&core::fmt::Arguments"
+0x00000110: 00000396 "location"
+0x00000114: 000003c9 "filename"
+0x00000118: 000003ea "data_ptr"
+0x0000011c: 000003f3 "length"
+0x00000120: 000003df "*const str"
+0x00000124: 000003d2 "NonNull<str>"
+0x00000128: 000003fa "line"
+0x0000012c: 000003ff "col"
+0x00000130: 00000403 "_filename"
+0x00000134: 0000041f "&str"
+0x00000138: 0000040d "PhantomData<&str>"
+0x0000013c: 000003c0 "Location"
+0x00000140: 0000039f "&core::panic::location::Location"
+0x00000144: 00000424 "can_unwind"
+0x00000148: 0000042f "bool"
+0x0000014c: 00000434 "force_no_backtrace"
+0x00000150: 000000fd "PanicInfo"
+0x00000154: 000000c9 "&core::panic::panic_info::PanicInfo"
+0x00000158: 00000447 "left"
+0x0000015c: 0000044c "right"
+0x00000160: 00000452 "seed"
+0x00000164: 00000457 "mask"
+0x00000168: 0000045c "mixed"
+
+.debug_names contents:
+Name Index @ 0x0 {
+  Header {
+    Length: 0x534
+    Format: DWARF32
+    Version: 5
+    CU count: 1
+    Local TU count: 0
+    Foreign TU count: 0
+    Bucket count: 27
+    Name count: 55
+    Abbreviations table size: 0x39
+    Augmentation: 'LLVM0700'
+  }
+  Compilation Unit offsets [
+    CU[0]: 0x00000000
+  ]
+  Abbreviations [
+    Abbreviation 0x1 {
+      Tag: DW_TAG_structure_type
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_ref4
+    }
+    Abbreviation 0x2 {
+      Tag: DW_TAG_pointer_type
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_flag_present
+    }
+    Abbreviation 0x3 {
+      Tag: DW_TAG_subprogram
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_ref4
+    }
+    Abbreviation 0x4 {
+      Tag: DW_TAG_base_type
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_flag_present
+    }
+    Abbreviation 0x5 {
+      Tag: DW_TAG_namespace
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_flag_present
+    }
+    Abbreviation 0x6 {
+      Tag: DW_TAG_namespace
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_ref4
+    }
+    Abbreviation 0x7 {
+      Tag: DW_TAG_structure_type
+      DW_IDX_die_offset: DW_FORM_ref4
+      DW_IDX_parent: DW_FORM_flag_present
+    }
+  ]
+  Bucket 0 [
+    Name 1 {
+      Hash: 0x40DA0E88
+      String: 0x00000195 "Argument"
+      Entry @ 0x369 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000133
+        DW_IDX_parent: Entry @ 0x433
+      }
+    }
+    Name 2 {
+      Hash: 0x5C7E3E0B
+      String: 0x00000377 "*const core::fmt::rt::Argument"
+      Entry @ 0x373 {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x0000034e
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 3 {
+      Hash: 0xF40C2AE0
+      String: 0x000000b6 "rust_mix"
+      Entry @ 0x379 {
+        Abbrev: 0x3
+        Tag: DW_TAG_subprogram
+        DW_IDX_die_offset: 0x0000006d
+        DW_IDX_parent: Entry @ 0x39b
+      }
+    }
+  ]
+  Bucket 1 [
+    Name 4 {
+      Hash: 0xEE8DF108
+      String: 0x000000c9 "&core::panic::panic_info::PanicInfo"
+      Entry @ 0x383 {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x000000ae
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 2 [
+    Name 5 {
+      Hash: 0x596F96
+      String: 0x000001d0 "()"
+      Entry @ 0x389 {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x000002ce
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 6 {
+      Hash: 0xB8759DC
+      String: 0x0000036d "&()"
+      Entry @ 0x38f {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x00000344
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 7 {
+      Hash: 0xD13EA2D
+      String: 0x0000039f "&core::panic::location::Location"
+      Entry @ 0x395 {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x00000358
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 3 [
+    Name 8 {
+      Hash: 0x6C15F03
+      String: 0x0000006d "wasm_debug"
+      Entry @ 0x39b {
+        Abbrev: 0x5
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x00000027
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 9 {
+      Hash: 0x192FD704
+      String: 0x0000025c "result"
+      Entry @ 0x3a1 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x00000234
+        DW_IDX_parent: Entry @ 0x41d
+      }
+    }
+    Name 10 {
+      Hash: 0x7FBE43E7
+      String: 0x0000035c "PhantomData<&()>"
+      Entry @ 0x3ab {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000298
+        DW_IDX_parent: Entry @ 0x3c1
+      }
+    }
+    Name 11 {
+      Hash: 0x8422AA0F
+      String: 0x000003df "*const str"
+      Entry @ 0x3b5 {
+        Abbrev: 0x7
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000362
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 12 {
+      Hash: 0xCA4D23AF
+      String: 0x000002ef "&mut dyn core::fmt::Write"
+      Entry @ 0x3bb {
+        Abbrev: 0x7
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000304
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 4 [
+    Name 13 {
+      Hash: 0xD3CF207
+      String: 0x00000355 "marker"
+      Entry @ 0x3c1 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x00000296
+        DW_IDX_parent: Entry @ 0x41d
+      }
+    }
+    Name 14 {
+      Hash: 0xBDA57336
+      String: 0x000001c4 "NonNull<()>"
+      Entry @ 0x3cb {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000208
+        DW_IDX_parent: Entry @ 0x443
+      }
+    }
+    Name 15 {
+      Hash: 0xBDA6BCB2
+      String: 0x00000149 "NonNull<u8>"
+      Entry @ 0x3d5 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000001de
+        DW_IDX_parent: Entry @ 0x443
+      }
+    }
+    Name 16 {
+      Hash: 0xD2727BE8
+      String: 0x000001b2 "Placeholder"
+      Entry @ 0x3df {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000169
+        DW_IDX_parent: Entry @ 0x477
+      }
+    }
+    Name 17 {
+      Hash: 0xF40BF71B
+      String: 0x000000ad "rust_add"
+      Entry @ 0x3e9 {
+        Abbrev: 0x3
+        Tag: DW_TAG_subprogram
+        DW_IDX_die_offset: 0x00000044
+        DW_IDX_parent: Entry @ 0x39b
+      }
+    }
+  ]
+  Bucket 5 [
+    Name 18 {
+      Hash: 0xB887853
+      String: 0x000000bf "i32"
+      Entry @ 0x3f3 {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x000000aa
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 19 {
+      Hash: 0xB88AB5F
+      String: 0x000001ae "u32"
+      Entry @ 0x3f9 {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x000002ca
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 20 {
+      Hash: 0x727E405E
+      String: 0x000003d2 "NonNull<str>"
+      Entry @ 0x3ff {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x0000021d
+        DW_IDX_parent: Entry @ 0x443
+      }
+    }
+    Name 21 {
+      Hash: 0x7D2E587C
+      String: 0x000000fd "PanicInfo"
+      Entry @ 0x409 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000000be
+        DW_IDX_parent: Entry @ 0x512
+      }
+    }
+  ]
+  Bucket 6 [
+    Name 22 {
+      Hash: 0xB886FAE
+      String: 0x0000028f "Err"
+      Entry @ 0x413 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000279
+        DW_IDX_parent: Entry @ 0x4ee
+      }
+    }
+  ]
+  Bucket 7 [
+    Name 23 {
+      Hash: 0x7C95404E
+      String: 0x000000ed "core"
+      Entry @ 0x41d {
+        Abbrev: 0x5
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x000000b8
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 24 {
+      Hash: 0xD44DEF64
+      String: 0x000001e7 "unsafe fn(core::ptr::non_null::NonNull<()>, &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error>"
+      Entry @ 0x423 {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x000002dc
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 8 [
+    Name 25 {
+      Hash: 0x5978FF
+      String: 0x00000280 "Ok"
+      Entry @ 0x429 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x0000025e
+        DW_IDX_parent: Entry @ 0x4ee
+      }
+    }
+    Name 26 {
+      Hash: 0x59796B
+      String: 0x00000192 "rt"
+      Entry @ 0x433 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x00000131
+        DW_IDX_parent: Entry @ 0x49b
+      }
+    }
+    Name 27 {
+      Hash: 0xCEF4CFB
+      String: 0x00000337 "__ARRAY_SIZE_TYPE__"
+      Entry @ 0x43d {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x00000340
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 28 {
+      Hash: 0x6809F92A
+      String: 0x00000140 "non_null"
+      Entry @ 0x443 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x000001dc
+        DW_IDX_parent: Entry @ 0x453
+      }
+    }
+    Name 29 {
+      Hash: 0xE2078859
+      String: 0x0000010f "&core::fmt::Arguments"
+      Entry @ 0x44d {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x000002b2
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 9 [
+    Name 30 {
+      Hash: 0xB889EBB
+      String: 0x0000013c "ptr"
+      Entry @ 0x453 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x000001da
+        DW_IDX_parent: Entry @ 0x41d
+      }
+    }
+    Name 31 {
+      Hash: 0x7604D91E
+      String: 0x00000396 "location"
+      Entry @ 0x45d {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x000000e9
+        DW_IDX_parent: Entry @ 0x4e4
+      }
+    }
+    Name 32 {
+      Hash: 0x7604D91E
+      String: 0x000003c0 "Location"
+      Entry @ 0x467 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000000eb
+        DW_IDX_parent: Entry @ 0x45d
+      }
+    }
+  ]
+  Bucket 10 [
+    Name 33 {
+      Hash: 0xD5756A03
+      String: 0x00000162 "*const u8"
+      Entry @ 0x471 {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x000002c0
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 11 [
+    Name 34 {
+      Hash: 0x250FC00A
+      String: 0x000001a1 "ArgumentType"
+      Entry @ 0x477 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000142
+        DW_IDX_parent: Entry @ 0x433
+      }
+    }
+    Name 35 {
+      Hash: 0x3BDD6964
+      String: 0x00000325 "&[usize; 6]"
+      Entry @ 0x481 {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x00000326
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 12 [
+    Name 36 {
+      Hash: 0xFAFA465A
+      String: 0x00000171 "NonNull<core::fmt::rt::Argument>"
+      Entry @ 0x487 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000001f3
+        DW_IDX_parent: Entry @ 0x443
+      }
+    }
+  ]
+  Bucket 13 [
+    Name 37 {
+      Hash: 0x77B1272F
+      String: 0x0000040d "PhantomData<&str>"
+      Entry @ 0x491 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000002a4
+        DW_IDX_parent: Entry @ 0x3c1
+      }
+    }
+  ]
+  Bucket 14 [
+    Name 38 {
+      Hash: 0xB88734C
+      String: 0x00000125 "fmt"
+      Entry @ 0x49b {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x00000117
+        DW_IDX_parent: Entry @ 0x41d
+      }
+    }
+    Name 39 {
+      Hash: 0x124EE390
+      String: 0x0000007e "_RNvCsdBezzDwma51_7___rustc17rust_begin_unwind"
+      Entry @ 0x4a5 {
+        Abbrev: 0x3
+        Tag: DW_TAG_subprogram
+        DW_IDX_die_offset: 0x00000029
+        DW_IDX_parent: Entry @ 0x39b
+      }
+    }
+    Name 40 {
+      Hash: 0x1704BC0C
+      String: 0x000002bf "FormattingOptions"
+      Entry @ 0x4af {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000001b8
+        DW_IDX_parent: Entry @ 0x49b
+      }
+    }
+    Name 41 {
+      Hash: 0x7C73DE84
+      String: 0x0000041f "&str"
+      Entry @ 0x4b9 {
+        Abbrev: 0x7
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000380
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 15 [
+    Name 42 {
+      Hash: 0x3922BBCD
+      String: 0x00000293 "&mut core::fmt::Formatter"
+      Entry @ 0x4bf {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x000002f6
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 16 [
+    EMPTY
+  ]
+  Bucket 17 [
+    EMPTY
+  ]
+  Bucket 18 [
+    EMPTY
+  ]
+  Bucket 19 [
+    Name 43 {
+      Hash: 0x190B18D9
+      String: 0x000002ad "Formatter"
+      Entry @ 0x4c5 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x000001a0
+        DW_IDX_parent: Entry @ 0x49b
+      }
+    }
+    Name 44 {
+      Hash: 0xD5756007
+      String: 0x000001d3 "*const ()"
+      Entry @ 0x4cf {
+        Abbrev: 0x2
+        Tag: DW_TAG_pointer_type
+        DW_IDX_die_offset: 0x000002d2
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 20 [
+    Name 45 {
+      Hash: 0x597992
+      String: 0x00000155 "u8"
+      Entry @ 0x4d5 {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x000002bc
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+    Name 46 {
+      Hash: 0x1020CB30
+      String: 0x00000078 "panic"
+      Entry @ 0x4db {
+        Abbrev: 0x3
+        Tag: DW_TAG_subprogram
+        DW_IDX_die_offset: 0x00000029
+        DW_IDX_parent: Entry @ 0x39b
+      }
+      Entry @ 0x4e4 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x000000ba
+        DW_IDX_parent: Entry @ 0x41d
+      }
+    }
+    Name 47 {
+      Hash: 0x5A0CC8BD
+      String: 0x00000263 "Result<(), core::fmt::Error>"
+      Entry @ 0x4ee {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000236
+        DW_IDX_parent: Entry @ 0x3a1
+      }
+    }
+    Name 48 {
+      Hash: 0x5C1BDFFB
+      String: 0x00000129 "Arguments"
+      Entry @ 0x4f8 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000119
+        DW_IDX_parent: Entry @ 0x49b
+      }
+    }
+  ]
+  Bucket 21 [
+    EMPTY
+  ]
+  Bucket 22 [
+    Name 49 {
+      Hash: 0xF3D586E
+      String: 0x00000371 "Count"
+      Entry @ 0x502 {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x0000018a
+        DW_IDX_parent: Entry @ 0x477
+      }
+    }
+    Name 50 {
+      Hash: 0x6E84C953
+      String: 0x00000309 "dyn core::fmt::Write"
+      Entry @ 0x50c {
+        Abbrev: 0x7
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x00000322
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 23 [
+    Name 51 {
+      Hash: 0x2241D65B
+      String: 0x000000f2 "panic_info"
+      Entry @ 0x512 {
+        Abbrev: 0x6
+        Tag: DW_TAG_namespace
+        DW_IDX_die_offset: 0x000000bc
+        DW_IDX_parent: Entry @ 0x4e4
+      }
+    }
+    Name 52 {
+      Hash: 0x7C94B391
+      String: 0x0000042f "bool"
+      Entry @ 0x51c {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x00000395
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 24 [
+    Name 53 {
+      Hash: 0xB88AB21
+      String: 0x000002dd "u16"
+      Entry @ 0x522 {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x00000300
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 25 [
+    Name 54 {
+      Hash: 0x10851175
+      String: 0x00000331 "usize"
+      Entry @ 0x528 {
+        Abbrev: 0x4
+        Tag: DW_TAG_base_type
+        DW_IDX_die_offset: 0x0000033c
+        DW_IDX_parent: <parent not indexed>
+      }
+    }
+  ]
+  Bucket 26 [
+    Name 55 {
+      Hash: 0xF6321EF
+      String: 0x00000283 "Error"
+      Entry @ 0x52e {
+        Abbrev: 0x1
+        Tag: DW_TAG_structure_type
+        DW_IDX_die_offset: 0x0000019b
+        DW_IDX_parent: Entry @ 0x49b
+      }
+    }
+  ]
+}

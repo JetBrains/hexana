@@ -62,10 +62,25 @@ enum class Tag(val value: UShort) {
     DW_TAG_type_unit(0x41u),
     DW_TAG_rvalue_reference_type(0x42u),
     DW_TAG_template_alias(0x43u),
+    // DWARF 5
+    DW_TAG_coarray_type(0x44u),
+    DW_TAG_generic_subrange(0x45u),
+    DW_TAG_dynamic_type(0x46u),
+    DW_TAG_atomic_type(0x47u),
+    DW_TAG_call_site(0x48u),
+    DW_TAG_call_site_parameter(0x49u),
+    DW_TAG_skeleton_unit(0x4au),
+    DW_TAG_immutable_type(0x4bu),
     DW_TAG_lo_user(0x4080u),
+    DW_TAG_GNU_template_template_param(0x4106u),
+    DW_TAG_GNU_template_parameter_pack(0x4107u),
+    DW_TAG_GNU_formal_parameter_pack(0x4108u),
     DW_TAG_GNU_call_site(0x4109u),
     DW_TAG_GNU_call_site_parameter(0x410au),
-    DW_TAG_hi_user(0xffffu)
+    DW_TAG_hi_user(0xffffu),
+
+    /** A code that Hexana does not know. [findTag] never matches its value; [DwarfAbbrevEntry.tagCode] has the real code. */
+    DW_TAG_unknown(0u),
 }
 
-fun findTag(v: UShort): Tag = Tag.entries.find{ it.value == v } ?: error("Unknown tag: $v")
+fun findTag(v: UShort): Tag = Tag.entries.find { it.value == v && it != Tag.DW_TAG_unknown } ?: Tag.DW_TAG_unknown

@@ -5,6 +5,7 @@ import com.intellij.xdebugger.frame.XValue
 import com.intellij.xdebugger.frame.XValueChildrenList
 import com.intellij.xdebugger.frame.XValueNode
 import com.intellij.xdebugger.frame.XValuePlace
+import org.jetbrains.hexana.HexanaBundle
 import javax.swing.Icon
 
 /**
@@ -199,6 +200,16 @@ internal class WasmLocalVariable(
             name = original.name,
             typeName = original.typeName,
             displayValue = NO_LOCATION_MARKER,
+            children = original.children,
+        )
+
+        /** Creates a copy of the variable that says that Hexana could not read its location. */
+        internal fun withLocationNotReadMessage(
+            original: WasmLocalVariable,
+        ): WasmLocalVariable = WasmLocalVariable(
+            name = original.name,
+            typeName = original.typeName,
+            displayValue = HexanaBundle.message("hexana.debug.variable.locationNotRead"),
             children = original.children,
         )
 

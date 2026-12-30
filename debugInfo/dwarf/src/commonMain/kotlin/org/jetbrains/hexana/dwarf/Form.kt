@@ -38,15 +38,15 @@ sealed class Form(val value: UShort) {
     object DW_FORM_implicit_const: Form(0x21u)
     object DW_FORM_loclistx: Form(0x22u)
     object DW_FORM_rnglistx: Form(0x23u)
-    object DW_FORM_refsup8: Form(0x24u)
+    object DW_FORM_ref_sup8: Form(0x24u)
     object DW_FORM_strx1: Form(0x25u)
     object DW_FORM_strx2: Form(0x26u)
-    object DW_FORM_strx4: Form(0x27u)
-    object DW_FORM_strx8: Form(0x28u)
+    object DW_FORM_strx3: Form(0x27u)
+    object DW_FORM_strx4: Form(0x28u)
     object DW_FORM_addrx1: Form(0x29u)
     object DW_FORM_addrx2: Form(0x2au)
-    object DW_FORM_addrx4: Form(0x2bu)
-    object DW_FORM_addrx8: Form(0x2cu)
+    object DW_FORM_addrx3: Form(0x2bu)
+    object DW_FORM_addrx4: Form(0x2cu)
     class DW_FORM_Reserved(v: UShort): Form(v)
     class DW_FORM_Unknown(v: UShort): Form(v)
 
@@ -57,10 +57,24 @@ sealed class Form(val value: UShort) {
      */
     override fun toString(): String = when (this) {
         is DW_FORM_Reserved -> "DW_FORM_Reserved(0x${value.toString(16)})"
-        is DW_FORM_Unknown -> "DW_FORM_Unknown(0x${value.toString(16)})"
+        is DW_FORM_Unknown -> "DW_FORM_unknown(0x${value.toString(16)})"
         else -> this::class.simpleName ?: "DW_FORM_0x${value.toString(16)}"
     }
 }
+
+/** True for the `strx` forms: the value is an index into `.debug_str_offsets`. */
+val Form.isStringIndex: Boolean
+    get() = when (this) {
+        Form.DW_FORM_strx, Form.DW_FORM_strx1, Form.DW_FORM_strx2, Form.DW_FORM_strx3, Form.DW_FORM_strx4 -> true
+        else -> false
+    }
+
+/** True for the `addrx` forms: the value is an index into `.debug_addr`. */
+val Form.isAddressIndex: Boolean
+    get() = when (this) {
+        Form.DW_FORM_addrx, Form.DW_FORM_addrx1, Form.DW_FORM_addrx2, Form.DW_FORM_addrx3, Form.DW_FORM_addrx4 -> true
+        else -> false
+    }
 
 fun findForm(v: UShort): Form? = when(v) {
     Form.DW_FORM_null.value -> Form.DW_FORM_null
@@ -100,15 +114,15 @@ fun findForm(v: UShort): Form? = when(v) {
     Form.DW_FORM_implicit_const.value -> Form.DW_FORM_implicit_const
     Form.DW_FORM_loclistx.value -> Form.DW_FORM_loclistx
     Form.DW_FORM_rnglistx.value -> Form.DW_FORM_rnglistx
-    Form.DW_FORM_refsup8.value -> Form.DW_FORM_refsup8
+    Form.DW_FORM_ref_sup8.value -> Form.DW_FORM_ref_sup8
     Form.DW_FORM_strx1.value -> Form.DW_FORM_strx1
     Form.DW_FORM_strx2.value -> Form.DW_FORM_strx2
+    Form.DW_FORM_strx3.value -> Form.DW_FORM_strx3
     Form.DW_FORM_strx4.value -> Form.DW_FORM_strx4
-    Form.DW_FORM_strx8.value -> Form.DW_FORM_strx8
     Form.DW_FORM_addrx1.value -> Form.DW_FORM_addrx1
     Form.DW_FORM_addrx2.value -> Form.DW_FORM_addrx2
+    Form.DW_FORM_addrx3.value -> Form.DW_FORM_addrx3
     Form.DW_FORM_addrx4.value -> Form.DW_FORM_addrx4
-    Form.DW_FORM_addrx8.value -> Form.DW_FORM_addrx8
     else -> null
 
 }

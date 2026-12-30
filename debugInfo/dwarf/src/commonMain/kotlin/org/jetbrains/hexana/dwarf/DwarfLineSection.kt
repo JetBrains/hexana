@@ -5,39 +5,21 @@ package org.jetbrains.hexana.dwarf
 import org.jetbrains.hexana.io.CommonByteBuffer
 import org.jetbrains.hexana.io.crossSectionOperation
 
+/** The line tables of `.debug_line` that were read, and those that were not. */
+class DwarfLineScan(val units: List<DwarfLineUnitHeader<*>>, val failures: List<DwarfUnitFailure>)
+
 class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAccessor) : DwarfSection(contentOffset, contentSize,
     accessor
 ) {
-    fun CommonByteBuffer.scanLineTable(): List<DwarfLineUnitHeader<*>> {
-        position(contentOffset)
-        val units = mutableListOf<DwarfLineUnitHeader<*>>()
-        while (position() < contentOffset + contentSize) {
-            val unitOffset = position()
-            // Peek at unit_length to find the boundary for skip-on-error.
-            val rawUnitLength = getIntLE().toUInt()
-            val is64bit = rawUnitLength == 0xFFFFFFFFu
-            // For 32-bit: boundary = unitOffset + 4 (length field) + rawUnitLength
-            // For 64-bit: boundary = unitOffset + 4 (magic) + 8 (length) + actualLength
-            val unitBoundary = if (is64bit) {
-                val actualLength = getLongLE().toULong()
-                unitOffset + 12 + actualLength.toInt()
-            } else {
-                unitOffset + 4 + rawUnitLength.toInt()
-            }
-            // Rewind to let readLineUnitHeader re-read from unitOffset.
-            position(unitOffset)
-            runCatching { readLineUnitHeader() }
-                .onSuccess { header ->
-                    units.add(header)
-                    position(unitBoundary)
-                }
-                .onFailure {
-                    // Skip this unit so later units in the section are still parsed.
-                    position(unitBoundary)
-                }
-        }
-        return units
+    /** Like [scanLineTable], but line tables that cannot be read are reported. The rules are those of [DwarfInfoSection.scanUnits]. */
+    fun CommonByteBuffer.scanLineUnits(checkCancelled: () -> Unit = {}): DwarfLineScan {
+        val walk = DwarfUnitWalk(this@DwarfLineSection, checkCancelled)
+        val units = with(walk) { readUnits { readLineUnitHeader() } }
+        return DwarfLineScan(units, walk.failures)
     }
+
+    /** The line tables whose header can be read, see [scanLineUnits]. */
+    fun CommonByteBuffer.scanLineTable(): List<DwarfLineUnitHeader<*>> = scanLineUnits().units
 
     fun CommonByteBuffer.readLineUnitHeader(): DwarfLineUnitHeader<*> {
         val offset = position()
@@ -121,7 +103,7 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
     }
 
     fun CommonByteBuffer.readDwarfLine64V5Header(unitOffset: Int, size1: ULong): DwarfLineUnitHeader<*> {
-        TODO()
+        throw IllegalArgumentException("Line tables in the 64-bit form of DWARF 5 are not supported")
     }
 
     fun CommonByteBuffer.readDwarf32Header(unitOffset: Int, unitSize: UInt): DwarfLineUnitHeader<*> {
@@ -201,20 +183,18 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
         val value: Any
     )
 
-    /**
-     * Reads one directory or file entry value. String forms that [dwarfString] does not resolve are still
-     * consumed with their exact size, so the rest of the header is read from the right position.
-     *
-     * Matches on the form code because [Form] names 0x27 `strx4` and 0x28 `strx8`, while the standard
-     * (DWARF 5, section 7.5.6) defines them as `strx3` and `strx4`. These forms are not added to [readForm]:
-     * it also serves `.debug_info`, whose readers would take a `strx` index for a `.debug_str` offset.
-     */
-    private fun CommonByteBuffer.readLineEntryValue(form: Form, unit: DwarfUnit): Any = when (form.value.toInt()) {
-        0x1a -> getULEB128() // DW_FORM_strx
-        0x1d -> getIntLE().toUInt() // DW_FORM_strp_sup, a DWARF32 offset
-        0x27 -> ByteArray(3).also { get(it, 0, 3) } // DW_FORM_strx3
-        0x28 -> getIntLE().toUInt() // DW_FORM_strx4
-        else -> readForm(form, unit)
+    /** Reads [count] directories or files. Each value has at least one byte, so a [count] that needs more than are left is refused. */
+    private fun CommonByteBuffer.readEntries(count: Long, formats: List<DwarfEntryFormat>, unit: DwarfUnit): List<List<Entry>> {
+        val most = if (formats.isEmpty()) 0 else (unit.end - position()) / formats.size
+        require(count in 0..most) { "$count entries of a line table, but only $most fit into it" }
+        return List(count.toInt()) {
+            formats.map {
+                val form = findForm(it.form.toUShort()) ?: throw IllegalArgumentException("Unsupported form: ${it.form}")
+                val formatName = findLineNumberHeaderEntryFormatName(it.contentType.toUShort())
+                    ?: throw IllegalArgumentException("Unsupported format name: ${it.contentType}")
+                Entry(formatName, form, readForm(form, unit))
+            }
+        }
     }
 
     fun CommonByteBuffer.readDwarfLine32V5Header(unitOffset: Int, unitSize: UInt): DwarfLineUnitHeader<UInt> {
@@ -231,6 +211,7 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
             override val version: Int = 5
             override val addressSize: UByte = addressSize
             override val offsetSize: UByte = 4.toUByte()
+            override val end: Int = unitOffset + 4 + unitSize.toInt()
         }
         val standardOpcodeLengths = ByteArray(opcodeBase.toInt() - 1).also {
             get(it, 0, opcodeBase.toInt() - 1)
@@ -238,23 +219,11 @@ class DwarfLineSection(contentOffset: Int, contentSize: Int, accessor: DwarfAcce
         val directoryEntryFormatCount = get().toUByte()
         val directoryEntryFormats = List(directoryEntryFormatCount.toInt()) { DwarfEntryFormat(getULEB128().toULong(), getULEB128().toULong()) }
         val directoriesCount = getULEB128()
-        val directories = List(directoriesCount.toInt()) {
-            directoryEntryFormats.map {
-                val form = findForm(it.form.toUShort()) ?: throw IllegalArgumentException("Unsupported form: ${it.form}")
-                val formatName = findLineNumberHeaderEntryFormatName(it.contentType.toUShort()) ?: throw IllegalArgumentException("Unsupported format name: ${it.contentType}")
-                Entry(formatName, form, readLineEntryValue(form, unit))
-            }
-        }
+        val directories = readEntries(directoriesCount, directoryEntryFormats, unit)
         val fileNameEntryFormatCount = get().toUByte()
         val fileNameEntryFormats = List(fileNameEntryFormatCount.toInt()) { DwarfEntryFormat(getULEB128().toULong(), getULEB128().toULong()) }
         val fileNamesCount = getULEB128()
-        val fileNames = List(fileNamesCount.toInt()) {
-            fileNameEntryFormats.map {
-                val form = findForm(it.form.toUShort()) ?: throw IllegalArgumentException("Unsupported form: ${it.form}")
-                val formatName = findLineNumberHeaderEntryFormatName(it.contentType.toUShort()) ?: throw IllegalArgumentException("Unsupported format name: ${it.contentType}")
-                Entry(formatName, form, readLineEntryValue(form, unit))
-            }
-        }
+        val fileNames = readEntries(fileNamesCount, fileNameEntryFormats, unit)
         // DWARF v5 line table headers include address_size and
         // segment_selector_size before header_length, so the v4 formula does
         // not apply. The declared header_length remains the authoritative line

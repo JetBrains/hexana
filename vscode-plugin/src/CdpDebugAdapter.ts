@@ -4,8 +4,8 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { execFileSync, spawn, ChildProcess } from "child_process";
 import { extensionLib } from "./WasmRunConfigurations";
-import { getDebugOutputChannel, readWasmBytes } from "./WasmDebugAdapter";
-import type { DisasmRow, SourceLocationResolver, WasmDisassembly } from "./extension-lib";
+import { getDebugOutputChannel, readWasmBytes, warnAboutDebugInfo } from "./WasmDebugAdapter";
+import type { DisasmRow, SourceLocationLoad, SourceLocationResolver, WasmDisassembly } from "./extension-lib";
 
 /**
  * Cap for the source-line stepping auto-repeat: a single-line loop
@@ -105,9 +105,9 @@ export function resolveNodePath(configPath?: string): string | null {
 
 // ---- WebSocket import for CDP communication ----
 // Node.js built-in WebSocket (available since Node 21 / VS Code 1.95+).
-// Falls back to the `ws` npm package if available.
+// Falls back to the `ws` npm package if available. Looked up for each connection.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const WebSocketImpl: any = (() => { try { return require("ws"); } catch { return (globalThis as any).WebSocket; } })();
+const webSocketClass = (): any => { try { return require("ws"); } catch { return (globalThis as any).WebSocket; } };
 
 /**
  * Regex matching WebSocket debug URLs printed by Node.js and Chrome.
@@ -226,8 +226,11 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private wasmScriptId: string | undefined;
     /** Byte offsets of each function body in the wasm code section. */
     private wasmFunctionOffsets: number[] = [];
-    /** DWARF-based source ↔ Wasm offset resolver (null when no DWARF info). */
-    private sourceLocationResolver: SourceLocationResolver | undefined;
+    /** What was read of the module's debug info, and what is missing. */
+    private debugInfo: SourceLocationLoad | undefined;
+    /** Whether the launch or attach request was answered with success. Before that nothing is said about debug info. */
+    private started = false;
+    private debugInfoWarningShown = false;
     /** Lazy per-function disassembly backing the DAP disassemble request (null when unparseable). */
     private disassembly: WasmDisassembly | undefined;
     /** DAP seq counter for messages sent to VS Code. */
@@ -460,9 +463,28 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
 
             await this.connectCdp(wsUrl);
             this.sendDapResponse(msg, true);
+            this.onStarted();
         } catch (e) {
             this.sendDapResponse(msg, false, `Launch failed: ${e}`);
+            this.shutdown();
         }
+    }
+
+    private onStarted(): void {
+        this.started = true;
+        this.reportDebugInfo();
+    }
+
+    /** Warns once per session about debug info that could not be read, but only when the session has started. */
+    private reportDebugInfo(): void {
+        if (!this.started || this.debugInfoWarningShown || !this.debugInfo?.message) return;
+        this.debugInfoWarningShown = true;
+        warnAboutDebugInfo(this.debugInfo);
+    }
+
+    /** DWARF-based source ↔ Wasm offset resolver (undefined when no debug info was read). */
+    private get sourceLocationResolver(): SourceLocationResolver | undefined {
+        return this.debugInfo?.resolver ?? undefined;
     }
 
     /**
@@ -481,6 +503,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
             }
             await this.connectCdp(wsUrl);
             this.sendDapResponse(msg, true);
+            this.onStarted();
         } catch (e) {
             this.sendDapResponse(msg, false, `Attach failed: ${e}`);
         }
@@ -490,30 +513,37 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private loadLocalModule(): void {
         const wasmFile = this.config.wasmFile as string | undefined;
         if (wasmFile && fs.existsSync(wasmFile)) {
-            this.loadModuleBytes(fs.readFileSync(wasmFile), wasmFile);
+            this.loadModuleBytes(fs.readFileSync(wasmFile), wasmFile, path.basename(wasmFile));
         }
     }
 
     /**
      * Builds the function offsets, the DWARF source location resolver and
-     * the disassembly index from a module's bytes.
+     * the disassembly index from a module's bytes. A part that fails is
+     * logged and left out; the session goes on without it.
+     *
+     * @param fileName name of the module for messages, or null for a module read from the target
      */
-    private loadModuleBytes(wasmBuf: Buffer, origin: string): void {
-        this.wasmFunctionOffsets = parseWasmFunctionOffsets(wasmBuf);
-        this.log.appendLine(
-            `[Hexana CDP] Parsed ${this.wasmFunctionOffsets.length} function offset(s) from ${origin}`,
-        );
+    private loadModuleBytes(wasmBuf: Buffer, origin: string, fileName: string | null): void {
+        try {
+            this.wasmFunctionOffsets = parseWasmFunctionOffsets(wasmBuf);
+            this.log.appendLine(
+                `[Hexana CDP] Parsed ${this.wasmFunctionOffsets.length} function offset(s) from ${origin}`,
+            );
+        } catch (e) {
+            this.log.appendLine(`[Hexana CDP] Failed to read function offsets from ${origin}: ${e}`);
+        }
         if (!extensionLib) return;
         const wasmInt8 = new Int8Array(wasmBuf.buffer, wasmBuf.byteOffset, wasmBuf.byteLength);
         try {
-            this.sourceLocationResolver = extensionLib.SourceLocationResolver.create(wasmInt8) ?? undefined;
+            this.debugInfo = extensionLib.SourceLocationResolver.load(wasmInt8, fileName, false);
             if (this.sourceLocationResolver) {
                 const files = this.sourceLocationResolver.knownSourceFiles();
                 this.log.appendLine(
                     `[Hexana CDP] DWARF source location resolver created with ${files.length} source file(s): ${files.join(", ")}`,
                 );
             } else {
-                this.log.appendLine("[Hexana CDP] No DWARF line info found in wasm binary");
+                this.log.appendLine("[Hexana CDP] No usable DWARF info found in wasm binary");
             }
         } catch (e) {
             this.log.appendLine(`[Hexana CDP] Failed to create source location resolver: ${e}`);
@@ -547,13 +577,17 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                     const result = await this.cdpSend("Debugger.getScriptSource", { scriptId });
                     const bytecode = result?.bytecode as string | undefined;
                     if (bytecode) {
-                        this.loadModuleBytes(Buffer.from(bytecode, "base64"), `target script ${scriptId}`);
+                        this.loadModuleBytes(Buffer.from(bytecode, "base64"), `target script ${scriptId}`, null);
+                    } else {
+                        this.debugInfo = extensionLib?.SourceLocationResolver.unreadModule("the target returned no bytecode");
                     }
                 } catch (e) {
                     this.log.appendLine(`[Hexana CDP] Failed to read wasm module bytes from the target: ${e}`);
+                    this.debugInfo = extensionLib?.SourceLocationResolver.unreadModule(String(e));
                 }
                 // Recorded even without DWARF, so the module is read once.
                 this.debugInfoFromTargetScriptId = scriptId;
+                this.reportDebugInfo();
             })();
         }
         return this.debugInfoFromTarget;
@@ -795,6 +829,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private connectCdp(wsUrl: string): Promise<void> {
         return new Promise((resolve, reject) => {
             this.log.appendLine(`[Hexana CDP] Connecting to ${wsUrl}`);
+            const WebSocketImpl = webSocketClass();
             const ws = new WebSocketImpl(wsUrl);
             this.ws = ws;
 
@@ -864,7 +899,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
             this.wasmBreakpointOffsets.clear();
             if (this.debugInfoFromTargetScriptId) {
                 // Debug info read from the previous page's module.
-                this.sourceLocationResolver = undefined;
+                this.debugInfo = undefined;
                 this.disassembly = undefined;
                 this.wasmFunctionOffsets = [];
                 this.debugInfoFromTargetScriptId = undefined;
@@ -1589,7 +1624,9 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
         // wasm script appears (instrumentation breakpoint handler); older
         // requests for the source are superseded by it.
         // Skip during re-registration to avoid growing the list infinitely.
-        if (!isWasmSource && this.sourceLocationResolver && !this.reRegistering) {
+        // Without source positions nothing can be registered again.
+        const hasSourcePositions = (this.sourceLocationResolver?.knownSourceFiles().length ?? 0) > 0;
+        if (!isWasmSource && hasSourcePositions && !this.reRegistering) {
             const previous = this.originalBreakpointMessages.findIndex(
                 (m) => (m.arguments?.source?.path ?? "") === sourcePath,
             );
@@ -1767,8 +1804,9 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                     for (let ci = 0; ci < inlinedChain.length; ci++) {
                         const inlined = inlinedChain[ci];
                         const inlinedName = (inlined.name ?? name) + " (inlined)";
-                        const inlinedSource: any = {};
+                        let inlinedSource: any = {};
                         let inlinedLine = 1;
+                        let inlinedColumn = 1;
 
                         // innermost (ci === 0): show the physical pause position
                         // subsequent: show where the frame above was called from
@@ -1786,6 +1824,12 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                             if (fullPath) inlinedSource.path = fullPath;
                         }
                         if (srcLine != null) inlinedLine = srcLine as number;
+                        // Without a source VS Code would select a deeper frame.
+                        if (!srcFile && this.debugInfo?.sourcePositionsMissing) {
+                            inlinedSource = this.moduleSource(url);
+                            inlinedLine = 1;
+                            inlinedColumn = wasmOffset + 1;
+                        }
 
                         const dapId = stackFrames.length;
                         this.frameIdToCdpFrameIndex.push(cdpIdx);
@@ -1794,7 +1838,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                             name: inlinedName,
                             source: Object.keys(inlinedSource).length > 0 ? inlinedSource : undefined,
                             line: inlinedLine,
-                            column: 1,
+                            column: inlinedColumn,
                             instructionPointerReference: "0x" + wasmOffset.toString(16),
                         });
                     }
@@ -1802,14 +1846,19 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                     // Physical frame: show call site of outermost inlined frame.
                     const outerCallFile = inlinedChain[inlinedChain.length - 1].callFile as string | undefined;
                     const outerCallLine = inlinedChain[inlinedChain.length - 1].callLine as number | undefined;
-                    const physSource: any = {};
+                    let physSource: any = {};
+                    let physLine = outerCallLine ?? 1;
+                    let physColumn = 1;
                     if (outerCallFile) {
                         const dp = outerCallFile.replace(/\\/g, "/");
                         physSource.name = path.basename(dp);
                         const fp = this.findWorkspaceFileByDwarfPath(dp);
                         if (fp) physSource.path = fp;
+                    } else if (this.debugInfo?.sourcePositionsMissing) {
+                        physSource = this.moduleSource(url);
+                        physLine = 1;
+                        physColumn = wasmOffset + 1;
                     }
-                    const physLine = outerCallLine ?? 1;
                     const physDapId = stackFrames.length;
                     this.frameIdToCdpFrameIndex.push(cdpIdx);
                     stackFrames.push({
@@ -1817,7 +1866,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                         name,
                         source: Object.keys(physSource).length > 0 ? physSource : undefined,
                         line: physLine,
-                        column: 1,
+                        column: physColumn,
                         instructionPointerReference: "0x" + wasmOffset.toString(16),
                     });
                     continue;
@@ -1863,13 +1912,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                     }
                 }
                 if (!mappedToSource) {
-                    const wasmFile = this.config.wasmFile as string | undefined;
-                    if (wasmFile) {
-                        source.name = path.basename(wasmFile);
-                        source.path = wasmFile;
-                    } else {
-                        source.name = url;
-                    }
+                    Object.assign(source, this.moduleSource(url));
                 }
             } else if (url.startsWith("file://")) {
                 let p = url.replace("file://", "");
@@ -1898,6 +1941,12 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
             stackFrames,
             totalFrames: stackFrames.length,
         });
+    }
+
+    /** DAP source of a wasm frame without a source position: the module itself. */
+    private moduleSource(url: string): { name: string; path?: string } {
+        const wasmFile = this.config.wasmFile as string | undefined;
+        return wasmFile ? { name: path.basename(wasmFile), path: wasmFile } : { name: url };
     }
 
     /** Resolves a DAP frameId to the underlying CDP call frame in pausedFrames. */
@@ -1961,9 +2010,11 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                 if (scope?.object?.objectId) {
                     try {
                         const localToName = this.buildWasmLocalToNameMap(frame);
-                        const hasDwarfMatch = this.sourceLocationResolver?.hasDwarfSubprogram(
-                            (frame.functionName as string) || null,
-                        ) ?? false;
+                        const functionName = (frame.functionName as string) || null;
+                        // With unread variables a function without a match may just be unread.
+                        const showsLocals = !this.sourceLocationResolver ||
+                            this.sourceLocationResolver.hasDwarfSubprogram(functionName) ||
+                            this.debugInfo?.variablesMissing === true;
                         const result = await this.cdpSend("Runtime.getProperties", {
                             objectId: scope.object.objectId,
                             ownProperties: true,
@@ -1977,6 +2028,11 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                             (this.sourceLocationResolver?.memoryVariablesAt(memWasmOffset) ?? [])
                                 .map((v: any) => String(v.name)),
                         );
+                        // An unnamed local may hold a variable that could not be read. It is
+                        // shown under V8's name, after the named variables.
+                        const hasUnreadVariables =
+                            this.sourceLocationResolver?.hasUnreadVariables(functionName, memWasmOffset) ?? false;
+                        const unnamedLocals: any[] = [];
                         const wasmLocalValues = new Map<number, number>();
                         let localIndex = 0;
                         for (const prop of (result.result || [])) {
@@ -2003,7 +2059,12 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                                 if (Number.isFinite(inner)) wasmLocalValues.set(idx, inner);
                             }
 
-                            if (this.sourceLocationResolver && !hasDwarfMatch) {
+                            if (!showsLocals) {
+                                localIndex++;
+                                continue;
+                            }
+                            if (hasUnreadVariables && displayName === rawName) {
+                                unnamedLocals.push(await this.cdpValueToVariable(rawName, val));
                                 localIndex++;
                                 continue;
                             }
@@ -2027,6 +2088,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
                         await this.appendMemoryVariables(
                             variables, frame.callFrameId, wasmOffset, wasmLocalValues,
                         );
+                        variables.push(...unnamedLocals);
                     } catch { /* ignore */ }
                 }
             }
@@ -2133,6 +2195,7 @@ export class CdpDebugAdapter implements vscode.DebugAdapter {
     private buildWasmLocalToNameMap(frame: any): Map<number, string> {
         const names = this.sourceLocationResolver?.wasmLocalNames(
             (frame.functionName as string) || null,
+            (frame.location?.columnNumber as number) || 0,
         ) || [];
         const result = new Map<number, string>();
         for (const entry of Array.from(names as Array<{ index: number; name: string }>)) {

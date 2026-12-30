@@ -8,6 +8,7 @@ import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.intellij.xdebugger.frame.XCompositeNode
 import com.intellij.xdebugger.frame.XStackFrame
 import com.intellij.xdebugger.frame.XValueChildrenList
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
 import org.jetbrains.hexana.shared.parseLldbExpressionResult
 
 /**
@@ -32,6 +33,8 @@ internal class WasmStackFrame(
     private val dwarfVariableResolver: WasmDwarfVariableResolver? = null,
     private val engine: WasmEngine = WasmEngine.WASMTIME,
     private val guestOnly: Boolean = false,
+    /** Debug info of the module that Hexana could not read. */
+    private val missing: Set<WasmDebugInfoPart> = emptySet(),
 ) : XStackFrame() {
 
     override fun getSourcePosition(): XSourcePosition? = sourcePosition
@@ -118,6 +121,8 @@ internal class WasmStackFrame(
                                 ownLocationDesc.substringBefore(","),
                                 ownLocationDesc,
                             )
+                        } else if (isLocationUnread(variable.name)) {
+                            WasmLocalVariable.withLocationNotReadMessage(attempted)
                         } else if (resolver != null &&
                             resolver.isKnownInDwarf(variable.name, functionName) &&
                             !resolver.hasLocationMetadata(variable.name, functionName)
@@ -144,6 +149,13 @@ internal class WasmStackFrame(
                     node.setErrorMessage("Failed to retrieve variables: ${e.message}")
                 }
             }
+    }
+
+    /** Whether Hexana, not the compiler, is the reason that the location of the variable is unknown. */
+    private fun isLocationUnread(variableName: String): Boolean {
+        val resolver = dwarfVariableResolver
+        if (resolver != null && resolver.isLocationUnread(variableName, functionName)) return true
+        return WasmDebugInfoPart.VARIABLES in missing && resolver?.isKnownInDwarf(variableName, functionName) != true
     }
 
     /**

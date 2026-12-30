@@ -276,6 +276,5 @@ fun findAttribute(v: UShort): Attribute = when (v) {
     Attribute.DW_AT_GNU_all_call_sites.value -> Attribute.DW_AT_GNU_all_call_sites
     Attribute.DW_AT_GNU_locviews.value -> Attribute.DW_AT_GNU_locviews
     Attribute.DW_AT_GNU_entry_view.value -> Attribute.DW_AT_GNU_entry_view
-    in Attribute.DW_AT_lo_user.value..Attribute.DW_AT_hi_user.value -> DW_AT_user_defined(v)
-    else -> throw Exception("Unknown attribute ${v.toHexString()}")
+    else -> DW_AT_user_defined(v)
 }

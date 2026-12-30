@@ -1,0 +1,43 @@
+# Values at the first stop at a line, written by hand from the literals in "_start". ../../README.md has the calculations.
+# "offset" is where the breakpoint is requested, relative to the code section. "unset": the variable has no defined value yet.
+# fixture	function	line	offset	variable	value
+c-dwarf5-O0	add	21	0x42	left	2
+c-dwarf5-O0	add	21	0x42	right	5
+c-dwarf5-O0	add	21	0x42	sum	7
+c-dwarf5-O0	mix	28	0xc8	seed	7
+c-dwarf5-O0	mix	28	0xc8	count	4
+c-dwarf5-O0	mix	28	0xc8	total	1
+c-dwarf5-O0	mix	28	0xc8	step	0
+c-dwarf5-O0	classify	37	0x1f4	level	-5
+c-dwarf5-O0	classify	37	0x1f4	amount	368
+c-dwarf5-O0	classify	37	0x1f4	scaled	1465
+c-dwarf5-O0	classify	37	0x1f4	result	7
+c-dwarf5-O0	_start	54	0x2cc	added	7
+c-dwarf5-O0	_start	54	0x2cc	mixed	368
+c-dwarf5-O0	_start	54	0x2cc	classified	7
+c-dwarf5-O2	add	20	0x5	left	2
+c-dwarf5-O2	add	20	0x5	right	5
+c-dwarf5-O2	mix	28	0x54	seed	7
+c-dwarf5-O2	classify	37	0xea	amount	368
+c-dwarf5-two-units	add	21	0x42	left	2
+c-dwarf5-two-units	add	21	0x42	right	5
+c-dwarf5-two-units	add	21	0x42	sum	7
+c-dwarf5-two-units	_start	51	0x2cc	added	7
+c-dwarf5-two-units	_start	51	0x2cc	mixed	368
+c-dwarf5-two-units	_start	51	0x2cc	classified	7
+c-dwarf5-two-units	add_twice	6	0x396	first	6
+c-dwarf5-two-units	add_twice	6	0x396	bonus	1
+c-dwarf5-two-units	add_twice	6	0x396	twice	unset
+c-dwarf5-two-units	add_twice	11	0x3ba	first	6
+c-dwarf5-two-units	add_twice	11	0x3ba	bonus	1
+c-dwarf5-two-units	add_twice	11	0x3ba	twice	1477
+c-dwarf5-two-units	add_thrice	6	0x436	second	8
+c-dwarf5-two-units	add_thrice	6	0x436	extra	2
+c-dwarf5-two-units	add_thrice	6	0x436	thrice	unset
+c-dwarf5-two-units	add_thrice	17	0x468	second	8
+c-dwarf5-two-units	add_thrice	17	0x468	extra	2
+c-dwarf5-two-units	add_thrice	17	0x468	thrice	1501
+c-dwarf5-header	clamp	4	0x99	value	9
+c-dwarf5-header	clamp	4	0x99	limit	4
+c-dwarf5-header	clamp	4	0x99	result	9
+c-dwarf5-header	_start	8	0x3b	clamped	4

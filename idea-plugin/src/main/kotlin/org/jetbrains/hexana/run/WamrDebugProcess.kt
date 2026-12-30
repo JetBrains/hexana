@@ -20,7 +20,7 @@ import org.jetbrains.hexana.shared.wasmOffsetForGdbPc
  * LLDB process (the debugger), connecting them during session
  * initialization and tearing both down on stop.
  */
-class WamrDebugProcess(
+class WamrDebugProcess internal constructor(
     session: XDebugSession,
     console: ExecutionConsole,
     lldbProcessHandler: ProcessHandler,
@@ -32,6 +32,7 @@ class WamrDebugProcess(
     executedWasmPath: String? = null,
     engine: WasmEngine = WasmEngine.WAMR,
     lldbPath: String? = null,
+    private val limits: DebugStartLimits = DebugStartLimits.WAMR,
 ) : WasmDebugProcess(
     session,
     console,
@@ -108,9 +109,9 @@ class WamrDebugProcess(
         if (session.isStopped) return
         if (!connected) {
             if (hasLldbEnded()) return
-            LOG.error(
+            LOG.warn(
                 "Failed to connect LLDB to WAMR debug stub at " +
-                    "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
+                    "$debugHost:$debugPort after ${limits.connectAttempts} attempts"
             )
             session.reportMessage(
                 "Failed to connect LLDB to the WAMR debug server at " +
@@ -119,8 +120,12 @@ class WamrDebugProcess(
                     "LLDB 22+ with the Wasm process plugin is configured.",
                 com.intellij.openapi.ui.MessageType.ERROR,
             )
+            iwasmProcessHandler?.endProcess()
+            finishSessionWhenDebugTabMounted()
             return
         }
+
+        reportDebugInfo()
 
         // WAMR's initial `trace` stop may already be at a user breakpoint
         // (e.g. on the first line of the function). `continue` would then
@@ -130,7 +135,7 @@ class WamrDebugProcess(
 
     /**
      * Attempts to connect LLDB to the WAMR debug stub, retrying up
-     * to [MAX_CONNECT_ATTEMPTS] times with a delay between attempts.
+     * to [DebugStartLimits.connectAttempts] times with a delay between attempts.
      *
      * Sends the `process connect` command directly (not via
      * [LldbCommunicator.sendCommandAndCollectOutput]) and then waits
@@ -149,9 +154,9 @@ class WamrDebugProcess(
     private fun connectWithRetry(communicator: LldbCommunicator): Boolean {
         val connectCmd = "process connect --plugin wasm connect://$debugHost:$debugPort"
 
-        for (attempt in 1..MAX_CONNECT_ATTEMPTS) {
+        for (attempt in 1..limits.connectAttempts) {
             if (hasLldbEnded()) return false
-            LOG.info("WAMR connect attempt $attempt/$MAX_CONNECT_ATTEMPTS: $connectCmd")
+            LOG.info("WAMR connect attempt $attempt/${limits.connectAttempts}: $connectCmd")
 
             communicator.sendCommand(connectCmd)
 
@@ -159,7 +164,7 @@ class WamrDebugProcess(
             // A successful `process connect` produces a stop like
             //   `* thread #1, name = 'nobody', stop reason = trace`
             // which the LldbCommunicator parses into a StopEvent.
-            val event = communicator.waitForStopEvent(CONNECT_COMMAND_TIMEOUT_MS)
+            val event = communicator.waitForStopEvent(limits.connectWaitMs)
             // The end of LLDB is an event too, but no connection.
             if (hasLldbEnded()) return false
 
@@ -171,8 +176,8 @@ class WamrDebugProcess(
 
             LOG.warn("WAMR connect attempt $attempt: no stop event within timeout")
 
-            if (attempt < MAX_CONNECT_ATTEMPTS) {
-                Thread.sleep(CONNECT_RETRY_DELAY_MS)
+            if (attempt < limits.connectAttempts) {
+                Thread.sleep(limits.connectPauseMs)
             }
         }
         return false
@@ -197,19 +202,5 @@ class WamrDebugProcess(
 
     companion object {
         private val LOG = Logger.getInstance(WamrDebugProcess::class.java)
-
-        /** Maximum number of attempts to connect LLDB to WAMR. */
-        private const val MAX_CONNECT_ATTEMPTS = 5
-
-        /** Delay between connection retry attempts. */
-        private const val CONNECT_RETRY_DELAY_MS = 1_000L
-
-        /**
-         * Timeout for the `process connect` command output collection.
-         * The connect itself may take a few seconds when the WAMR stub
-         * is slow to respond, so this is longer than the default
-         * command timeout.
-         */
-        private const val CONNECT_COMMAND_TIMEOUT_MS = 10_000L
     }
 }

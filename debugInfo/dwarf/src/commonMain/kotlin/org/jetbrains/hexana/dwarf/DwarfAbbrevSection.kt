@@ -28,12 +28,17 @@ private fun CommonByteBuffer.readAbbrevEntry(limit: Int): DwarfAbbrevTableEntry 
     val tag = getULEB128()
     val hasChildren = get() == 1.toByte()
     val attributes = mutableListOf<DwarfAttribute>()
+    var isComplete = false
     while (position() < limit) {
-        if(!readAttributes(attributes))
+        if(!readAttributes(attributes)) {
+            isComplete = position() <= limit
             break
+        }
     }
+    // The section ends inside the entry. With only some of the attributes, units would be read out of step.
+    if (!isComplete) return DwarfAbbrevTableEntry.End
     val size = position() - offset
-    return DwarfAbbrevEntry(offset, size, number.toInt(), findTag(tag.toUShort()), hasChildren, attributes)
+    return DwarfAbbrevEntry(offset, size, number.toInt(), findTag(tag.toUShort()), hasChildren, attributes, tag.toUShort())
 }
 
 private fun CommonByteBuffer.readAttributes(attributes: MutableList<DwarfAttribute>): Boolean {
@@ -42,7 +47,7 @@ private fun CommonByteBuffer.readAttributes(attributes: MutableList<DwarfAttribu
     val rawForm = getULEB128().toUShort()
     if (name == 0UL && rawForm == 0.toUShort())
         return false
-    val form = findForm(rawForm) ?: return false
+    val form = findForm(rawForm) ?: Form.DW_FORM_Unknown(rawForm)
     if (form == Form.DW_FORM_implicit_const) {
         val size = position() - offset
         val value = getSLEB128()
@@ -57,6 +62,9 @@ private fun CommonByteBuffer.readAttributes(attributes: MutableList<DwarfAttribu
 sealed class DwarfAbbrevTableEntry {
     object End: DwarfAbbrevTableEntry()
 }
-class DwarfAbbrevEntry(val offset: Int, val size: Int, val number: Int, val tag: Tag, val hasChildren: Boolean, val attributes: List<DwarfAttribute>): DwarfAbbrevTableEntry()
+class DwarfAbbrevEntry(val offset: Int, val size: Int, val number: Int, val tag: Tag, val hasChildren: Boolean, val attributes: List<DwarfAttribute>,
+    /** The tag as it is stored, also when [tag] is unknown. */
+    val tagCode: UShort = tag.value,
+): DwarfAbbrevTableEntry()
 
 class DwarfAttribute(val offset: Int, val size: Int, val name: Attribute, val form: Form, val value: Long? = null)

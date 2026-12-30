@@ -17,4 +17,13 @@ interface DwarfAccessor {
     fun debugAddrSection(): DwarfAddressSection?
 
     fun debugLocSection(): DwarfLocSection?
+
+    fun debugStrOffsetsSection(): DwarfStrOffsetsSection? = section(".debug_str_offsets") as? DwarfStrOffsetsSection
+}
+
+/** Position in the buffer of entry [index] after [base], or null when the entry does not lie inside the section. */
+internal fun DwarfSection.entryPosition(base: ULong, index: ULong, entrySize: Int): Int? {
+    val size = contentSize.toULong()
+    if (base > size || index >= (size - base) / entrySize.toULong()) return null
+    return contentOffset + (base + index * entrySize.toULong()).toInt()
 }

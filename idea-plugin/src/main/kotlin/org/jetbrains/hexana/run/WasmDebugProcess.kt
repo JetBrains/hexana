@@ -47,6 +47,8 @@ import org.jetbrains.hexana.shared.BinaryAnchor
 import org.jetbrains.hexana.shared.BinaryIdentity
 import org.jetbrains.hexana.shared.BreakpointMaterializer
 import org.jetbrains.hexana.shared.JIT_REGISTER_FUNCTION_NAME
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
 import org.jetbrains.hexana.shared.WasmStackShapeAnalyzer
 import org.jetbrains.hexana.shared.WasmStackShapeResult
 import org.jetbrains.hexana.shared.WasmSymbolicStackSlot
@@ -236,6 +238,9 @@ open class WasmDebugProcess(
                 )
                 return@invokeLater
             }
+            // The platform starts the handler with the tab and holds back its end until then.
+            // Without a tab, nobody else starts it and the session would never end.
+            if (!console.component.isShowing && !session.isStopped) sessionProcessHandler.startNotify()
             if (exitCode != null &&
                 !sessionProcessHandler.isProcessTerminated &&
                 !sessionProcessHandler.isProcessTerminating
@@ -254,6 +259,22 @@ open class WasmDebugProcess(
      * resolve variables that LLDB's standard `frame variable` cannot.
      */
     internal var dwarfVariableResolver: WasmDwarfVariableResolver? = null
+
+    /** Debug info of the module that Hexana could not read. */
+    internal var missingDebugInfo: Set<WasmDebugInfoPart> = emptySet()
+        private set
+
+    private var showDebugInfoNotice: () -> Unit = {}
+
+    /** Takes the debug info of the module. [notice] is shown by [reportDebugInfo]. */
+    internal fun useDebugInfo(load: WasmDebugInfoLoad<WasmDwarfVariableResolver>, notice: DebugInfoNotice) {
+        dwarfVariableResolver = load.resolver
+        missingDebugInfo = load.missing
+        showDebugInfoNotice = { notice.report(listOf(load)) }
+    }
+
+    /** Tells the user what could not be read. Call it once the debugger is connected. */
+    protected fun reportDebugInfo() = showDebugInfoNotice()
 
     private val breakpointHandler = WasmBreakpointHandler(this)
 
@@ -1024,6 +1045,7 @@ open class WasmDebugProcess(
         val frame = WasmStackFrame(
             effectivePosition, functionName, lldb,
             dwarfVariableResolver = dwarfVariableResolver,
+            missing = missingDebugInfo,
             engine = engine,
             guestOnly = guestOnlyDebugging,
         )
@@ -1550,6 +1572,7 @@ open class WasmDebugProcess(
                 val frame = WasmStackFrame(
                     resolvedPosition, functionName, lldb,
                     dwarfVariableResolver = dwarfVariableResolver,
+                    missing = missingDebugInfo,
                     engine = engine,
                     guestOnly = guestOnlyDebugging,
                 )
@@ -1631,6 +1654,7 @@ open class WasmDebugProcess(
                 val frame = WasmStackFrame(
                     bpPosition, functionName, lldb,
                     dwarfVariableResolver = dwarfVariableResolver,
+                    missing = missingDebugInfo,
                     engine = engine,
                     guestOnly = guestOnlyDebugging,
                 )
@@ -1689,6 +1713,7 @@ open class WasmDebugProcess(
         val frame = WasmStackFrame(
             sourcePosition, functionName, lldb,
             dwarfVariableResolver = dwarfVariableResolver,
+            missing = missingDebugInfo,
             engine = engine,
             guestOnly = guestOnlyDebugging,
         )
