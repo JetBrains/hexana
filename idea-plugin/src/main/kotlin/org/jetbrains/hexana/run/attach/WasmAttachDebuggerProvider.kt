@@ -28,8 +28,11 @@ import com.intellij.xdebugger.attach.LocalAttachHost
 import com.intellij.xdebugger.attach.XAttachDebugger
 import com.intellij.xdebugger.attach.XAttachDebuggerProvider
 import com.intellij.xdebugger.attach.XAttachHost
+import org.jetbrains.hexana.run.CdpDebugInfo
 import org.jetbrains.hexana.run.CdpDebugProcess
 import org.jetbrains.hexana.run.CdpDebugRunner
+import org.jetbrains.hexana.run.DebugInfoNotice
+import org.jetbrains.hexana.run.DebugLaunch
 import org.jetbrains.hexana.run.LldbCommunicator
 import org.jetbrains.hexana.run.MostlySilentOSProcessHandler
 import org.jetbrains.hexana.run.WamrDebugProcess
@@ -38,11 +41,12 @@ import org.jetbrains.hexana.run.WasmDwarfVariableResolver
 import org.jetbrains.hexana.run.WasmEngine
 import org.jetbrains.hexana.run.WasmRuntimeSettings
 import org.jetbrains.hexana.run.WasmtimeGdbDebugProcess
+import org.jetbrains.hexana.run.endProcess
 import org.jetbrains.hexana.run.startAttachedDebugSession
 import org.jetbrains.hexana.run.withWriteIntentOnEdt
 import org.jetbrains.hexana.shared.CdpPageTarget
-import org.jetbrains.hexana.shared.CdpSourceLocationResolver
 import org.jetbrains.hexana.shared.ListeningEndpoint
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
 import org.jetbrains.hexana.shared.windowsArgumentsAfterExecutable
 import org.jetbrains.hexana.shared.WasmAttachRuntime
 import org.jetbrains.hexana.shared.WasmAttachTarget
@@ -177,7 +181,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         }
         runOnEdt {
             when (prepared) {
-                is Prepared.Ready -> startAttachedDebugSession(project, sessionName, prepared.starter)
+                is Prepared.Ready -> prepared.launch.guard { startAttachedDebugSession(project, sessionName, prepared.starter) }
                 is Prepared.ChoosePage -> choosePage(project, prepared.pages) { page ->
                     // Runs after the attach dialog returned, so report failures here.
                     try {
@@ -193,7 +197,8 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
 
     /** What attaching needs after the blocking preparation: a starter, or the user's tab choice first. */
     private sealed class Prepared {
-        class Ready(val starter: XDebugProcessStarter) : Prepared()
+        /** [launch] owns what the starter creates, but not the target: that belongs to whoever started it. */
+        class Ready(val starter: XDebugProcessStarter, val launch: DebugLaunch = DebugLaunch()) : Prepared()
         class ChoosePage(
             val pages: List<CdpPageTarget>,
             val starterFor: (CdpPageTarget) -> XDebugProcessStarter,
@@ -235,30 +240,13 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                 null
             }
         }
-        val dwarfResolver = wasmBytes?.let { bytes ->
-            try {
-                WasmDwarfVariableResolver.create(bytes)
-            } catch (e: Exception) {
-                LOG.debug("Failed to create DWARF variable resolver for $wasmPath: ${e.message}")
-                null
-            }
-        }
-        // Built here, off the EDT: the tab chooser creates its starter on the EDT.
-        val sourceLocationResolver by lazy {
-            wasmBytes?.let { bytes ->
-                try {
-                    CdpSourceLocationResolver.create(bytes)
-                } catch (e: Exception) {
-                    LOG.debug("Failed to create DWARF source location resolver for $wasmPath: ${e.message}")
-                    null
-                }
-            }
-        }
         return when (target) {
             is WasmAttachTarget.GdbStub -> {
                 val endpoint = if (target.needsPortDiscovery) gdbStubEndpoint(processInfo.pid) else target
+                val debugInfo = wasmBytes?.let { WasmDwarfVariableResolver.load(it, ProgressManager::checkCanceled) }
                 val lldbPath = WasmDebugRunner.checkedLldbPath(project, WasmRuntimeSettings.getInstance().resolveLldb())
-                Prepared.Ready(gdbStubStarter(project, endpoint, wasmPath, dwarfResolver, lldbPath))
+                val launch = DebugLaunch()
+                Prepared.Ready(gdbStubStarter(project, endpoint, wasmPath, debugInfo, lldbPath, launch), launch)
             }
             is WasmAttachTarget.NodeInspector -> {
                 val wsUrl = if (target.needsPortDiscovery) {
@@ -275,9 +263,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                                 "Another debugger may already be attached."
                         )
                 }
-                Prepared.Ready(
-                    cdpStarter(project, wsUrl, WasmEngine.NODE_JS, wasmPath, dwarfResolver, sourceLocationResolver)
-                )
+                Prepared.Ready(cdpStarter(project, wsUrl, WasmEngine.NODE_JS, wasmPath, CdpDebugInfo.load(wasmBytes)))
             }
             is WasmAttachTarget.ChromeDevTools -> {
                 // A discovered endpoint keeps its host: the browser may listen on ::1 only.
@@ -292,9 +278,10 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                         "The browser on DevTools port ${endpoints.joinToString { it.second.toString() }} has no page to debug."
                     }
                 )
-                val resolver = sourceLocationResolver
+                // Read here, off the EDT: the tab chooser creates its starter on the EDT.
+                val debugInfo = CdpDebugInfo.load(wasmBytes)
                 val starterFor = { page: CdpPageTarget ->
-                    cdpStarter(project, page.webSocketDebuggerUrl, WasmEngine.BROWSER, wasmPath, dwarfResolver, resolver)
+                    cdpStarter(project, page.webSocketDebuggerUrl, WasmEngine.BROWSER, wasmPath, debugInfo)
                 }
                 // Several tabs: the user picks the one running the module.
                 pages.singleOrNull()?.let { Prepared.Ready(starterFor(it)) } ?: Prepared.ChoosePage(pages, starterFor)
@@ -306,8 +293,9 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         project: Project,
         target: WasmAttachTarget.GdbStub,
         wasmPath: String?,
-        dwarfResolver: WasmDwarfVariableResolver?,
+        debugInfo: WasmDebugInfoLoad<WasmDwarfVariableResolver>?,
         lldbPath: String,
+        launch: DebugLaunch,
     ): XDebugProcessStarter = object : XDebugProcessStarter() {
         override fun start(session: XDebugSession): XDebugProcess {
             val lldbCommandLine = GeneralCommandLine().apply {
@@ -317,6 +305,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
             LOG.info("Starting LLDB to attach to ${target.runtime.id} gdbstub at ${target.host}:${target.port}")
 
             val lldbHandler = MostlySilentOSProcessHandler(lldbCommandLine)
+            launch.own("LLDB") { lldbHandler.endProcess() }
             val lldb = LldbCommunicator(lldbHandler)
             lldb.attachToProcessHandler()
             ProcessTerminatedListener.attach(lldbHandler)
@@ -348,7 +337,10 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                     lldbPath = lldbPath,
                 )
             }
-            return process.also { it.dwarfVariableResolver = dwarfResolver }
+            if (debugInfo != null) {
+                process.useDebugInfo(debugInfo, DebugInfoNotice(project, wasmPath?.let { File(it).name }, DebugInfoNotice.Kind.LLDB))
+            }
+            return process
         }
     }
 
@@ -357,8 +349,7 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
         wsUrl: String,
         engine: WasmEngine,
         wasmPath: String?,
-        dwarfResolver: WasmDwarfVariableResolver?,
-        sourceLocationResolver: CdpSourceLocationResolver?,
+        debugInfo: CdpDebugInfo,
     ): XDebugProcessStarter {
         return object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess {
@@ -375,11 +366,14 @@ private class WasmAttachDebugger(private val target: WasmAttachTarget) : XAttach
                     processHandler = handler,
                     wsUrl = wsUrl,
                     engine = engine,
-                    dwarfVariableResolver = dwarfResolver,
-                    sourceLocationResolver = sourceLocationResolver,
+                    dwarfVariableResolver = debugInfo.variables?.resolver,
+                    sourceLocationResolver = debugInfo.positions?.resolver,
                     httpServer = null,
                     tempUserDataDir = null,
                     wasmFilePath = wasmPath,
+                    missing = debugInfo.missing,
+                    debugInfoNotice = DebugInfoNotice(project, wasmPath?.let { File(it).name }, DebugInfoNotice.Kind.CDP),
+                    debugInfoLoads = debugInfo.loads,
                 )
             }
         }

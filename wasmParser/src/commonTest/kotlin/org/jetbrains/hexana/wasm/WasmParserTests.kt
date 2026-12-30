@@ -1802,7 +1802,8 @@ class WasmParserTests {
         assertEquals(0x0u, header.debugAbbrevOffset)
         assertIs<CompilationUnitHeader.Dwarf32Header.V5.CompileUnit>(header)
         val compilationUnit = header.children[0]
-        assertEquals(0x180, compilationUnit.size)
+        // The root DIE reaches the end of the unit: 0x189 + 4 (length field) - 12 (header).
+        assertEquals(0x181, compilationUnit.size)
         assertEquals(Tag.DW_TAG_compile_unit, compilationUnit.tag)
         assertEquals(21, compilationUnit.children.size)
     }

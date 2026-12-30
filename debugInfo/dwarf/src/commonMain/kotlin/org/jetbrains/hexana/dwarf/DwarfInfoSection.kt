@@ -28,24 +28,33 @@ class DwarfInfoSection(
         }.also { stringCache = it }
     }
 
-    fun CommonByteBuffer.scanDwarfInfo(): List<CompilationUnitHeader<*>> {
-        position(contentOffset)
-        val compilationUnitHeaders = mutableListOf<CompilationUnitHeader<*>>()
-        var headerOffset = contentOffset
-        while (position() < contentOffset + contentSize) {
-            headerOffset = position()
-            val header = readCompilationUnitHeader()
-            val limit = headerOffset + header.size
-            while (position() < limit) {
-                val child = readDebugInformationEntry(header, limit) ?: break
-                header.add(child)
-            }
-            compilationUnitHeaders.add(header)
-            position(headerOffset + header.next)
-            headerOffset = position()
+    /**
+     * Reads every unit. One that cannot be read is reported in [DwarfInfoScan.failures], and the scan goes on.
+     * [checkCancelled] is called before each unit and after every 1000 DIEs; what it throws leaves the scan.
+     */
+    fun CommonByteBuffer.scanUnits(checkCancelled: () -> Unit = {}): DwarfInfoScan {
+        val walk = DwarfUnitWalk(this@DwarfInfoSection, checkCancelled)
+        var entries = 0
+        val onEntry = {
+            if (++entries % ENTRIES_BETWEEN_CANCEL_CHECKS == 0) walk.checkCancelled()
         }
-        return compilationUnitHeaders
+        val units = with(walk) {
+            readUnits { headerRead ->
+                val header = readCompilationUnitHeader()
+                headerRead()
+                val limit = header.offset + header.next
+                while (position() < limit) {
+                    val child = readDebugInformationEntry(header, limit, onEntry) ?: break
+                    header.add(child)
+                }
+                header
+            }
+        }
+        return DwarfInfoScan(units, walk.failures)
     }
+
+    /** The units that can be read, see [scanUnits]. */
+    fun CommonByteBuffer.scanDwarfInfo(): List<CompilationUnitHeader<*>> = scanUnits().units
 
     fun CommonByteBuffer.readCompilationUnitHeader(): CompilationUnitHeader<*> {
         val offset = position()
@@ -123,17 +132,21 @@ class DwarfInfoSection(
     }
 
     fun CommonByteBuffer.readAttribute(header: DwarfUnit, attribute: DwarfAttribute): DieField {
-        val form = attribute.form
         val valueOffset = position()
-        val value = readForm(form, header)
-        return DieField(attribute, value, valueOffset, position() - valueOffset)
+        val read = readFormValue(attribute.form, header, attribute.value)
+        return DieField(attribute, read.value, valueOffset, position() - valueOffset, read.form)
     }
 
-    private fun CommonByteBuffer.readDebugInformationEntry(header: CompilationUnitHeader<*>,  limit: Int): DebugInformationEntry? {
+    private fun CommonByteBuffer.readDebugInformationEntry(
+        header: CompilationUnitHeader<*>,
+        limit: Int,
+        onEntry: () -> Unit,
+    ): DebugInformationEntry? {
         val offset = position()
         val number = getULEB128()
         if (number == 0L)
             return null
+        onEntry()
         val key = when (val off = header.debugAbbrevOffset) {
             is UInt -> off
             is ULong -> off.toUInt()
@@ -148,12 +161,26 @@ class DwarfInfoSection(
         val children = mutableListOf<DebugInformationEntry>()
         if(dieAbbrev.hasChildren) {
             while (position() < limit) {
-                readDebugInformationEntry(header, limit)?.let { children.add(it) } ?: break
+                readDebugInformationEntry(header, limit, onEntry)?.let { children.add(it) } ?: break
             }
         }
-        return DebugInformationEntry(offset, position() - offset, dieAbbrev.tag, attributes, children)
+        return DebugInformationEntry(offset, position() - offset, dieAbbrev.tag, attributes, children, dieAbbrev.tagCode)
     }
 }
+
+internal const val ENTRIES_BETWEEN_CANCEL_CHECKS = 1000
+
+/** The units of `.debug_info` that were read, and those that were not. */
+class DwarfInfoScan(val units: List<CompilationUnitHeader<*>>, val failures: List<DwarfUnitFailure>)
+
+/**
+ * A unit of `.debug_info` or a line table that could not be read.
+ *
+ * @property offset position of the unit header in the buffer
+ * @property headerSize size of the header if it was read, otherwise of the length field
+ * @property scanStopped true if the length is invalid, so nothing after this unit was read
+ */
+class DwarfUnitFailure(val offset: Int, val headerSize: Int, val cause: Throwable, val scanStopped: Boolean = false)
 
 fun CommonByteBuffer.readStringZ(): String {
     val start = position()
@@ -184,6 +211,8 @@ class DieField(
     val valueOffset: Int,
     /** Encoded size in bytes; `0` for forms that occupy none (`DW_FORM_flag_present`, `DW_FORM_implicit_const`). */
     val valueSize: Int,
+    /** The form the value was stored in; differs from the declared one only for `DW_FORM_indirect`. */
+    val form: Form = attribute.form,
 ) {
     val intValue: Int?
         get () = when (value) {
@@ -200,9 +229,18 @@ class DieField(
         }
 }
 
-open class DebugInformationEntry(offset: Int, size: Int, val tag: Tag, val attributes: List<DieField> = listOf(), open val children: List<DebugInformationEntry> = listOf()):DwarfEntry(offset, size)
+open class DebugInformationEntry(
+    offset: Int,
+    size: Int,
+    val tag: Tag,
+    val attributes: List<DieField> = listOf(),
+    open val children: List<DebugInformationEntry> = listOf(),
+    /** The tag as it is stored, also when [tag] is unknown. */
+    val tagCode: UShort = tag.value,
+):DwarfEntry(offset, size)
 
 sealed class CompilationUnitHeader<T>(offset: Int, size: Int, val next: Int, override val version: Int, val debugAbbrevOffset: T, override val addressSize: UByte) : DebugInformationEntry(offset, size, Tag.DW_TAG_compile_unit), DwarfUnit {
+    override val end: Int get() = offset + next
     private val children_ = mutableListOf<DebugInformationEntry>()
     override val children: List<DebugInformationEntry> = children_
 

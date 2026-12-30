@@ -8,6 +8,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import org.jetbrains.hexana.HexanaBundle
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
 import java.io.File
 import java.nio.file.FileSystemException
 
@@ -64,6 +65,40 @@ internal fun notifyStartFailed(project: Project, fileName: String, failure: Thro
     HexanaBundle.message("hexana.notification.run.failed.title", fileName),
     failureReason(failure),
 )
+
+/** Says which parts of the debug info Hexana could not read; [fileName] is null for an attached module without a file. */
+internal fun notifyIncompleteDebugInfo(
+    project: Project,
+    fileName: String?,
+    kind: DebugInfoNotice.Kind,
+    missing: Set<WasmDebugInfoPart>,
+) = notifyRun(
+    project,
+    NotificationType.WARNING,
+    if (fileName == null) HexanaBundle.message("hexana.notification.debugInfo.incomplete.attached.title")
+    else HexanaBundle.message("hexana.notification.debugInfo.incomplete.title", fileName),
+    when (kind) {
+        DebugInfoNotice.Kind.LLDB -> HexanaBundle.message("hexana.notification.debugInfo.incomplete.lldb.content")
+        DebugInfoNotice.Kind.CDP -> HexanaBundle.message(
+            "hexana.notification.debugInfo.incomplete.content",
+            missing.sorted().joinToString(transform = ::partName),
+            missing.sorted().mapNotNull(::partEffect).joinToString(" "),
+        )
+    },
+)
+
+private fun partName(part: WasmDebugInfoPart): String = when (part) {
+    WasmDebugInfoPart.SOURCE_POSITIONS -> HexanaBundle.message("hexana.notification.debugInfo.part.sourcePositions")
+    WasmDebugInfoPart.VARIABLES -> HexanaBundle.message("hexana.notification.debugInfo.part.variables")
+    WasmDebugInfoPart.INLINED_CALLS -> HexanaBundle.message("hexana.notification.debugInfo.part.inlinedCalls")
+}
+
+private fun partEffect(part: WasmDebugInfoPart): String? = when (part) {
+    WasmDebugInfoPart.SOURCE_POSITIONS -> HexanaBundle.message("hexana.notification.debugInfo.effect.sourcePositions")
+    WasmDebugInfoPart.VARIABLES -> HexanaBundle.message("hexana.notification.debugInfo.effect.variables")
+    // Never missing without the variables.
+    WasmDebugInfoPart.INLINED_CALLS -> null
+}
 
 private fun notifyRun(project: Project, type: NotificationType, title: String, content: String) {
     NotificationGroupManager.getInstance().getNotificationGroup("hexana")

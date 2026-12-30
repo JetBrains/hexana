@@ -1,0 +1,284 @@
+# sha256 45b3bd52ecbedcdcbe046f9f262b7e401960551cf7051ee7550d84830c2e3af2
+cpp-dwarf4-variadic.wasm:	file format WASM
+
+.debug_abbrev contents:
+Abbrev table for offset: 0x00000000
+[1] DW_TAG_compile_unit	DW_CHILDREN_yes
+	DW_AT_producer	DW_FORM_strp
+	DW_AT_language	DW_FORM_data2
+	DW_AT_name	DW_FORM_strp
+	DW_AT_stmt_list	DW_FORM_sec_offset
+	DW_AT_comp_dir	DW_FORM_strp
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_ranges	DW_FORM_sec_offset
+
+[2] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_external	DW_FORM_flag_present
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_location	DW_FORM_exprloc
+
+[3] DW_TAG_volatile_type	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+
+[4] DW_TAG_base_type	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_encoding	DW_FORM_data1
+	DW_AT_byte_size	DW_FORM_data1
+
+[5] DW_TAG_subprogram	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_frame_base	DW_FORM_exprloc
+	DW_AT_linkage_name	DW_FORM_strp
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_external	DW_FORM_flag_present
+
+[6] DW_TAG_formal_parameter	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[7] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[8] DW_TAG_subprogram	DW_CHILDREN_no
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_frame_base	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_external	DW_FORM_flag_present
+
+[9] DW_TAG_GNU_template_parameter_pack	DW_CHILDREN_yes
+	DW_AT_name	DW_FORM_strp
+
+[10] DW_TAG_template_type_parameter	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+
+
+.debug_info contents:
+0x00000000: Compile Unit: length = 0x00000108, format = DWARF32, version = 0x0004, abbr_offset = 0x0000, addr_size = 0x04 (next unit at 0x0000010c)
+
+0x0000000b: DW_TAG_compile_unit
+              DW_AT_producer	("clang version 20.1.8-wasi-sdk (https://github.com/llvm/llvm-project 87f0227cb60147a26a1eeb4fb06e3b505e9c7261)")
+              DW_AT_language	(DW_LANG_C_plus_plus_14)
+              DW_AT_name	("wasm_variadic.cpp")
+              DW_AT_stmt_list	(0x00000000)
+              DW_AT_comp_dir	(".")
+              DW_AT_low_pc	(0x00000000)
+              DW_AT_ranges	(0x00000000
+                 [0x00000002, 0x0000004d)
+                 [0x0000004e, 0x00000097)
+                 [0x00000099, 0x0000012e))
+
+0x00000026:   DW_TAG_variable
+                DW_AT_name	("total")
+                DW_AT_type	(0x00000037 "volatile int")
+                DW_AT_external	(true)
+                DW_AT_decl_file	("./wasm_variadic.cpp")
+                DW_AT_decl_line	(2)
+                DW_AT_location	(DW_OP_addr 0x400)
+
+0x00000037:   DW_TAG_volatile_type
+                DW_AT_type	(0x0000003c "int")
+
+0x0000003c:   DW_TAG_base_type
+                DW_AT_name	("int")
+                DW_AT_encoding	(DW_ATE_signed)
+                DW_AT_byte_size	(0x04)
+
+0x00000043:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x00000002)
+                DW_AT_high_pc	(0x0000004d)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x4, DW_OP_stack_value)
+                DW_AT_linkage_name	("_Z13plain_productii")
+                DW_AT_name	("plain_product")
+                DW_AT_decl_file	("./wasm_variadic.cpp")
+                DW_AT_decl_line	(11)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+
+0x0000005f:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("left")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(11)
+                  DW_AT_type	(0x0000003c "int")
+
+0x0000006d:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("right")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(11)
+                  DW_AT_type	(0x0000003c "int")
+
+0x0000007b:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +4)
+                  DW_AT_name	("product")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(12)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000089:     NULL
+
+0x0000008a:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x0000004e)
+                DW_AT_high_pc	(0x00000097)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x3 0x0, DW_OP_stack_value)
+                DW_AT_name	("_start")
+                DW_AT_decl_file	("./wasm_variadic.cpp")
+                DW_AT_decl_line	(16)
+                DW_AT_external	(true)
+
+0x000000a1:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x00000099)
+                DW_AT_high_pc	(0x0000012e)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x5, DW_OP_stack_value)
+                DW_AT_linkage_name	("_Z7sum_allIJiiiEEiDpT_")
+                DW_AT_name	("sum_all<int, int, int>")
+                DW_AT_decl_file	("./wasm_variadic.cpp")
+                DW_AT_decl_line	(5)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+
+0x000000bd:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("values")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(5)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000cb:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("values")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(5)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000d9:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +4)
+                  DW_AT_name	("values")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(5)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000e7:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +0)
+                  DW_AT_name	("sum")
+                  DW_AT_decl_file	("./wasm_variadic.cpp")
+                  DW_AT_decl_line	(6)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000f5:     DW_TAG_GNU_template_parameter_pack
+                  DW_AT_name	("Values")
+
+0x000000fa:       DW_TAG_template_type_parameter
+                    DW_AT_type	(0x0000003c "int")
+
+0x000000ff:       DW_TAG_template_type_parameter
+                    DW_AT_type	(0x0000003c "int")
+
+0x00000104:       DW_TAG_template_type_parameter
+                    DW_AT_type	(0x0000003c "int")
+
+0x00000109:       NULL
+
+0x0000010a:     NULL
+
+0x0000010b:   NULL
+
+.debug_line contents:
+debug_line[0x00000000]
+Line table prologue:
+    total_length: 0x000000a9
+          format: DWARF32
+         version: 4
+ prologue_length: 0x00000029
+ min_inst_length: 1
+max_ops_per_inst: 1
+ default_is_stmt: 1
+       line_base: -5
+      line_range: 14
+     opcode_base: 13
+standard_opcode_lengths[DW_LNS_copy] = 0
+standard_opcode_lengths[DW_LNS_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_advance_line] = 1
+standard_opcode_lengths[DW_LNS_set_file] = 1
+standard_opcode_lengths[DW_LNS_set_column] = 1
+standard_opcode_lengths[DW_LNS_negate_stmt] = 0
+standard_opcode_lengths[DW_LNS_set_basic_block] = 0
+standard_opcode_lengths[DW_LNS_const_add_pc] = 0
+standard_opcode_lengths[DW_LNS_fixed_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_set_prologue_end] = 0
+standard_opcode_lengths[DW_LNS_set_epilogue_begin] = 0
+standard_opcode_lengths[DW_LNS_set_isa] = 1
+file_names[  1]:
+           name: "wasm_variadic.cpp"
+      dir_index: 0
+       mod_time: 0x00000000
+         length: 0x00000000
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000000000002     11      0      1   0             0       0  is_stmt
+0x0000000000000026     12     17      1   0             0       0  is_stmt prologue_end
+0x000000000000002d     12     24      1   0             0       0
+0x0000000000000034     12     22      1   0             0       0
+0x000000000000003b     12      7      1   0             0       0
+0x0000000000000042     13     10      1   0             0       0  is_stmt
+0x0000000000000049     13      3      1   0             0       0
+0x000000000000004d     13      3      1   0             0       0  end_sequence
+0x0000000000000051     17     11      1   0             0       0  is_stmt prologue_end
+0x000000000000006b     17     30      1   0             0       0
+0x000000000000007f     17     28      1   0             0       0
+0x0000000000000086     17      9      1   0             0       0
+0x0000000000000095     18      1      1   0             0       0  is_stmt
+0x0000000000000097     18      1      1   0             0       0  is_stmt end_sequence
+0x0000000000000099      5      0      1   0             0       0  is_stmt
+0x00000000000000c4      6      7      1   0             0       0  is_stmt prologue_end
+0x00000000000000cf      7     12      1   0             0       0  is_stmt
+0x00000000000000d6      7      9      1   0             0       0
+0x00000000000000eb      7     12      1   0             0       0
+0x00000000000000f2      7      9      1   0             0       0
+0x0000000000000107      7     12      1   0             0       0
+0x000000000000010e      7      9      1   0             0       0
+0x0000000000000123      8     10      1   0             0       0  is_stmt
+0x000000000000012a      8      3      1   0             0       0
+0x000000000000012e      8      3      1   0             0       0  end_sequence
+
+
+.debug_str contents:
+0x00000000: "_start"
+0x00000007: "int"
+0x0000000b: "right"
+0x00000011: "left"
+0x00000016: "plain_product"
+0x00000024: "values"
+0x0000002b: "Values"
+0x00000032: "wasm_variadic.cpp"
+0x00000044: "sum"
+0x00000048: "total"
+0x0000004e: "_Z13plain_productii"
+0x00000062: "_Z7sum_allIJiiiEEiDpT_"
+0x00000079: "sum_all<int, int, int>"
+0x00000090: "."
+0x00000092: "clang version 20.1.8-wasi-sdk (https://github.com/llvm/llvm-project 87f0227cb60147a26a1eeb4fb06e3b505e9c7261)"
+
+.debug_ranges contents:
+00000000 00000002 0000004d
+00000000 0000004e 00000097
+00000000 00000099 0000012e
+00000000 <End of list>

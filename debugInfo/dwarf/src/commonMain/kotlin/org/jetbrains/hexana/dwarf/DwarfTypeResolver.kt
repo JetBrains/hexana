@@ -1,7 +1,6 @@
 package org.jetbrains.hexana.dwarf
 
 import org.jetbrains.hexana.io.CommonByteBuffer
-import org.jetbrains.hexana.io.crossSectionOperation
 
 /**
  * Resolved DWARF type information for a variable or field.
@@ -110,12 +109,14 @@ sealed class DwarfTypeInfo {
  * @param accessor the DWARF section accessor for string resolution
  * @param infoContentOffset the `contentOffset` of the `.debug_info` section,
  *        used to convert section-relative `ref4` values to absolute buffer offsets
+ * @param units the units that contain [allDies]. Without them, names in the `strx` forms of DWARF 5 are not resolved
  */
 class DwarfTypeResolver(
     private val allDies: Map<Int, DebugInformationEntry>,
     private val accessor: DwarfAccessor,
     private val infoContentOffset: Int,
     cuOffsets: List<Int> = emptyList(),
+    private val units: DwarfUnits? = null,
 ) {
     private val memo = mutableMapOf<Int, DwarfTypeInfo?>()
 
@@ -167,13 +168,17 @@ class DwarfTypeResolver(
      * a [DwarfTypeInfo], honoring the reference form's base: `DW_FORM_ref_addr`
      * values are `.debug_info`-section-relative, all other ref forms
      * (`DW_FORM_ref1/2/4/8/ref_udata`) are relative to the referring DIE's CU
-     * header.
+     * header. A reference out of `.debug_info` gives `null`.
      */
     private fun CommonByteBuffer.resolveTypeRef(referringDie: DebugInformationEntry): DwarfTypeInfo? {
-        val field = referringDie.attributes.find { it.attribute.name == Attribute.DW_AT_type } ?: return null
+        val field = referringDie.findField(Attribute.DW_AT_type) ?: return null
+        units?.contextAt(referringDie.offset)?.let { context ->
+            return context.reference(field)?.let { resolveTypeAtOffset(it) }
+        }
         val value = field.intValue ?: return null
-        val base = when (field.attribute.form) {
-            is Form.DW_FORM_ref_addr -> infoContentOffset
+        val base = when (field.form) {
+            Form.DW_FORM_ref_addr -> infoContentOffset
+            Form.DW_FORM_ref_sig8, Form.DW_FORM_ref_sup4, Form.DW_FORM_ref_sup8 -> return null
             else -> cuOffsetFor(referringDie.offset)
         }
         return resolveTypeAtOffset(base + value)
@@ -187,7 +192,7 @@ class DwarfTypeResolver(
             Tag.DW_TAG_volatile_type -> resolveTypeRef(die)
 
             Tag.DW_TAG_base_type -> {
-                val name = resolveStringAttr(die, Attribute.DW_AT_name) ?: "?"
+                val name = readString(die, Attribute.DW_AT_name) ?: "?"
                 val byteSize = die.attributes.find { it.attribute.name == Attribute.DW_AT_byte_size }?.intValue ?: 0
                 val encoding = die.attributes.find { it.attribute.name == Attribute.DW_AT_encoding }?.intValue ?: 0
                 DwarfTypeInfo.Base(name, byteSize, encoding)
@@ -197,12 +202,12 @@ class DwarfTypeResolver(
 
             Tag.DW_TAG_structure_type,
             Tag.DW_TAG_class_type -> {
-                val name = resolveStringAttr(die, Attribute.DW_AT_name)
+                val name = readString(die, Attribute.DW_AT_name)
                 val byteSize = die.attributes.find { it.attribute.name == Attribute.DW_AT_byte_size }?.intValue
                 val members = die.children
                     .filter { it.tag == Tag.DW_TAG_member }
                     .map { member ->
-                        val memberName = resolveStringAttr(member, Attribute.DW_AT_name)
+                        val memberName = readString(member, Attribute.DW_AT_name)
                         val memberOffset = member.attributes
                             .find { it.attribute.name == Attribute.DW_AT_data_member_location }?.intValue ?: 0
                         val memberType = resolveTypeRef(member)
@@ -222,12 +227,12 @@ class DwarfTypeResolver(
 
             Tag.DW_TAG_enumeration_type -> {
                 // Name may come from a typedef parent; here we read directly.
-                val name = resolveStringAttr(die, Attribute.DW_AT_name)
+                val name = readString(die, Attribute.DW_AT_name)
                 val byteSize = die.attributes.find { it.attribute.name == Attribute.DW_AT_byte_size }?.intValue
                 val enumerators = die.children
                     .filter { it.tag == Tag.DW_TAG_enumerator }
                     .mapNotNull { enumerator ->
-                        val eName = resolveStringAttr(enumerator, Attribute.DW_AT_name) ?: return@mapNotNull null
+                        val eName = readString(enumerator, Attribute.DW_AT_name) ?: return@mapNotNull null
                         val constVal = enumerator.attributes
                             .find { it.attribute.name == Attribute.DW_AT_const_value }
                         val eValue = constVal?.let { field ->
@@ -252,22 +257,13 @@ class DwarfTypeResolver(
         }
     }
 
-    private fun CommonByteBuffer.resolveStringAttr(
+    private fun CommonByteBuffer.readString(
         die: DebugInformationEntry,
         attr: Attribute,
     ): String? {
-        val field = die.attributes.find { it.attribute.name == attr } ?: return null
-        return when (field.value) {
-            is String -> field.value
-            else -> {
-                val strSection = accessor.debugStrSection() ?: return null
-                val strOffset = field.intValue ?: return null
-                crossSectionOperation {
-                    position(strSection.contentOffset + strOffset)
-                    readStringZ()
-                }
-            }
-        }
+        val field = die.findField(attr) ?: return null
+        val context = units?.contextAt(die.offset) ?: return dwarfString(field.form, field.value, accessor)
+        return with(context) { string(field) }
     }
 }
 

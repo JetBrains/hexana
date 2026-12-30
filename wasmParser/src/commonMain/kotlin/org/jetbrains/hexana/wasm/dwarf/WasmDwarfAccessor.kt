@@ -8,6 +8,7 @@ import org.jetbrains.hexana.dwarf.DwarfLineSection
 import org.jetbrains.hexana.dwarf.DwarfLineStrSection
 import org.jetbrains.hexana.dwarf.DwarfLocSection
 import org.jetbrains.hexana.dwarf.DwarfSection
+import org.jetbrains.hexana.dwarf.DwarfStrOffsetsSection
 import org.jetbrains.hexana.dwarf.DwarfStrSection
 import org.jetbrains.hexana.io.CommonByteBuffer
 import org.jetbrains.hexana.wasm.BaseModule
@@ -28,6 +29,7 @@ class WasmDwarfAccessor(val module: BaseModule): DwarfAccessor {
             ".debug_line_str" -> DwarfLineStrSection(customSection.contentOffset, customSection.contentSize, this@WasmDwarfAccessor)
             ".debug_addr" -> DwarfAddressSection(customSection.contentOffset, customSection.contentSize, this@WasmDwarfAccessor)
             ".debug_loc" -> DwarfLocSection(customSection.contentOffset, customSection.contentSize, this@WasmDwarfAccessor)
+            ".debug_str_offsets" -> DwarfStrOffsetsSection(customSection.contentOffset, customSection.contentSize, this@WasmDwarfAccessor)
             else -> null
         }
 

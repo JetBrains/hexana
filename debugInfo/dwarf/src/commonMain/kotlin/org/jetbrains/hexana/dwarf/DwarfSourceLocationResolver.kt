@@ -3,35 +3,38 @@ package org.jetbrains.hexana.dwarf
 import org.jetbrains.hexana.io.CommonByteBuffer
 
 
-data class LineRow(val offset: ULong, val line: Int, val column: Int, val file: Int, val endSequence: Boolean = false)
+/** A row of a line table. [sequenceStart] is the offset of the first row of its sequence, the run of rows up to an end. */
+data class LineRow(
+    val offset: ULong,
+    val line: Int,
+    val column: Int,
+    val file: Int,
+    val endSequence: Boolean = false,
+    val sequenceStart: ULong = offset,
+)
 
 class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
 
     private class LineProgramExecutionState(
-        val header: DwarfLineUnitHeader<*>,
         var address: ULong = 0UL,
         var line: Int = 1,
         var column: Int = 0,
-        var file: Int = 0) {
+        var file: Int = 1) {
+
+        private var sequenceStart: ULong? = null
 
         fun reset() {
+            sequenceStart = null
             address = 0UL
             line = 1
             column = 0
-
-            when(header) {
-                is DwarfLineUnitHeader.Dwarf32LineUnitHeader.V4,
-                is DwarfLineUnitHeader.Dwarf64LineUnitHeader.V4 -> {
-                    file = 1
-                }
-                is DwarfLineUnitHeader.Dwarf32LineUnitHeader.V5,
-                is DwarfLineUnitHeader.Dwarf64LineUnitHeader.V5 -> {
-                    file = 0
-                }
-            }
+            file = 1 // also in DWARF 5, where the files are counted from 0 (section 6.2.2)
         }
 
-        fun toLineRow(endSequence: Boolean = false) = LineRow(address, line, column, file, endSequence)
+        fun toLineRow(endSequence: Boolean = false): LineRow {
+            val start = sequenceStart ?: address.also { sequenceStart = it }
+            return LineRow(address, line, column, file, endSequence, start)
+        }
     }
 
     @OptIn(ExperimentalUnsignedTypes::class)
@@ -39,8 +42,7 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
         header: DwarfLineUnitHeader<*>,
         program: List<LineProgramOpcode>
     ): List<LineRow> {
-        val state = LineProgramExecutionState(header)
-        state.reset()
+        val state = LineProgramExecutionState()
 
         val opcodeBase = header.standardOpcodeLengths.size + 1
         val minInstLength = header.maximumInstructionsLength.toInt()
@@ -90,7 +92,13 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
     }
 
     data class SourceLocation(val file: String, val line: Int, val column: Int)
-    data class AddressSourceLocation(val offset: ULong, val sourceLocation: SourceLocation)
+
+    /** Source location of the code at [offset]. [sequenceStart] is that of the [LineRow] it comes from. */
+    data class AddressSourceLocation(
+        val offset: ULong,
+        val sourceLocation: SourceLocation,
+        val sequenceStart: ULong = offset,
+    )
 
     fun CommonByteBuffer.resolveState(header: DwarfLineUnitHeader<*>, state: LineRow, compDir: String? = null): SourceLocation? {
         return when(header) {
@@ -133,24 +141,10 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
             scanLineTable()
         }.associateBy { it.contentOffset - debugLineSection.contentOffset }
 
-        return buildList {
-            for (info in infos) {
-                val addressSize = info.addressSize.toInt()
-                val cu = info.children.firstOrNull() ?: continue
-                val addressRange = readCompilationUnitAddressRange(cu, addressSize) ?: continue
-                val debugLineOffset = cu.attributes.find { it.attribute.name == Attribute.DW_AT_stmt_list }?.intValue ?: continue
-                val lineUnitHeader = lineUnits[debugLineOffset] ?: continue
-                val program = with(lineUnitHeader) {
-                    lineProgram()
-                }
-                val compDir = resolveStringAttribute(cu, Attribute.DW_AT_comp_dir)
-                for (entry in executeProgram(lineUnitHeader, program)) {
-                    if (entry.endSequence) continue
-                    if (!addressRange.contains(entry.offset)) continue
-                    val sourceLocation = resolveState(lineUnitHeader, entry, compDir) ?: continue
-                    add(AddressSourceLocation(entry.offset, sourceLocation))
-                }
-            }
+        return infos.flatMap { info ->
+            val context = DwarfUnitContext(info, dwarfAccessor)
+            val lineUnitHeader = lineTableOffset(context)?.let { lineUnits[it] }
+            lineUnitHeader?.let { unitLocations(context, it) }.orEmpty()
         }.sortedBy { it.offset }
     }
 
@@ -159,23 +153,37 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
         val lineUnits = with(debugLineSection) {
             scanLineTable()
         }
-
-        return buildList {
-            for (lineUnitHeader in lineUnits) {
-                val program = with(lineUnitHeader) {
-                    lineProgram()
-                }
-                for (entry in executeProgram(lineUnitHeader, program)) {
-                    if (entry.endSequence) continue
-                    if (entry.line <= 0) continue
-                    val sourceLocation = runCatching {
-                        resolveState(lineUnitHeader, entry)
-                    }.getOrNull() ?: continue
-                    add(AddressSourceLocation(entry.offset, sourceLocation))
-                }
-            }
-        }.sortedBy { it.offset }
+        return lineUnits.flatMap { tableLocations(it).orEmpty() }.sortedBy { it.offset }
     }
+
+    /** Position of the line table of the unit of [context] in `.debug_line`, or null if it has none. */
+    fun lineTableOffset(context: DwarfUnitContext): Int? =
+        context.unit.children.firstOrNull()?.findField(Attribute.DW_AT_stmt_list)?.intValue
+
+    /** The rows of [lineUnitHeader] inside the address range of the unit of [context], with paths that begin at its `DW_AT_comp_dir`. */
+    fun CommonByteBuffer.unitLocations(
+        context: DwarfUnitContext,
+        lineUnitHeader: DwarfLineUnitHeader<*>,
+    ): List<AddressSourceLocation> {
+        val cu = context.unit.children.firstOrNull() ?: return emptyList()
+        val range = with(context) { pcRange(cu) } ?: return emptyList()
+        val compDir = with(context) { string(cu, Attribute.DW_AT_comp_dir) }
+        return rows(lineUnitHeader).filter { !it.endSequence && range.contains(it.offset) }.mapNotNull { row ->
+            resolveState(lineUnitHeader, row, compDir)?.let { AddressSourceLocation(row.offset, it, row.sequenceStart) }
+        }
+    }
+
+    /** All rows of [lineUnitHeader], or null if it has rows but the file name of none of them can be read. */
+    fun CommonByteBuffer.tableLocations(lineUnitHeader: DwarfLineUnitHeader<*>): List<AddressSourceLocation>? {
+        val rows = rows(lineUnitHeader).filter { !it.endSequence && it.line > 0 }
+        val locations = rows.mapNotNull { row ->
+            readDwarfOrNull { resolveState(lineUnitHeader, row) }?.let { AddressSourceLocation(row.offset, it, row.sequenceStart) }
+        }
+        return locations.takeIf { it.isNotEmpty() || rows.isEmpty() }
+    }
+
+    private fun CommonByteBuffer.rows(lineUnitHeader: DwarfLineUnitHeader<*>): List<LineRow> =
+        executeProgram(lineUnitHeader, with(lineUnitHeader) { lineProgram() })
 
     fun CommonByteBuffer.resolveLocation(offset: Int): SourceLocation? = resolveLocation(offset.toUInt().toULong())
 
@@ -184,81 +192,24 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
         val infos = with(debugInfoSection){
             scanDwarfInfo()
         }
-        val targetDie = infos.find {
-            val addressSize = it.addressSize.toInt()
-            val cu = it.children.firstOrNull() ?: return@find false
-            val addressRange = readCompilationUnitAddressRange(cu, addressSize) ?: return@find false
-            addressRange.contains(offset)
+        val context = infos.map { DwarfUnitContext(it, dwarfAccessor) }.find { context ->
+            val cu = context.unit.children.firstOrNull() ?: return@find false
+            with(context) { pcRange(cu) }?.contains(offset) == true
         } ?: return null
 
-        val targetCu = targetDie.children[0]
-        val debugLineOffset = targetCu.attributes.find { it.attribute.name == Attribute.DW_AT_stmt_list }?.intValue ?: return null
-
+        val debugLineOffset = lineTableOffset(context) ?: return null
         val debugLineSection = dwarfAccessor.debugLineSection() ?: return null
         val lineUnits = with(debugLineSection) {
             scanLineTable()
         }
         val lineUnitHeader = lineUnits.find { it.contentOffset - debugLineSection.contentOffset == debugLineOffset } ?: return null
-        val program = with(lineUnitHeader) {
-           lineProgram()
-        }
-        val result = executeProgram(lineUnitHeader, program)
-        val entry = result.findLast { !it.endSequence && it.offset <= offset } ?: return null
-        val compDir = resolveStringAttribute(targetCu, Attribute.DW_AT_comp_dir)
+        val entry = rows(lineUnitHeader).findLast { !it.endSequence && it.offset <= offset } ?: return null
+        val compDir = with(context) { string(context.unit.children.first(), Attribute.DW_AT_comp_dir) }
         return resolveState(lineUnitHeader, entry, compDir)
     }
-
-    private fun CommonByteBuffer.readCompilationUnitAddressRange(
-        cu: DebugInformationEntry,
-        addressSize: Int,
-    ): AddressRange? {
-        val addrBase = cu.attributes.find { it.attribute.name == Attribute.DW_AT_addr_base }?.intValue ?: 0
-        val lowAddress = cu.attributes.find { it.attribute.name == Attribute.DW_AT_low_pc } ?: return null
-        val low = readAddress(lowAddress, addressSize, addrBase) ?: return null
-        val hiAddress = cu.attributes.find { it.attribute.name == Attribute.DW_AT_high_pc } ?: return null
-        val hi = when (hiAddress.attribute.form) {
-            is Form.DW_FORM_addr, is Form.DW_FORM_addrx,
-            is Form.DW_FORM_addrx1, is Form.DW_FORM_addrx2,
-            is Form.DW_FORM_addrx4, is Form.DW_FORM_addrx8 ->
-                readAddress(hiAddress, addressSize, addrBase) ?: return null
-            else -> low + (hiAddress.unsignedValue ?: return null)
-        }
-        return AddressRange(low, hi)
-    }
-
-    private fun CommonByteBuffer.resolveStringAttribute(die: DebugInformationEntry, attr: Attribute): String? {
-        val field = die.attributes.find { it.attribute.name == attr } ?: return null
-        return dwarfString(field.attribute.form, field.value, dwarfAccessor)
-    }
-
-    private fun CommonByteBuffer.readAddress(df: DieField, addressSize: Int, addrBase: Int = 0): ULong? {
-        return when (df.attribute.form)  {
-            is Form.DW_FORM_addrx -> {
-                val debugAddrSection = dwarfAccessor.debugAddrSection() ?: return null
-                val index = df.intValue ?: return null
-                with(debugAddrSection) {
-                    addrx(addrBase + index * addressSize, addressSize)
-                }
-            }
-            is Form.DW_FORM_addrx1, is Form.DW_FORM_addrx2,
-            is Form.DW_FORM_addrx4, is Form.DW_FORM_addrx8 -> {
-                val debugAddrSection = dwarfAccessor.debugAddrSection() ?: return null
-                val index = df.intValue ?: return null
-                with(debugAddrSection) {
-                    addrx(addrBase + index * addressSize, addressSize)
-                }
-            }
-            else -> df.unsignedValue
-        }
-    }
 }
 
-private data class AddressRange(val start: ULong, val endExclusive: ULong) {
-    fun contains(offset: ULong): Boolean = offset >= start && offset < endExclusive
-}
-
-private val DieField.unsignedValue: ULong?
-    get() = dwarfUnsignedValue(value)
+private fun DwarfPcRange.contains(offset: ULong): Boolean = offset >= low && offset < high
 
 internal fun dwarfSourcePath(directory: String, file: String): String {
     val normalizedFile = file.replace('\\', '/')

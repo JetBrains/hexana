@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
+import type { ChildProcess } from "child_process";
 import type * as ExtensionLib from "./extension-lib";
 import { CdpDebugAdapter } from "./CdpDebugAdapter";
 import { LLDB_INSTALL_HINT } from "./macOsLldbPaths";
@@ -122,6 +123,33 @@ export function getDebugOutputChannel(): vscode.OutputChannel {
 }
 
 /**
+ * Tells the user what is missing in the debug info of a module, and writes the cause to the output channel.
+ * Does nothing when nothing is missing. The caller makes sure that a session does this once.
+ */
+export function warnAboutDebugInfo(load: ExtensionLib.SourceLocationLoad): void {
+    if (!load.message) return;
+    const channel = getDebugOutputChannel();
+    channel.appendLine(`[Hexana] ${load.logLine}`);
+    const showOutput = "Show Output";
+    void vscode.window.showWarningMessage(load.message, showOutput).then((choice) => {
+        if (choice === showOutput) channel.show();
+    });
+}
+
+/** An inline lldb-dap session that owns `runtime`. If the session cannot be started, the runtime is ended. */
+function startLldbDapProxy(lldbDapPath: string, args: string[], runtime: ChildProcess): vscode.DebugAdapterDescriptor {
+    try {
+        const proxy = new LldbDapProxy(lldbDapPath, args, false);
+        proxy.setIwasmProcess(runtime);
+        proxy.start();
+        return new vscode.DebugAdapterInlineImplementation(proxy);
+    } catch (e) {
+        runtime.kill();
+        throw e;
+    }
+}
+
+/**
  * A VS Code `DebugAdapterDescriptorFactory` that selects the
  * appropriate debug adapter based on the chosen runtime.
  *
@@ -209,12 +237,7 @@ class WasmDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
                     return waitForWasmtimeGdbReady(
                         gdb.wasmtimeProcess,
                         WAMR_DEBUG_SERVER_READY_TIMEOUT_MS,
-                    ).then(() => {
-                        const proxy = new LldbDapProxy(lldbDapPath, args, false);
-                        proxy.setIwasmProcess(gdb.wasmtimeProcess);
-                        proxy.start();
-                        return new vscode.DebugAdapterInlineImplementation(proxy);
-                    }, (err) => {
+                    ).then(() => startLldbDapProxy(lldbDapPath, args, gdb.wasmtimeProcess), (err) => {
                         gdb.wasmtimeProcess.kill();
                         const errMsg = err instanceof Error ? err.message : String(err);
                         vscode.window.showErrorMessage(
@@ -272,12 +295,7 @@ class WasmDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
             return waitForIwasmReady(
                 wamrResult.iwasmProcess,
                 WAMR_DEBUG_SERVER_READY_TIMEOUT_MS,
-            ).then(() => {
-                const proxy = new LldbDapProxy(lldbDapPath, args, false);
-                proxy.setIwasmProcess(wamrResult.iwasmProcess);
-                proxy.start();
-                return new vscode.DebugAdapterInlineImplementation(proxy);
-            }, (err) => {
+            ).then(() => startLldbDapProxy(lldbDapPath, args, wamrResult.iwasmProcess), (err) => {
                 wamrResult.iwasmProcess.kill();
                 const errMsg = err instanceof Error ? err.message : String(err);
                 vscode.window.showErrorMessage(

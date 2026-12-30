@@ -74,8 +74,24 @@ sealed class DwarfExprOp {
     /** `DW_OP_const1u` through `DW_OP_const8s` — push a fixed-size constant. */
     data class ConstFixed(val value: Long, val byteSize: Int, val signed: Boolean) : DwarfExprOp()
 
+    /** `DW_OP_addrx` or `DW_OP_constx` whose index has no entry in `.debug_addr`. */
+    data class UnresolvedIndex(val opcode: UByte, val index: Long) : DwarfExprOp()
+
     /** Any DWARF operation we recognize but don't model with a dedicated subclass. */
-    data class Other(val opcode: UByte) : DwarfExprOp()
+    data class Other(val opcode: UByte) : DwarfExprOp() {
+        /** Bytes of operands behind the opcode, or null when that is not known. */
+        internal val operandSize: Int?
+            get() = when (opcode) {
+                Op.DW_OP_pick.value -> 1
+                Op.DW_OP_skip.value, Op.DW_OP_bra.value -> 2
+                Op.DW_OP_dup.value, Op.DW_OP_drop.value, Op.DW_OP_over.value, Op.DW_OP_swap.value, Op.DW_OP_rot.value,
+                in Op.DW_OP_abs.value..Op.DW_OP_plus.value,
+                in Op.DW_OP_shl.value..Op.DW_OP_xor.value,
+                in Op.DW_OP_eq.value..Op.DW_OP_ne.value,
+                Op.DW_OP_nop.value, Op.DW_OP_push_object_address.value, Op.DW_OP_form_tls_address.value -> 0
+                else -> null
+            }
+    }
 }
 
 /**
@@ -101,6 +117,12 @@ data class DwarfLocationDescription(val operations: List<DwarfExprOp>) {
 
     /** True when the expression ends with `DW_OP_stack_value`. */
     val isStackValue: Boolean get() = operations.lastOrNull() is DwarfExprOp.StackValue
+
+    /** True when decoding stopped at an operation whose length is not known, so operations may be missing. */
+    val isCut: Boolean get() = operations.lastOrNull().let { it is DwarfExprOp.Other && it.operandSize == null }
+
+    /** True when the operations do not tell where the value is, because the expression could not be read completely. */
+    val isUnread: Boolean get() = isCut || operations.any { it is DwarfExprOp.UnresolvedIndex }
 
     /** Returns a human-readable summary of this location description. */
     fun describe(): String {
@@ -128,6 +150,7 @@ data class DwarfLocationDescription(val operations: List<DwarfExprOp>) {
                 is DwarfExprOp.CallFrameCfa -> "DW_OP_call_frame_cfa"
                 is DwarfExprOp.ImplicitValue -> "DW_OP_implicit_value(${op.bytes.size})"
                 is DwarfExprOp.ConstFixed -> "const(${op.value})"
+                is DwarfExprOp.UnresolvedIndex -> "op(0x${op.opcode.toString(16)}, unresolved index ${op.index})"
                 is DwarfExprOp.Other -> "op(0x${op.opcode.toString(16)})"
             }
         }
@@ -145,23 +168,31 @@ data class DwarfLocationDescription(val operations: List<DwarfExprOp>) {
 object DwarfExpressionParser {
 
     /**
-     * Parses the given [exprBytes] as a DWARF location expression.
+     * Parses the given [exprBytes] as a DWARF location expression. It ends at the first operation of unknown length, see
+     * [DwarfLocationDescription.isCut].
      *
      * @param exprBytes raw bytes of a `DW_FORM_exprloc` or `DW_FORM_block*` attribute value
      * @param addressSize the target address size in bytes (typically 4 for wasm32)
+     * @param addressAt looks up an index in `.debug_addr`; null if there is no such entry
      * @return a [DwarfLocationDescription] with decoded operations
      */
-    fun parse(exprBytes: ByteArray, addressSize: Int = 4): DwarfLocationDescription {
+    fun parse(
+        exprBytes: ByteArray,
+        addressSize: Int = 4,
+        addressAt: (ULong) -> ULong? = { null },
+    ): DwarfLocationDescription {
         if (exprBytes.isEmpty()) return DwarfLocationDescription(emptyList())
         val buffer = exprBytes.toCommonByteBuffer()
         val ops = mutableListOf<DwarfExprOp>()
         while (buffer.position() < exprBytes.size) {
-            ops.add(readOperation(buffer, addressSize))
+            val op = readOperation(buffer, addressSize, addressAt)
+            ops.add(op)
+            if (op is DwarfExprOp.Other) buffer.readBytes((op.operandSize ?: break).toLong())
         }
         return DwarfLocationDescription(ops)
     }
 
-    private fun readOperation(buffer: CommonByteBuffer, addressSize: Int): DwarfExprOp {
+    private fun readOperation(buffer: CommonByteBuffer, addressSize: Int, addressAt: (ULong) -> ULong?): DwarfExprOp {
         val opByte = buffer.get().toUByte()
         return when {
             // DW_OP_litN: 0x30..0x4f → push literal N (0..31)
@@ -232,12 +263,17 @@ object DwarfExpressionParser {
                 Op.DW_OP_stack_value.value -> DwarfExprOp.StackValue
                 Op.DW_OP_call_frame_cfa.value -> DwarfExprOp.CallFrameCfa
 
-                Op.DW_OP_implicit_value.value -> {
-                    val length = buffer.getULEB128().toInt()
-                    val bytes = ByteArray(length)
-                    buffer.get(bytes, 0, length)
-                    DwarfExprOp.ImplicitValue(bytes)
+                Op.DW_OP_addrx.value, Op.DW_OP_constx.value -> {
+                    val index = buffer.getULEB128()
+                    val value = addressAt(index.toULong())?.toLong()
+                    when {
+                        value == null -> DwarfExprOp.UnresolvedIndex(opByte, index)
+                        opByte == Op.DW_OP_addrx.value -> DwarfExprOp.Address(value)
+                        else -> DwarfExprOp.ConstUnsigned(value)
+                    }
                 }
+
+                Op.DW_OP_implicit_value.value -> DwarfExprOp.ImplicitValue(buffer.readBytes(buffer.getULEB128()))
 
                 // Wasm-specific extension: DW_OP_WASM_location
                 Op.DW_OP_WASM_location.value -> {

@@ -46,6 +46,13 @@
 - **Offsets in WAT (virtualized).** Instructions without operands at the start of a function, such as `nop`, had a wrong offset, which could also shift the rows after them. Breakpoints saved at such a wrong offset match no row: remove them in the Breakpoints dialog and set them again.
 - **The chosen wasi-sdk is used for Wasm debugging.** Choosing a wasi-sdk in **Settings | Build, Execution, Deployment | WebAssembly** had no effect until **Use as LLDB path** was clicked. Now its LLDB is used whenever no LLDB path is set, also for a wasi-sdk that was downloaded earlier and is already active. A set LLDB path still wins. The page names the LLDB that will be used, can clear the path, and offers "Do not use a wasi-sdk". The button is gone.
 - **An LLDB that does not start.** Starting a Wasm debug session, or attaching to wasmtime or WAMR, now checks LLDB first and names its path, the exit code and what to do, instead of blaming the runtime. A downloaded wasi-sdk whose LLDB does not start is not chosen, and a notification says so. An LLDB that ends while connecting is reported too.
+- **Wasm debugger and DWARF 5.** Names, addresses and variables of Wasm modules built with DWARF 5 are read correctly.
+- **Wasm debugger with incomplete debug info.** Debug and Attach start even if part of the module's debug info cannot be read. One message says what is missing. Node.js and browser sessions show variables and inlined calls even if the source positions of the module cannot be read.
+- **Functions removed by the linker.** The debugger no longer shows variables or source lines of functions that the linker removed from the module.
+- **DWARF 4.** Negative enum values and C++ modules with variadic templates are read correctly.
+- **DWARF 5 location lists.** Hexana does not read DWARF 5 location lists yet. In Node.js and browser sessions, variables of optimized code that need them are not shown by name, and breakpoint conditions that use them may not work.
+- **Debug sessions that fail to start.** If a debug session fails to start or is cancelled, the launched runtime is stopped. A Wasmtime or WAMR session that cannot connect now ends by itself.
+- **Names of local variables.** They are right in breakpoint conditions of Node.js and browser sessions and in the stack table of Wasmtime and WAMR sessions.
 
 ### Security
 

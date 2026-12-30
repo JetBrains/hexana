@@ -199,10 +199,16 @@ export class LldbDapProxy implements vscode.DebugAdapter {
     private isWasmtime: boolean;
 
     /**
-     * Optional iwasm child process for WAMR debugging.
-     * The proxy owns this process and kills it on dispose.
+     * The runtime of a launched gdbstub session (iwasm or wasmtime).
+     * The proxy owns this process and kills it on dispose, when the
+     * launch fails and when lldb-dap is gone.
      */
     private iwasmProcess: ChildProcess | undefined;
+
+    /** Commands of VS Code's requests that lldb-dap has not answered yet, by seq. */
+    private readonly openRequests = new Map<number, string>();
+    /** Why there is no lldb-dap any more. Set once it could not be started or has exited. */
+    private lldbDapGone: string | undefined;
 
     constructor(
         private readonly lldbDapPath: string,
@@ -213,8 +219,8 @@ export class LldbDapProxy implements vscode.DebugAdapter {
     }
 
     /**
-     * Registers an iwasm child process to be managed by this proxy.
-     * The process will be killed when the proxy is disposed.
+     * Registers the runtime process to be managed by this proxy.
+     * See [iwasmProcess] for when it is killed.
      */
     setIwasmProcess(proc: ChildProcess): void {
         this.iwasmProcess = proc;
@@ -246,6 +252,14 @@ export class LldbDapProxy implements vscode.DebugAdapter {
      */
     handleMessage(message: vscode.DebugProtocolMessage): void {
         const msg = message as unknown as DapMessage;
+
+        if (msg.type === "request") {
+            this.openRequests.set(msg.seq as number, msg.command as string);
+            if (this.lldbDapGone) {
+                this.failOpenRequests(this.lldbDapGone);
+                return;
+            }
+        }
 
         // Rewrite setBreakpoints source paths to use basename
         // only.  DWARF debug info inside Wasm binaries records
@@ -332,8 +346,14 @@ export class LldbDapProxy implements vscode.DebugAdapter {
      */
     start(): void {
         this.log.appendLine(`[Hexana] Starting lldb-dap: ${this.lldbDapPath} ${this.cliArgs.join(" ")}`);
-        this.process = spawn(this.lldbDapPath, this.cliArgs, {
+        const child = spawn(this.lldbDapPath, this.cliArgs, {
             stdio: ["pipe", "pipe", "pipe"],
+        });
+        this.process = child;
+
+        // Without a listener a write to an lldb-dap that is gone would be an uncaught exception.
+        child.stdin?.on("error", (err) => {
+            this.log.appendLine(`[DAP ERROR] stdin: ${err.message}`);
         });
 
         this.process.stdout?.on("data", (chunk: Buffer) => {
@@ -347,11 +367,48 @@ export class LldbDapProxy implements vscode.DebugAdapter {
 
         this.process.on("error", (err) => {
             this.log.appendLine(`[DAP ERROR] ${err.message}`);
+            // Other errors, such as a failed signal, leave the process running.
+            if (child.pid === undefined) {
+                this.onLldbDapGone(`lldb-dap could not be started: ${err.message}`);
+            }
         });
 
         this.process.on("exit", (code, signal) => {
             this.log.appendLine(`[DAP EXIT] code=${code}, signal=${signal}`);
+            this.endRuntime();
         });
+
+        // Later than "exit": by now the last answers of lldb-dap have been read.
+        this.process.on("close", (code, signal) => {
+            this.onLldbDapGone(`lldb-dap has exited (${signal ?? `code ${code}`})`);
+        });
+    }
+
+    /** Nobody else answers VS Code's open requests now, and nobody needs the runtime. */
+    private onLldbDapGone(reason: string): void {
+        this.lldbDapGone ??= reason;
+        this.endRuntime();
+        this.failOpenRequests(this.lldbDapGone);
+    }
+
+    private failOpenRequests(message: string): void {
+        for (const [seq, command] of [...this.openRequests]) {
+            this.openRequests.delete(seq);
+            this.emitter.fire({
+                seq: this.nextSeq++,
+                type: "response",
+                request_seq: seq,
+                command,
+                success: false,
+                message,
+            } as unknown as vscode.DebugProtocolMessage);
+        }
+    }
+
+    /** Ends the runtime that the proxy owns. An attached target is not owned. */
+    private endRuntime(): void {
+        this.iwasmProcess?.kill();
+        this.iwasmProcess = undefined;
     }
 
     dispose(): void {
@@ -359,10 +416,8 @@ export class LldbDapProxy implements vscode.DebugAdapter {
             this.process.kill();
             this.process = undefined;
         }
-        if (this.iwasmProcess) {
-            this.iwasmProcess.kill();
-            this.iwasmProcess = undefined;
-        }
+        this.endRuntime();
+        this.openRequests.clear();
         this.emitter.dispose();
     }
 
@@ -440,6 +495,12 @@ export class LldbDapProxy implements vscode.DebugAdapter {
             this.rewrittenAttachSeqs.delete(msg.request_seq as number)
         ) {
             msg.command = "attach";
+        }
+        if (msg.type === "response") {
+            this.openRequests.delete(msg.request_seq as number);
+            if (msg.command === "launch" && msg.success === false) {
+                this.endRuntime();
+            }
         }
         // Swallow responses to internally-injected requests
         // (e.g. continue after WAMR initial-stop check) so

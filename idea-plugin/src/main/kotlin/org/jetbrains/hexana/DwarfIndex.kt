@@ -23,7 +23,7 @@ class DwarfIndex : ScalarIndexExtension<String>() {
 
     override fun getKeyDescriptor() = EnumeratorStringDescriptor.INSTANCE
 
-    override fun getVersion(): Int = 2
+    override fun getVersion(): Int = 3
 
     override fun getIndexer() = DataIndexer<String, Void?, FileContent> { content ->
         try {

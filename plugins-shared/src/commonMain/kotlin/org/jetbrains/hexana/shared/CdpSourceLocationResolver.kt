@@ -2,24 +2,13 @@ package org.jetbrains.hexana.shared
 
 import org.jetbrains.hexana.dwarf.DwarfInlineFrame
 import org.jetbrains.hexana.dwarf.DwarfInlineFrameExtractor
-import org.jetbrains.hexana.dwarf.DwarfSourceLocationResolver
 import org.jetbrains.hexana.dwarf.DwarfSourceLocationResolver.AddressSourceLocation
 import org.jetbrains.hexana.dwarf.DwarfSourceLocationResolver.SourceLocation
 import org.jetbrains.hexana.dwarf.DwarfExprOp
-import org.jetbrains.hexana.dwarf.DwarfInfoSection
-import org.jetbrains.hexana.dwarf.DwarfLocationDescription
 import org.jetbrains.hexana.dwarf.DwarfSubprogramInfo
 import org.jetbrains.hexana.dwarf.DwarfTypeResolver
-import org.jetbrains.hexana.dwarf.DwarfVariableInfo
-import org.jetbrains.hexana.dwarf.DwarfVariableInfoExtractor
-import org.jetbrains.hexana.dwarf.buildDieIndex
+import org.jetbrains.hexana.dwarf.readDwarfOrNull
 import org.jetbrains.hexana.io.CommonByteBuffer
-import org.jetbrains.hexana.io.toCommonByteBuffer
-import org.jetbrains.hexana.wasm.BaseModule
-import org.jetbrains.hexana.wasm.WasmModule
-import org.jetbrains.hexana.wasm.WasmParseSuccess
-import org.jetbrains.hexana.wasm.WasmParser
-import org.jetbrains.hexana.wasm.dwarf.WasmDwarfAccessor
 
 /**
  * Resolves source file + line ↔ Wasm byte offset mappings using
@@ -32,13 +21,21 @@ import org.jetbrains.hexana.wasm.dwarf.WasmDwarfAccessor
  *   source file positions for stack frame display
  */
 class CdpSourceLocationResolver private constructor(
-    private val locations: List<AddressSourceLocation>,
+    /** All rows of the line tables, also those of functions that the linker removed. */
+    locations: List<AddressSourceLocation>,
+    /** The rows of code that is in the module, ascending by offset. */
+    private val codeLocations: List<AddressSourceLocation>,
     private val codeSectionOffset: Int,
-    private val subprograms: List<DwarfSubprogramInfo> = emptyList(),
-    /** Lazily-invoked inline frame extractor; null when DWARF info is absent. */
-    private val inlineExtractorFactory: (() -> DwarfInlineFrameExtractor?)? = null,
-    /** Buffer held alongside the extractor; both are initialized once on first use. */
-    private val bufferForInline: CommonByteBuffer? = null,
+    private val functions: WasmDebugFunctions,
+    /** Null when the code section cannot be read. */
+    private val functionBodies: WasmFunctionBodies?,
+    private val missing: Set<WasmDebugInfoPart>,
+    /** Buffer of the module for lookups in `.debug_info`. */
+    private val buffer: CommonByteBuffer,
+    /** Null when DWARF info is absent. */
+    private val inlineExtractor: DwarfInlineFrameExtractor?,
+    /** Type resolver for decoding DWARF type DIEs; null when DWARF info is absent. */
+    private val typeResolver: DwarfTypeResolver?,
     /**
      * Reverse index built from CU-filtered entries only.
      * These entries use compDir for accurate file paths and produce
@@ -63,16 +60,6 @@ class CdpSourceLocationResolver private constructor(
      * Keyed by the full DWARF path (compDir-joined, forward slashes).
      */
     private val lineTablePathToOffsets: Map<String, List<LineOffset>> = emptyMap(),
-    /**
-     * Type resolver for decoding DWARF type DIEs; non-null when DWARF info is present.
-     * Shared with [memoryVariablesAt] and built once from the same accessor.
-     */
-    private val typeResolver: DwarfTypeResolver? = null,
-    /**
-     * Buffer used by [memoryVariablesAt] for type resolution.
-     * Same buffer instance as [bufferForInline].
-     */
-    private val bufferForMemVar: CommonByteBuffer? = null,
 ) {
 
     /**
@@ -88,14 +75,6 @@ class CdpSourceLocationResolver private constructor(
      */
     private val allDwarfPaths: Set<String> = buildAllDwarfPaths(locations)
 
-    /**
-     * Cached inline-frame extractor. Initialized once on first call to
-     * [inlinedFramesAt]; null when DWARF info is absent or factory is unset.
-     */
-    private val inlineExtractor: DwarfInlineFrameExtractor? by lazy {
-        inlineExtractorFactory?.invoke()
-    }
-
     data class LineOffset(val line: Int, val offset: ULong)
 
     /**
@@ -107,20 +86,20 @@ class CdpSourceLocationResolver private constructor(
      *   codeRelOffset = moduleOffset - codeSectionOffset  (clamped to 0)
      *
      * An empty list is returned when no inlined subroutines cover the offset,
-     * when DWARF info is absent, or when the offset lies before the code section.
+     * when DWARF info is absent or cannot be read, or when the offset lies before
+     * the code section.
      *
      * @param moduleOffset the wasm byte offset from CDP (columnNumber)
      */
     fun inlinedFramesAt(moduleOffset: ULong): List<DwarfInlineFrame> {
         val ext = inlineExtractor ?: return emptyList()
-        val buf = bufferForInline ?: return emptyList()
-        val codeRelOffset = if (moduleOffset >= codeSectionOffset.toULong()) {
-            (moduleOffset - codeSectionOffset.toULong()).toInt()
-        } else {
-            return emptyList()
-        }
-        return with(ext) { buf.inlinedFramesAt(codeRelOffset) }
+        val codeRelOffset = toCodeOffset(moduleOffset) ?: return emptyList()
+        return readDwarfOrNull { with(ext) { buffer.inlinedFramesAt(codeRelOffset) } }.orEmpty()
     }
+
+    /** Offset from the content of the code section, or null for one in front of it. */
+    private fun toCodeOffset(moduleOffset: ULong): Int? =
+        if (moduleOffset >= codeSectionOffset.toULong()) (moduleOffset - codeSectionOffset.toULong()).toInt() else null
 
     /**
      * Returns DWARF-described variables for the subprogram covering [moduleOffset]
@@ -140,19 +119,12 @@ class CdpSourceLocationResolver private constructor(
      */
     fun memoryVariablesAt(moduleOffset: ULong): List<CdpMemoryVariable> {
         val resolver = typeResolver ?: return emptyList()
-        val buf = bufferForMemVar ?: return emptyList()
-        val codeRelOffset = if (moduleOffset >= codeSectionOffset.toULong()) {
-            (moduleOffset - codeSectionOffset.toULong()).toInt()
-        } else {
-            return emptyList()
-        }
+        val subprogram = toCodeOffset(moduleOffset)?.let { functions.at(it) } ?: return emptyList()
+        return readDwarfOrNull { memoryVariables(subprogram, resolver) }.orEmpty()
+    }
 
-        // Find subprogram covering codeRelOffset. subprograms are code-section-relative.
-        val subprogram = subprograms.firstOrNull { sp ->
-            val low = sp.lowPc ?: return@firstOrNull false
-            val high = sp.highPc ?: return@firstOrNull false
-            codeRelOffset in low until high
-        } ?: return emptyList()
+    private fun memoryVariables(subprogram: DwarfSubprogramInfo, resolver: DwarfTypeResolver): List<CdpMemoryVariable> {
+        val buf = buffer
 
         // Determine which wasm local carries the frame base (shadow stack pointer).
         // DW_AT_frame_base is typically DW_OP_WASM_location local N + DW_OP_stack_value.
@@ -170,10 +142,10 @@ class CdpSourceLocationResolver private constructor(
         val cuBase = subprogram.cuOffset ?: return emptyList()
 
         val result = mutableListOf<CdpMemoryVariable>()
-        for (v in subprogram.variables) {
+        for (v in subprogram.ownVariables) {
             val name = v.name ?: continue
             val typeOffset = v.typeOffset?.let { cuBase + it } ?: continue
-            val loc = effectiveLocation(v) ?: continue
+            val loc = v.effectiveLocation ?: continue
 
             val primaryOp = loc.operations.firstOrNull() ?: continue
             when (primaryOp) {
@@ -368,7 +340,7 @@ class CdpSourceLocationResolver private constructor(
      */
     private fun minOffsetPerFunction(entries: List<LineOffset>): List<ULong> {
         if (entries.isEmpty()) return emptyList()
-        if (subprograms.isNotEmpty()) {
+        if (functions.all.isNotEmpty() || (WasmDebugInfoPart.VARIABLES in missing && functionBodies != null)) {
             return minOffsetPerFunctionViaDwarf(entries)
         }
         // Fallback: return all distinct offsets when no subprogram
@@ -383,16 +355,16 @@ class CdpSourceLocationResolver private constructor(
      * belong to the same function.
      */
     private fun minOffsetPerFunctionViaDwarf(entries: List<LineOffset>): List<ULong> {
-        // Group entries by the subprogram they belong to.
-        // Key: subprogram index (or -1 for unmatched entries).
-        val groups = mutableMapOf<Int, MutableList<LineOffset>>()
-        for (entry in entries) {
-            val spIndex = subprograms.indexOfFirst { sp ->
+        // Group entries by the subprogram they belong to. Unmatched entries are one group, or one per function body when
+        // subprograms are missing.
+        val groups = entries.groupBy { entry ->
+            val spIndex = functions.all.indexOfFirst { sp ->
                 val low = sp.lowPc ?: return@indexOfFirst false
                 val high = sp.highPc ?: return@indexOfFirst false
                 entry.offset.toLong() >= low && entry.offset.toLong() < high
             }
-            groups.getOrPut(spIndex) { mutableListOf() }.add(entry)
+            val bodyIndex = if (spIndex < 0 && WasmDebugInfoPart.VARIABLES in missing) functionBodies?.indexAt(entry.offset) else null
+            spIndex to bodyIndex
         }
         return groups.values.map { group -> toModuleOffset(group.minOf { it.offset }) }
     }
@@ -424,8 +396,13 @@ class CdpSourceLocationResolver private constructor(
             offset
         }
         // Find the entry with the largest offset that is <= the given offset
-        val entry = locations.findLast { it.offset <= codeRelOffset }
-        return entry?.sourceLocation
+        val entry = codeLocations.findLast { it.offset <= codeRelOffset } ?: return null
+        // With an unread line table, the nearest entry can belong to an unrelated function.
+        if (WasmDebugInfoPart.SOURCE_POSITIONS in missing && functionBodies != null) {
+            val body = functionBodies.indexAt(codeRelOffset)
+            if (body == null || body != functionBodies.indexAt(entry.offset)) return null
+        }
+        return entry.sourceLocation
     }
 
     /**
@@ -438,154 +415,84 @@ class CdpSourceLocationResolver private constructor(
      * Returns `true` when the given function name matches a DWARF
      * subprogram entry by exact source or linkage name.
      */
-    fun hasDwarfSubprogram(functionName: String?): Boolean {
-        if (functionName == null) return false
-        val normalizedName = functionName.removePrefix("$")
-        return subprograms.any { sp ->
-            sp.name == functionName || sp.name == normalizedName ||
-                sp.linkageName == functionName || sp.linkageName == normalizedName
-        }
-    }
+    fun hasDwarfSubprogram(functionName: String?): Boolean = functions.contains(functionName)
 
     /**
      * Builds a mapping from Wasm local indices to DWARF variable names
      * for the given function. V8 exposes Wasm locals to CDP as `$varN`
      * or name-section-derived properties; debug adapters can use this
      * map to present source-level parameter/local names.
+     *
+     * When variables are missing, only the function at [moduleOffset] is used,
+     * or without an offset the only one with exactly this name.
      */
-    fun wasmLocalNames(functionName: String?): Map<Long, String> {
-        val matchingSubprograms = findMatchingSubprogramsByName(functionName)
-        if (matchingSubprograms.isEmpty()) return emptyMap()
+    fun wasmLocalNames(functionName: String?, moduleOffset: ULong? = null): Map<Long, String> =
+        functions.localNames(functionName, moduleOffset?.let { toCodeOffset(it) })
 
-        val result = mutableMapOf<Long, String>()
-        for (sp in matchingSubprograms) {
-            for (v in sp.variables) {
-                val name = v.name ?: continue
-                val loc = effectiveLocation(v) ?: continue
-                val primaryOp = loc.operations.firstOrNull() ?: continue
-                if (primaryOp is DwarfExprOp.WasmLocal) {
-                    if (primaryOp.index !in result) result[primaryOp.index] = name
-                }
-            }
-
-            if (result.isEmpty()) {
-                var index = 0L
-                for (v in sp.variables.filter { it.isParameter }) {
-                    val name = v.name ?: continue
-                    if (index !in result) result[index] = name
-                    index++
-                }
-                for (v in sp.variables.filter { !it.isParameter }) {
-                    val name = v.name ?: continue
-                    if (index !in result) result[index] = name
-                    index++
-                }
-            }
-        }
-        return result
-    }
-
-    private fun findMatchingSubprogramsByName(functionName: String?): List<DwarfSubprogramInfo> {
-        if (functionName == null) return emptyList()
-        val normalizedName = functionName.removePrefix("$")
-
-        val byName = subprograms.filter { sp ->
-            sp.name == functionName || sp.name == normalizedName
-        }
-        if (byName.isNotEmpty()) return byName
-
-        val byLinkage = subprograms.filter { sp ->
-            sp.linkageName == functionName || sp.linkageName == normalizedName
-        }
-        if (byLinkage.isNotEmpty()) return byLinkage
-
-        return subprograms.filter { sp ->
-            sp.name?.let { functionName.startsWith(it) } == true ||
-                sp.name?.let { normalizedName.startsWith(it) } == true ||
-                sp.linkageName?.let { normalizedName.startsWith(it) } == true ||
-                sp.linkageName?.let { functionName.startsWith(it) } == true
-        }
-    }
-
-    private fun effectiveLocation(v: DwarfVariableInfo): DwarfLocationDescription? {
-        v.location?.let { return it }
-        return v.locationList.firstOrNull()?.location
-    }
+    /** True when some variable of the function could not be read, so its unnamed Wasm locals must stay visible. */
+    fun hasUnreadVariables(functionName: String?, moduleOffset: ULong? = null): Boolean =
+        functions.hasUnreadVariables(functionName, moduleOffset?.let { toCodeOffset(it) })
 
     companion object {
 
         /**
-         * Creates a resolver from raw Wasm binary bytes by parsing
-         * the DWARF line number program sections.
+         * Reads the debug info of [wasmBytes] as far as possible. An exception of [checkCancelled] is passed on.
          *
-         * @return a [CdpSourceLocationResolver], or `null` if the
-         *         binary has no DWARF line info or parsing fails
+         * There is a resolver without source positions if they cannot be read but functions can.
          */
-        fun create(wasmBytes: ByteArray): CdpSourceLocationResolver? {
-            return try {
-                val buffer = wasmBytes.toCommonByteBuffer()
-                val parseResult = WasmParser().parse(buffer) as? WasmParseSuccess
-                    ?: return null
-                val module = parseResult.wasmModule as? BaseModule ?: return null
-                val accessor = WasmDwarfAccessor(module)
+        fun load(wasmBytes: ByteArray, checkCancelled: () -> Unit = {}): WasmDebugInfoLoad<CdpSourceLocationResolver> {
+            val reader = WasmDebugInfoReader.open(wasmBytes, checkCancelled)
+                ?: return WasmDebugInfoLoad(null, emptySet(), failedUnits = 0, firstCause = null)
 
-                if (accessor.debugLineSection() == null) return null
+            // Two lists of rows:
+            // - those of the units are filtered by CU [low_pc, high_pc) and use compDir for accurate file paths. They
+            //   produce offsets that V8 reliably stops at.
+            // - those of the line tables are not filtered. They catch functions (e.g. `add` in wasm-bindgen binaries)
+            //   that fall outside the CU range.
+            // Merging both ensures we get breakpoint offsets for all functions while keeping the reliable CU-filtered entries.
+            val unitLocations = reader.readUnitLocations()
+            val lineTableLocations = reader.readLineTableLocations()
+            val subprograms = reader.readSubprograms()
+            val bodies = reader.readFunctionBodies()
 
-                val resolver = DwarfSourceLocationResolver(accessor)
-                // Merge entries from both resolution strategies:
-                // - resolveLocations() filters by CU [low_pc, high_pc) and
-                //   uses compDir for accurate file paths — these entries
-                //   produce offsets that V8 reliably stops at.
-                // - resolveLineTableLocations() reads the line table without
-                //   CU filtering — this catches functions (e.g. `add` in
-                //   wasm-bindgen binaries) that fall outside the CU range.
-                // Merging both ensures we get breakpoint offsets for all
-                // functions while keeping the reliable CU-filtered entries.
-                val cuLocations = with(resolver) { buffer.resolveLocations() }
-                val lineTableLocations = with(resolver) { buffer.resolveLineTableLocations() }
-                val cuOffsets = cuLocations.map { it.offset }.toSet()
-                val locations = (cuLocations + lineTableLocations.filter { it.offset !in cuOffsets })
-                    .sortedBy { it.offset }
+            val missing = reader.missing
+            val functions = WasmDebugFunctions(subprograms, variablesMissing = WasmDebugInfoPart.VARIABLES in missing)
+            val locations = mergeLocations(unitLocations, lineTableLocations)
+            if (locations.isEmpty() && (missing.isEmpty() || functions.all.isEmpty())) return reader.result(null)
 
-                if (locations.isEmpty()) return null
-
-                val codeSectionOffset = (module as? WasmModule)?.codeSection?.contentOffset ?: 0
-
-                val extractor = DwarfVariableInfoExtractor(accessor)
-                val subprograms = try {
-                    with(extractor) { buffer.extractSubprograms() }
-                } catch (_: Exception) {
-                    emptyList()
-                }
-
-                val accessor2 = accessor
-                val buffer2 = buffer
-                val typeResolver = run {
-                    val infoSection = accessor.debugInfoSection() ?: return@run null
-                    val cus = with(infoSection) { buffer2.scanDwarfInfo() }
-                    val allDies = buildMap {
-                        for (cu in cus) {
-                            for (child in cu.children) putAll(buildDieIndex(child))
-                        }
-                    }
-                    DwarfTypeResolver(allDies, accessor, infoSection.contentOffset, cus.map { it.offset })
-                }
+            val units = reader.units
+            val infoSection = reader.accessor.debugInfoSection()
+            return reader.result(
                 CdpSourceLocationResolver(
-                    locations, codeSectionOffset, subprograms,
-                    inlineExtractorFactory = {
-                        if (accessor2.debugInfoSection() != null) DwarfInlineFrameExtractor(accessor2) else null
-                    },
-                    bufferForInline = buffer2,
-                    cuSourceToOffsets = buildReverseIndex(cuLocations),
+                    locations = locations,
+                    // Filtered before the merge, or a row of a removed function could replace a real one.
+                    codeLocations = mergeLocations(unitLocations.inFunctionBodies(bodies), lineTableLocations.inFunctionBodies(bodies)),
+                    codeSectionOffset = reader.codeSectionOffset,
+                    functions = functions,
+                    functionBodies = bodies,
+                    missing = missing,
+                    buffer = reader.buffer,
+                    inlineExtractor = units?.let { DwarfInlineFrameExtractor(reader.accessor, it) },
+                    typeResolver = if (units == null || infoSection == null) null
+                    else DwarfTypeResolver(units.dies, reader.accessor, infoSection.contentOffset, units = units),
+                    cuSourceToOffsets = buildReverseIndex(unitLocations),
                     lineTableSourceToOffsets = buildReverseIndex(lineTableLocations),
-                    cuPathToOffsets = buildFullPathIndex(cuLocations),
+                    cuPathToOffsets = buildFullPathIndex(unitLocations),
                     lineTablePathToOffsets = buildFullPathIndex(lineTableLocations),
-                    typeResolver = typeResolver,
-                    bufferForMemVar = buffer2,
                 )
-            } catch (_: Exception) {
-                null
-            }
+            )
+        }
+
+        /** The resolver of [load], or `null` if the binary has no usable debug info. */
+        fun create(wasmBytes: ByteArray): CdpSourceLocationResolver? = load(wasmBytes).resolver
+
+        /** At an offset that both lists have, the row of [unitLocations] is taken. */
+        private fun mergeLocations(
+            unitLocations: List<AddressSourceLocation>,
+            lineTableLocations: List<AddressSourceLocation>,
+        ): List<AddressSourceLocation> {
+            val unitOffsets = unitLocations.map { it.offset }.toSet()
+            return (unitLocations + lineTableLocations.filter { it.offset !in unitOffsets }).sortedBy { it.offset }
         }
 
         private fun buildReverseIndex(locations: List<AddressSourceLocation>): Map<String, List<LineOffset>> {

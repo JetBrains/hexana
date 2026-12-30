@@ -1,7 +1,9 @@
 import * as fs from "fs";
+import * as path from "path";
 import * as vscode from "vscode";
+import { warnAboutDebugInfo } from "./WasmDebugAdapter";
 import { extensionLib } from "./WasmRunConfigurations";
-import type { SourceLocationResolver, WasmModuleIndex } from "./extension-lib";
+import type { SourceLocationLoad, WasmModuleIndex } from "./extension-lib";
 
 /**
  * The "Wasm" debug view: a webview in the bottom panel (next to the Debug
@@ -79,7 +81,7 @@ function activeWasmSession(): vscode.DebugSession | undefined {
  * Extension-host disassembly context for an LLDB session (wasmtime/wamr):
  * lldb-dap only reports (file, line), so the extension maps that to a wasm
  * offset via the DWARF line table and renders the module's disassembly
- * itself. Both indexes are built lazily from the session's wasm file.
+ * itself. Both are read from the session's wasm file when the session has started.
  *
  * `modules` is per core module, because that is the granularity the stub
  * addresses: a component-model binary embeds one core module per `module`
@@ -87,7 +89,7 @@ function activeWasmSession(): vscode.DebugSession | undefined {
  */
 interface LldbViewContext {
     modules: WasmModuleIndex | null;
-    resolver: SourceLocationResolver | null;
+    debugInfo: SourceLocationLoad | null;
 }
 
 const lldbContexts = new Map<string, LldbViewContext>();
@@ -95,21 +97,34 @@ const lldbContexts = new Map<string, LldbViewContext>();
 function lldbContextFor(session: vscode.DebugSession): LldbViewContext {
     let ctx = lldbContexts.get(session.id);
     if (!ctx) {
-        ctx = { modules: null, resolver: null };
+        ctx = { modules: null, debugInfo: null };
         const wasmFile = session.configuration.wasmFile as string | undefined;
         if (extensionLib && wasmFile && fs.existsSync(wasmFile)) {
             try {
                 const buf = fs.readFileSync(wasmFile);
                 const int8 = new Int8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-                ctx.modules = extensionLib.createWasmModuleIndex(int8);
-                ctx.resolver = extensionLib.SourceLocationResolver.create(int8);
+                try {
+                    ctx.modules = extensionLib.createWasmModuleIndex(int8);
+                } catch {
+                    // Leave null: the view will show its empty state.
+                }
+                ctx.debugInfo = extensionLib.SourceLocationResolver.load(int8, path.basename(wasmFile), true);
             } catch {
-                // Leave nulls — the view will show its empty state.
+                // Leave nulls: the file cannot be read.
             }
         }
         lldbContexts.set(session.id, ctx);
     }
     return ctx;
+}
+
+/**
+ * LLDB warns about a DWARF form it does not know, and VS Code shows output of the category "important" as a
+ * notification too. If Hexana's own warning covers the module, LLDB's text goes to the Debug Console only.
+ */
+function keepUnreadFormOutOfNotifications(session: vscode.DebugSession, output: any): void {
+    if (output?.category !== "important" || !/\bunsupported DW_FORM value\b/.test(String(output.output))) return;
+    if (lldbContextFor(session).debugInfo?.message) output.category = "console";
 }
 
 /**
@@ -301,12 +316,13 @@ export function registerWasmDebugView(context: vscode.ExtensionContext): void {
                 // Fallback: map the frame's (file, line) through the DWARF
                 // line table. Line granularity only, and no module id — the
                 // resolver reads the binary's DWARF, not a per-module index.
-                if (!ctx.resolver) continue;
+                const resolver = ctx.debugInfo?.resolver;
+                if (!resolver) continue;
                 const file = frame?.source?.path || frame?.source?.name;
                 const line = frame?.line;
                 if (!file || typeof line !== "number") continue;
                 // The resolver takes 0-based lines; DAP lines are 1-based.
-                const offsets: number[] = Array.from(ctx.resolver.sourceToAllWasmOffsets(file, line - 1));
+                const offsets: number[] = Array.from(resolver.sourceToAllWasmOffsets(file, line - 1));
                 if (offsets.length === 0) continue;
                 if (await render(-1, Math.min(...offsets))) return;
             }
@@ -351,6 +367,16 @@ export function registerWasmDebugView(context: vscode.ExtensionContext): void {
                 setViewContext(true);
                 return {
                     onDidSendMessage(message: any) {
+                        if (message?.type === "response") {
+                            const isStart = message.command === "launch" || message.command === "attach";
+                            // Not at the first stop: with unread debug info there may never be one.
+                            // The CDP adapter reports for its own sessions.
+                            if (!cdp && isStart && message.success) {
+                                const { debugInfo } = lldbContextFor(session);
+                                if (debugInfo) warnAboutDebugInfo(debugInfo);
+                            }
+                            return;
+                        }
                         if (message?.type !== "event") return;
                         if (message.event === "initialized") {
                             // A session may start while the view is already visible.
@@ -363,6 +389,8 @@ export function registerWasmDebugView(context: vscode.ExtensionContext): void {
                             } else {
                                 void refreshLldb(session, message.body?.threadId);
                             }
+                        } else if (message.event === "output") {
+                            if (!cdp) keepUnreadFormOutOfNotifications(session, message.body);
                         } else if (message.event === "terminated") {
                             provider.clear();
                         }

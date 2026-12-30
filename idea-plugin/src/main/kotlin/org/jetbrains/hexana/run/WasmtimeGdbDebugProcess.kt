@@ -30,7 +30,7 @@ import org.jetbrains.hexana.wasisdk.WasiSdkOffer
  * lifecycle (stop terminates the wasmtime process), same deferred-breakpoint
  * scheme so `process connect` is the very first LLDB command.
  */
-class WasmtimeGdbDebugProcess(
+class WasmtimeGdbDebugProcess internal constructor(
     session: XDebugSession,
     console: ExecutionConsole,
     lldbProcessHandler: ProcessHandler,
@@ -42,6 +42,9 @@ class WasmtimeGdbDebugProcess(
     executedWasmPath: String?,
     private val captureGdbstubAddress: ULong? = null,
     lldbPath: String? = null,
+    /** Whether the runtime said that its debug server listens. If not, LLDB is not the reason for a failed connection. */
+    private val serverAnnounced: Boolean = true,
+    private val limits: DebugStartLimits = DebugStartLimits.WASMTIME,
 ) : WasmDebugProcess(
     session,
     console,
@@ -95,9 +98,9 @@ class WasmtimeGdbDebugProcess(
         if (session.isStopped) return
         if (!connected) {
             if (hasLldbEnded()) return
-            LOG.error(
+            LOG.warn(
                 "Failed to connect LLDB to Wasmtime gdbstub at " +
-                    "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
+                    "$debugHost:$debugPort after ${limits.connectAttempts} attempts"
             )
             session.reportMessage(
                 "Failed to connect LLDB to the Wasmtime debug server at " +
@@ -106,9 +109,12 @@ class WasmtimeGdbDebugProcess(
                     "and that LLDB with the Wasm process plugin is configured.",
                 com.intellij.openapi.ui.MessageType.ERROR,
             )
+            wasmtimeProcessHandler?.endProcess()
+            finishSessionWhenDebugTabMounted()
             return
         }
 
+        reportDebugInfo()
         startDebugServerSession(communicator) {
             captureGdbstubAddress?.let { address ->
                 communicator.sendCommand("breakpoint set --address 0x${address.toString(16)}")
@@ -141,7 +147,7 @@ class WasmtimeGdbDebugProcess(
 
     /**
      * Attempts to connect LLDB to the Wasmtime gdbstub, retrying up to
-     * [MAX_CONNECT_ATTEMPTS] times. Mirrors [WamrDebugProcess.connectWithRetry].
+     * [DebugStartLimits.connectAttempts] times. Mirrors [WamrDebugProcess.connectWithRetry].
      *
      * A successful connection produces a stop event (SIGTRAP at pc 0x0) and
      * may print a harmless "memory read failed for 0x0" error — both are
@@ -149,20 +155,21 @@ class WasmtimeGdbDebugProcess(
      *
      * If LLDB does not produce a stop event after all attempts, the wasi-sdk
      * offer notification is shown since the most common cause is an LLDB
-     * build that lacks the wasm process plugin.
+     * build that lacks the wasm process plugin. Without a ready line of the
+     * runtime the cause is the runtime, and nothing is offered.
      *
      * @return `true` if the connection was established.
      */
     private fun connectWithRetry(communicator: LldbCommunicator): Boolean {
         val connectCmd = "process connect --plugin wasm connect://$debugHost:$debugPort"
 
-        for (attempt in 1..MAX_CONNECT_ATTEMPTS) {
+        for (attempt in 1..limits.connectAttempts) {
             if (hasLldbEnded()) return false
-            LOG.info("Wasmtime gdbstub connect attempt $attempt/$MAX_CONNECT_ATTEMPTS: $connectCmd")
+            LOG.info("Wasmtime gdbstub connect attempt $attempt/${limits.connectAttempts}: $connectCmd")
 
             communicator.sendCommand(connectCmd)
 
-            val event = communicator.waitForStopEvent(CONNECT_COMMAND_TIMEOUT_MS)
+            val event = communicator.waitForStopEvent(limits.connectWaitMs)
             // The end of LLDB is an event too, but no connection.
             if (hasLldbEnded()) return false
 
@@ -196,14 +203,16 @@ class WasmtimeGdbDebugProcess(
 
             LOG.warn("Wasmtime gdbstub connect attempt $attempt: no stop event within timeout")
 
-            if (attempt < MAX_CONNECT_ATTEMPTS) {
-                Thread.sleep(CONNECT_RETRY_DELAY_MS)
+            if (attempt < limits.connectAttempts) {
+                Thread.sleep(limits.connectPauseMs)
             }
         }
 
         // All attempts exhausted — the most likely cause is a missing wasm plugin.
-        ApplicationManager.getApplication().invokeLater {
-            WasiSdkOffer.showLldbMissingNotification(session.project)
+        if (serverAnnounced) {
+            ApplicationManager.getApplication().invokeLater {
+                WasiSdkOffer.showLldbMissingNotification(session.project)
+            }
         }
         return false
     }
@@ -233,9 +242,5 @@ class WasmtimeGdbDebugProcess(
          * gdbstub is listening and ready to accept debugger connections.
          */
         const val READY_MARKER = "Debugger listening on"
-
-        private const val MAX_CONNECT_ATTEMPTS = 3
-        private const val CONNECT_COMMAND_TIMEOUT_MS = 15_000L
-        private const val CONNECT_RETRY_DELAY_MS = 1_000L
     }
 }

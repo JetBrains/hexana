@@ -3,16 +3,15 @@ package org.jetbrains.hexana.run
 import com.intellij.openapi.diagnostic.Logger
 import org.jetbrains.hexana.dwarf.DwarfExprOp
 import org.jetbrains.hexana.dwarf.DwarfLocationDescription
-import org.jetbrains.hexana.dwarf.DwarfLocationListEntry
 import org.jetbrains.hexana.dwarf.DwarfSubprogramInfo
 import org.jetbrains.hexana.dwarf.DwarfVariableInfo
-import org.jetbrains.hexana.dwarf.DwarfVariableInfoExtractor
 import org.jetbrains.hexana.io.toCommonByteBuffer
-import org.jetbrains.hexana.wasm.BaseModule
-import org.jetbrains.hexana.wasm.WasmParseSuccess
-import org.jetbrains.hexana.wasm.WasmParser
+import org.jetbrains.hexana.shared.WasmDebugFunctions
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
+import org.jetbrains.hexana.shared.WasmDebugInfoReader
+import org.jetbrains.hexana.shared.ownVariables
 import org.jetbrains.hexana.shared.parseLldbExpressionResult
-import org.jetbrains.hexana.wasm.dwarf.WasmDwarfAccessor
 
 /**
  * Uses parsed DWARF variable location metadata to resolve variable
@@ -32,8 +31,11 @@ import org.jetbrains.hexana.wasm.dwarf.WasmDwarfAccessor
  * All LLDB commands are executed through the [LldbCommunicator].
  */
 internal class WasmDwarfVariableResolver private constructor(
-    private val subprograms: List<DwarfSubprogramInfo>,
+    private val functions: WasmDebugFunctions,
     private val globalVariables: List<DwarfVariableInfo>,
+    /** Position of the code section's content in the module. Addresses in DWARF count from it. */
+    private val codeSectionOffset: Int,
+    private val variablesMissing: Boolean,
 ) {
 
     /**
@@ -146,167 +148,44 @@ internal class WasmDwarfVariableResolver private constructor(
         return dwarfVar.location != null || dwarfVar.locationList.isNotEmpty()
     }
 
+    /** Whether the variable has a location that Hexana could not read. */
+    fun isLocationUnread(variableName: String, functionName: String?): Boolean {
+        val dwarfVar = findDwarfVariable(variableName, functionName)
+            ?: globalVariables.find { it.name == variableName }
+        return dwarfVar?.locationUnread == true
+    }
+
     /**
-     * Builds a mapping from Wasm local indices to DWARF variable names
-     * for the given function. This is used by the CDP debugger to
-     * resolve internal names like `$var0` to their source-level names.
+     * Returns `true` when the given function name is exactly the source or
+     * linkage name of a DWARF subprogram. A common beginning is not enough,
+     * or wasm-bindgen wrappers whose mangled names contain the name of the
+     * real function would match.
+     */
+    fun hasDwarfSubprogram(functionName: String?): Boolean = functions.contains(functionName)
+
+    /**
+     * Source names of the Wasm locals of the function at [moduleOffset] by
+     * index. Used for breakpoints, when the function name is not known yet.
+     */
+    fun buildWasmLocalToNameMapByOffset(moduleOffset: Int): Map<Long, String> = functions.localNamesAt(moduleOffset - codeSectionOffset)
+
+    /**
+     * Source names of the Wasm locals of a function by index. The CDP
+     * debugger shows them instead of internal names like `$var0`.
      *
-     * @param functionName the name of the current function
-     * @return a map from wasm local index to the DWARF variable name
+     * [moduleOffset] is an address in the function. It decides only when
+     * debug info is missing. Otherwise the name does: local indices belong to
+     * one function, and the address can lie in a wasm-bindgen wrapper.
      */
-    /**
-     * Returns `true` when the given function name matches a DWARF
-     * subprogram entry (by name only, no offset fallback).
-     */
-    fun hasDwarfSubprogram(functionName: String?): Boolean {
-        if (functionName == null) return false
-        val normalizedName = functionName.removePrefix("$")
-        // Use only exact name/linkageName matching — no prefix fallback.
-        // Prefix matching would incorrectly match wasm-bindgen wrappers
-        // whose mangled names contain the real function's name as a
-        // substring (e.g. `__wasm_bindgen_generated_add` starts with
-        // a subprogram's linkageName).
-        return subprograms.any { sp ->
-            sp.name == functionName || sp.name == normalizedName ||
-                sp.linkageName == functionName || sp.linkageName == normalizedName
-        }
-    }
+    fun buildWasmLocalToNameMap(functionName: String?, moduleOffset: Int? = null): Map<Long, String> =
+        functions.localNames(functionName, moduleOffset?.let { it - codeSectionOffset })
 
     /**
-     * Builds a mapping from Wasm local indices to DWARF variable names
-     * using only the Wasm byte offset (no function name). Used during
-     * breakpoint registration when the function name is not yet known
-     * but the DWARF offset is available.
-     *
-     * Falls back to empty map when no subprogram covers the offset.
+     * True if the function has a variable of its own that Hexana could not read, so its list of variables is not complete.
+     * [moduleOffset] is an address in the function.
      */
-    fun buildWasmLocalToNameMapByOffset(wasmByteOffset: Int): Map<Long, String> {
-        val matchingSubprograms = findMatchingSubprograms(null, wasmByteOffset)
-        if (matchingSubprograms.isEmpty()) return emptyMap()
-        // Delegate to buildWasmLocalToNameMap with an explicit offset so
-        // that it uses the same variable-assignment logic (WasmLocal ops,
-        // then positional fallback).  Pass null for functionName so that
-        // the name-only path is skipped and offset matching is used.
-        // Rather than duplicating the logic, find the function name from
-        // the matched subprogram and delegate.
-        val sp = matchingSubprograms.first()
-        val nameForLookup = sp.name ?: sp.linkageName
-        return buildWasmLocalToNameMap(nameForLookup, wasmByteOffset)
-    }
-
-    fun buildWasmLocalToNameMap(functionName: String?, wasmByteOffset: Int? = null): Map<Long, String> {
-        // Use name-only matching first. The offset-based fallback in
-        // findMatchingSubprograms can match a *different* function whose
-        // address range covers the current offset (e.g. the real `add`
-        // function matched when we're paused in a wasm-bindgen wrapper).
-        // Local indices are function-specific, so using another function's
-        // DWARF locals produces garbage values. Only fall back to offset
-        // matching when name matching succeeds — i.e. we trust the offset
-        // fallback only for findDwarfVariable (LLDB path), not here.
-        val matchingSubprograms = findMatchingSubprogramsByName(functionName)
-        if (matchingSubprograms.isEmpty()) {
-            LOG.debug("buildWasmLocalToNameMap: no matching subprograms for function='$functionName' offset=$wasmByteOffset")
-            return emptyMap()
-        }
-        val result = mutableMapOf<Long, String>()
-        for (sp in matchingSubprograms) {
-            // First pass: collect variables that have explicit WasmLocal ops
-            for (v in sp.variables) {
-                val name = v.name ?: continue
-                val loc = effectiveLocation(v) ?: continue
-                val primaryOp = loc.operations.firstOrNull() ?: continue
-                if (primaryOp is DwarfExprOp.WasmLocal) {
-                    result.putIfAbsent(primaryOp.index, name)
-                }
-            }
-            // Second pass: if no WasmLocal ops were found (e.g. Rust DWARF
-            // uses DW_OP_fbreg for parameters), assign indices positionally.
-            // In wasm, parameters occupy locals 0..N-1 in declaration order,
-            // followed by local variables.
-            if (result.isEmpty()) {
-                var index = 0L
-                // Parameters first, in declaration order
-                for (v in sp.variables.filter { it.isParameter }) {
-                    val name = v.name ?: continue
-                    result.putIfAbsent(index, name)
-                    index++
-                }
-                // Then non-parameter locals
-                for (v in sp.variables.filter { !it.isParameter }) {
-                    val name = v.name ?: continue
-                    result.putIfAbsent(index, name)
-                    index++
-                }
-            }
-        }
-        LOG.debug("buildWasmLocalToNameMap: function='$functionName' offset=$wasmByteOffset -> $result")
-        return result
-    }
-
-    /**
-     * Finds subprograms matching by name only. Used by
-     * [buildWasmLocalToNameMap] where local indices are
-     * function-specific and offset-based fallback would match
-     * the wrong function.
-     */
-    private fun findMatchingSubprogramsByName(
-        functionName: String?,
-    ): List<DwarfSubprogramInfo> {
-        if (functionName == null) return emptyList()
-        val normalizedName = functionName.removePrefix("$")
-        // Prefer exact name matches (DW_AT_name) over linkage name
-        // matches. V8 reports wasm functions by their export name,
-        // which matches the wrapper's linkageName but the real
-        // function's name — we want the real function first.
-        val byName = subprograms.filter { sp ->
-            sp.name == functionName || sp.name == normalizedName
-        }
-        if (byName.isNotEmpty()) return byName
-        // Then try linkage name exact matches
-        val byLinkage = subprograms.filter { sp ->
-            sp.linkageName == functionName || sp.linkageName == normalizedName
-        }
-        if (byLinkage.isNotEmpty()) return byLinkage
-        // Fall back to prefix matching (for mangled/demangled names)
-        return subprograms.filter { sp ->
-            sp.name?.let { functionName.startsWith(it) } == true ||
-                sp.name?.let { normalizedName.startsWith(it) } == true ||
-                sp.linkageName?.let { normalizedName.startsWith(it) } == true ||
-                sp.linkageName?.let { functionName.startsWith(it) } == true
-        }
-    }
-
-    /**
-     * Finds subprograms matching by name first, falling back to
-     * address range matching using the wasm byte offset when name
-     * matching fails (common with mangled wasm-bindgen names).
-     */
-    private fun findMatchingSubprograms(
-        functionName: String?,
-        wasmByteOffset: Int? = null,
-    ): List<DwarfSubprogramInfo> {
-        val byName = findMatchingSubprogramsByName(functionName)
-        if (byName.isNotEmpty()) return byName
-        // Fall back to address range matching
-        if (wasmByteOffset != null) {
-            val byOffset = subprograms.filter { sp ->
-                val low = sp.lowPc ?: return@filter false
-                val high = sp.highPc ?: return@filter false
-                wasmByteOffset in low until high
-            }
-            if (byOffset.isNotEmpty()) return byOffset
-        }
-        return emptyList()
-    }
-
-    /**
-     * Returns the effective location for a variable, checking both
-     * the inline location and the first location list entry.
-     */
-    private fun effectiveLocation(v: DwarfVariableInfo): DwarfLocationDescription? {
-        v.location?.let { return it }
-        return v.locationList.firstOrNull()?.location
-    }
+    fun hasUnreadVariables(functionName: String?, moduleOffset: Int? = null): Boolean =
+        functions.hasUnreadVariables(functionName, moduleOffset?.let { it - codeSectionOffset })
 
     /**
      * Returns `true` when the variable is present in DWARF metadata
@@ -329,10 +208,20 @@ internal class WasmDwarfVariableResolver private constructor(
         functionName: String?,
     ): DwarfVariableInfo? {
         if (functionName == null) return null
+        for (sp in findMatchingSubprograms(functionName)) {
+            val v = sp.ownVariables.find { it.name == variableName }
+            if (v != null) return v
+        }
+        return null
+    }
+
+    private fun findMatchingSubprograms(functionName: String): List<DwarfSubprogramInfo> {
+        // The function itself can be among those that were not read, so a similar name proves nothing.
+        if (variablesMissing) return listOfNotNull(functions.singleNamed(functionName))
         // V8 prepends '$' to wasm function names; strip it for matching
         val normalizedName = functionName.removePrefix("$")
         // Match by function name — try both name and linkage name
-        val matchingSubprograms = subprograms.filter { sp ->
+        return functions.all.filter { sp ->
             sp.name == functionName ||
                 sp.linkageName == functionName ||
                 sp.name == normalizedName ||
@@ -341,11 +230,6 @@ internal class WasmDwarfVariableResolver private constructor(
                 sp.name?.let { functionName.startsWith(it) } == true ||
                 sp.name?.let { normalizedName.startsWith(it) } == true
         }
-        for (sp in matchingSubprograms) {
-            val v = sp.variables.find { it.name == variableName }
-            if (v != null) return v
-        }
-        return null
     }
 
     private fun tryResolveFromLocation(
@@ -464,11 +348,7 @@ internal class WasmDwarfVariableResolver private constructor(
         if (functionName == null) return null
 
         // Find the subprogram to get the frame base expression
-        val subprogram = subprograms.find { sp ->
-            sp.name == functionName ||
-                sp.linkageName == functionName ||
-                sp.name?.let { functionName.startsWith(it) } == true
-        } ?: return null
+        val subprogram = findMatchingSubprograms(functionName).firstOrNull() ?: return null
 
         val frameBase = subprogram.frameBase ?: return null
         val frameBaseOp = frameBase.operations.firstOrNull() ?: return null
@@ -694,9 +574,13 @@ internal class WasmDwarfVariableResolver private constructor(
         /** Pattern to extract type and value from LLDB Python output: `type=<type> value=<value>` */
         internal val TYPE_VALUE_PATTERN = """type=(\S+)\s+value=(.+)""".toRegex()
 
+        /** The resolver of [load], or `null` if the binary has no usable debug info. */
+        fun create(wasmBytes: ByteArray): WasmDwarfVariableResolver? = load(wasmBytes).resolver
+
         /**
-         * Creates a resolver from raw Wasm binary bytes by parsing
-         * the DWARF debug info sections.
+         * Reads the DWARF debug info of a Wasm binary as far as possible, and
+         * says what could not be read. An exception of [checkCancelled] is
+         * passed on.
          *
          * A component-model binary carries no DWARF of its own: the debug info sits
          * in the core modules it embeds, so those are tried in `module` section order
@@ -704,38 +588,30 @@ internal class WasmDwarfVariableResolver private constructor(
          * compiled from (adapters ship stripped, and [WasmDwarfInjector] injects into
          * the first embedded module for the same reason); variable resolution for a
          * stop in a *different* embedded module is not covered.
-         *
-         * @return a [WasmDwarfVariableResolver], or `null` if the
-         *         binary has no DWARF info or parsing fails
          */
-        fun create(wasmBytes: ByteArray): WasmDwarfVariableResolver? =
-            createFromCoreModule(wasmBytes)
-                ?: WasmDwarfUtil.embeddedCoreModules(wasmBytes.toCommonByteBuffer())
-                    .firstNotNullOfOrNull { createFromCoreModule(it.toByteArray()) }
-
-        /** [create] for bytes that must already be a core module. */
-        private fun createFromCoreModule(wasmBytes: ByteArray): WasmDwarfVariableResolver? {
-            return try {
-                val buffer = wasmBytes.toCommonByteBuffer()
-                val parseResult = WasmParser().parse(buffer) as? WasmParseSuccess
-                    ?: return null
-                val module = parseResult.wasmModule as? BaseModule ?: return null
-                val accessor = WasmDwarfAccessor(module)
-
-                // Check that DWARF info is present before extracting
-                if (accessor.debugInfoSection() == null) return null
-
-                val extractor = DwarfVariableInfoExtractor(accessor)
-                val subprograms = with(extractor) { buffer.extractSubprograms() }
-                val globalVariables = with(extractor) { buffer.extractGlobalVariables() }
-
-                if (subprograms.isEmpty() && globalVariables.isEmpty()) return null
-
-                WasmDwarfVariableResolver(subprograms, globalVariables)
-            } catch (e: Exception) {
-                LOG.warn("Failed to parse DWARF variable info from Wasm binary", e)
-                null
+        fun load(wasmBytes: ByteArray, checkCancelled: () -> Unit = {}): WasmDebugInfoLoad<WasmDwarfVariableResolver> {
+            val own = loadCoreModule(wasmBytes, checkCancelled)
+            if (own?.resolver != null) return own
+            val embedded = WasmDwarfUtil.embeddedCoreModules(wasmBytes.toCommonByteBuffer()).asSequence()
+                .mapNotNull { loadCoreModule(it.toByteArray(), checkCancelled) }
+            var unusable = own
+            for (load in embedded) {
+                if (load.resolver != null) return load
+                unusable = unusable ?: load
             }
+            return unusable ?: WasmDebugInfoLoad(null, emptySet(), failedUnits = 0, firstCause = null)
+        }
+
+        /** [load] for bytes that must already be a core module. Null without debug info. */
+        private fun loadCoreModule(wasmBytes: ByteArray, checkCancelled: () -> Unit): WasmDebugInfoLoad<WasmDwarfVariableResolver>? {
+            val reader = WasmDebugInfoReader.open(wasmBytes, checkCancelled) ?: return null
+            val subprograms = reader.readSubprograms()
+            val globalVariables = reader.readGlobalVariables()
+            if (subprograms.isEmpty() && globalVariables.isEmpty()) return reader.result(null)
+
+            val variablesMissing = WasmDebugInfoPart.VARIABLES in reader.missing
+            val functions = WasmDebugFunctions(subprograms, variablesMissing)
+            return reader.result(WasmDwarfVariableResolver(functions, globalVariables, reader.codeSectionOffset, variablesMissing))
         }
     }
 }

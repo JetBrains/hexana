@@ -27,6 +27,12 @@
 - Run and Debug work again for components with an import whose name does not start with `wasi:`. Since 0.6.0, nothing happened after the dialog and no message appeared
 - A `.wasm` file in the workspace that cannot be read no longer prevents Run and Debug. When an import of a component stays without a match, a message names the skipped files. A start that fails shows a message, and a failed composition shows the reason the tool gave
 - The "WAT (virtualized)" tab shows the right offset for instructions without operands at the start of a function, such as `nop`, and for the rows after them
+- Wasm debugger: names, addresses and variables of Wasm modules built with DWARF 5 are read correctly
+- Wasm debugger: Debug and Attach start even if part of the module's debug info cannot be read. One message says what is missing. Node.js and browser sessions show variables and inlined calls even if the source positions of the module cannot be read
+- The Wasm debugger no longer shows variables or source lines of functions that the linker removed from the module
+- Wasm debugger, DWARF 4: negative enum values and C++ modules with variadic templates are read correctly
+- Hexana does not read DWARF 5 location lists yet. In Node.js and browser debug sessions, variables of optimized code that need them are not shown by name, and breakpoint conditions that use them may not work
+- If a Wasm debug session fails to start, the launched runtime is stopped
 # 0.14.0 - 27.10.2026
 - **replay HTTP requests from a PCAP**: right-click an HTTP request in a capture's "Packets" tab and choose "Replay HTTP Request…" to edit the method, URL, headers and body, send it again, and see the response below; the dialog stays open for the next attempt. Cleartext requests are reassembled across TCP segments; HTTPS requests work once an SSL key log decrypts them. Redirects are reported rather than followed, and connection headers and `Content-Length` are recomputed
 - "Open Request as .http File" (in the menu and the replay dialog) writes the request to an `.http` file for the **REST Client** extension, with a binary body in a file next to it read with `<`; without REST Client installed the file opens as text and the extension is offered

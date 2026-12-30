@@ -29,13 +29,15 @@ import org.jetbrains.hexana.shared.generateBrowserRunnerHtml
 import org.jetbrains.hexana.shared.CdpPageTarget
 import org.jetbrains.hexana.shared.CdpPageTargets
 import org.jetbrains.hexana.shared.CdpSourceLocationResolver
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URI
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
@@ -83,9 +85,18 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         configuration: WasmRunConfiguration,
         environment: ExecutionEnvironment,
     ): RunContentDescriptor? {
+        val launch = DebugLaunch()
+        return launch.guard { startNodeJsSession(configuration, environment, launch) }
+    }
+
+    private fun startNodeJsSession(
+        configuration: WasmRunConfiguration,
+        environment: ExecutionEnvironment,
+        launch: DebugLaunch,
+    ): RunContentDescriptor? {
         val prep = ProgressManager.getInstance()
             .runProcessWithProgressSynchronously(
-                ThrowableComputable { prepareNodeJsSession(configuration) },
+                ThrowableComputable { prepareNodeJsSession(configuration, launch) },
                 "Starting Node.js debug session\u2026",
                 true,
                 environment.project,
@@ -98,20 +109,20 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     .console
                     .also { it.attachToProcess(prep.processHandler) }
 
-                val dwarfResolver = createDwarfResolver(configuration)
-                val sourceLocResolver = createSourceLocationResolver(configuration)
-
                 return CdpDebugProcess(
                     session = session,
                     console = console,
                     processHandler = prep.processHandler,
                     wsUrl = prep.wsUrl,
                     engine = WasmEngine.NODE_JS,
-                    dwarfVariableResolver = dwarfResolver,
-                    sourceLocationResolver = sourceLocResolver,
+                    dwarfVariableResolver = prep.debugInfo.variables?.resolver,
+                    sourceLocationResolver = prep.debugInfo.positions?.resolver,
                     httpServer = null,
                     tempUserDataDir = null,
                     wasmFilePath = configuration.wasmFilePath.ifBlank { null },
+                    missing = prep.debugInfo.missing,
+                    debugInfoNotice = debugInfoNotice(configuration, environment),
+                    debugInfoLoads = prep.debugInfo.loads,
                 )
             }
         }
@@ -122,9 +133,10 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
     private class NodeJsPrepResult(
         val processHandler: OSProcessHandler,
         val wsUrl: String,
+        val debugInfo: CdpDebugInfo,
     )
 
-    private fun prepareNodeJsSession(configuration: WasmRunConfiguration): NodeJsPrepResult {
+    private fun prepareNodeJsSession(configuration: WasmRunConfiguration, launch: DebugLaunch = DebugLaunch()): NodeJsPrepResult {
         val nodePath = configuration.nodePath.ifBlank {
             WasmRuntimeSettings.getInstance().effectiveNodePath()
         }
@@ -151,6 +163,7 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         LOG.info("Starting Node.js with debug: ${commandLine.commandLineString}")
 
         val handler = OSProcessHandler(commandLine)
+        launch.own("Node.js") { handler.endProcess() }
         ProcessTerminatedListener.attach(handler)
 
         val wsUrlLatch = CountDownLatch(1)
@@ -176,7 +189,7 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         })
         handler.startNotify()
 
-        val ready = wsUrlLatch.await(NODE_DEBUG_READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        val ready = wsUrlLatch.awaitOrCancel(NODE_DEBUG_READY_TIMEOUT_MS)
         if (!ready || detectedWsUrl[0] == null) {
             if (handler.isProcessTerminated) {
                 val output = collectedOutput.joinToString("").trim()
@@ -191,7 +204,7 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
             )
         }
 
-        return NodeJsPrepResult(handler, detectedWsUrl[0]!!)
+        return NodeJsPrepResult(handler, detectedWsUrl[0]!!, loadDebugInfo(configuration))
     }
 
     // ---- Browser (Chrome) debug ----
@@ -200,9 +213,18 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         configuration: WasmRunConfiguration,
         environment: ExecutionEnvironment,
     ): RunContentDescriptor? {
+        val launch = DebugLaunch()
+        return launch.guard { startBrowserSession(configuration, environment, launch) }
+    }
+
+    private fun startBrowserSession(
+        configuration: WasmRunConfiguration,
+        environment: ExecutionEnvironment,
+        launch: DebugLaunch,
+    ): RunContentDescriptor? {
         val prep = ProgressManager.getInstance()
             .runProcessWithProgressSynchronously(
-                ThrowableComputable { prepareBrowserSession(configuration) },
+                ThrowableComputable { prepareBrowserSession(configuration, launch) },
                 "Starting Chrome debug session\u2026",
                 true,
                 environment.project,
@@ -215,20 +237,20 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     .console
                     .also { it.attachToProcess(prep.processHandler) }
 
-                val dwarfResolver = createDwarfResolver(configuration)
-                val sourceLocResolver = createSourceLocationResolver(configuration)
-
                 return CdpDebugProcess(
                     session = session,
                     console = console,
                     processHandler = prep.processHandler,
                     wsUrl = prep.wsUrl,
                     engine = WasmEngine.BROWSER,
-                    dwarfVariableResolver = dwarfResolver,
-                    sourceLocationResolver = sourceLocResolver,
+                    dwarfVariableResolver = prep.debugInfo.variables?.resolver,
+                    sourceLocationResolver = prep.debugInfo.positions?.resolver,
                     httpServer = prep.httpServer,
                     tempUserDataDir = prep.tempUserDataDir,
                     wasmFilePath = configuration.wasmFilePath.ifBlank { null },
+                    missing = prep.debugInfo.missing,
+                    debugInfoNotice = debugInfoNotice(configuration, environment),
+                    debugInfoLoads = prep.debugInfo.loads,
                 )
             }
         }
@@ -241,9 +263,10 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val wsUrl: String,
         val httpServer: HttpServer,
         val tempUserDataDir: File,
+        val debugInfo: CdpDebugInfo,
     )
 
-    private fun prepareBrowserSession(configuration: WasmRunConfiguration): BrowserPrepResult {
+    private fun prepareBrowserSession(configuration: WasmRunConfiguration, launch: DebugLaunch = DebugLaunch()): BrowserPrepResult {
         val chromePath = configuration.chromePath.ifBlank {
             WasmRuntimeSettings.getInstance().effectiveChromePath()
         }
@@ -260,6 +283,7 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val htmlContent = generateBrowserRunnerHtml(wasmFile.name, exportName, programArgs)
 
         val httpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        launch.own("the HTTP server") { httpServer.stop(0) }
         httpServer.createContext("/") { exchange ->
             val path = exchange.requestURI.path
             when {
@@ -288,6 +312,11 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         // Create a temporary user-data directory for Chrome
         val tempUserDataDir = File(System.getProperty("java.io.tmpdir"), "hexana-chrome-${Random.nextInt()}")
         tempUserDataDir.mkdirs()
+        var chrome: Process? = null
+        launch.own("the Chrome profile folder") {
+            // Chrome writes into the folder until it has ended.
+            chrome?.onExit()?.thenRun { tempUserDataDir.deleteRecursively() } ?: tempUserDataDir.deleteRecursively()
+        }
 
         // Launch Chrome with remote debugging
         val commandLine = GeneralCommandLine().apply {
@@ -303,6 +332,8 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         LOG.info("Starting Chrome with debug: ${commandLine.commandLineString}")
 
         val handler = OSProcessHandler(commandLine)
+        chrome = handler.process
+        launch.own("Chrome") { handler.endProcess() }
         ProcessTerminatedListener.attach(handler)
 
         // Chrome prints "DevTools listening on ws://..." to stderr
@@ -329,10 +360,8 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
         })
         handler.startNotify()
 
-        val ready = wsUrlLatch.await(CHROME_DEBUG_READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        val ready = wsUrlLatch.awaitOrCancel(CHROME_DEBUG_READY_TIMEOUT_MS)
         if (!ready || detectedWsUrl[0] == null) {
-            httpServer.stop(0)
-            tempUserDataDir.deleteRecursively()
             if (handler.isProcessTerminated) {
                 val output = collectedOutput.joinToString("").trim()
                 throw ExecutionException(
@@ -360,32 +389,21 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     "Browser WebSocket URL: $browserWsUrl"
             )
 
-        return BrowserPrepResult(handler, pageWsUrl, httpServer, tempUserDataDir)
+        return BrowserPrepResult(handler, pageWsUrl, httpServer, tempUserDataDir, loadDebugInfo(configuration))
     }
 
-    private fun createDwarfResolver(configuration: WasmRunConfiguration): WasmDwarfVariableResolver? {
-        return try {
-            val wasmFile = File(configuration.wasmFilePath)
-            if (wasmFile.exists()) {
-                WasmDwarfVariableResolver.create(wasmFile.readBytes())
-            } else null
-        } catch (e: Exception) {
-            LOG.debug("Failed to create DWARF variable resolver: ${e.message}")
+    private fun loadDebugInfo(configuration: WasmRunConfiguration): CdpDebugInfo {
+        val bytes = try {
+            File(configuration.wasmFilePath).takeIf { it.exists() }?.readBytes()
+        } catch (e: IOException) {
+            LOG.warn("Failed to read ${configuration.wasmFilePath} for its debug info", e)
             null
         }
+        return CdpDebugInfo.load(bytes)
     }
 
-    private fun createSourceLocationResolver(configuration: WasmRunConfiguration): CdpSourceLocationResolver? {
-        return try {
-            val wasmFile = File(configuration.wasmFilePath)
-            if (wasmFile.exists()) {
-                CdpSourceLocationResolver.create(wasmFile.readBytes())
-            } else null
-        } catch (e: Exception) {
-            LOG.debug("Failed to create DWARF source location resolver: ${e.message}")
-            null
-        }
-    }
+    private fun debugInfoNotice(configuration: WasmRunConfiguration, environment: ExecutionEnvironment) =
+        DebugInfoNotice(environment.project, File(configuration.wasmFilePath).name, DebugInfoNotice.Kind.CDP)
 
     companion object {
         private val LOG = Logger.getInstance(CdpDebugRunner::class.java)
@@ -430,6 +448,7 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
             accept: (Map<String, Any?>) -> Boolean,
         ): String? {
             repeat(retries) { attempt ->
+                ProgressManager.checkCanceled()
                 try {
                     val body = fetchDevToolsJson(host, port, path)
 
@@ -448,7 +467,8 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
                 } catch (e: Exception) {
                     LOG.debug("WebSocket debugger URL discovery attempt ${attempt + 1} at $host:$port$path failed: ${e.message}")
                 }
-                if (attempt < retries - 1) Thread.sleep(PAGE_DISCOVERY_INTERVAL_MS)
+                // Nothing counts the latch down, so this is a pause that a cancel can end.
+                if (attempt < retries - 1) CountDownLatch(1).awaitOrCancel(PAGE_DISCOVERY_INTERVAL_MS)
             }
             return null
         }
@@ -524,5 +544,22 @@ class CdpDebugRunner : GenericProgramRunner<RunnerSettings>() {
             }
             return DEFAULT_CHROME_PATH
         }
+    }
+}
+
+/** The debug info of a module for a CDP session. Without the bytes of the module both results are null. */
+internal class CdpDebugInfo private constructor(
+    val variables: WasmDebugInfoLoad<WasmDwarfVariableResolver>?,
+    val positions: WasmDebugInfoLoad<CdpSourceLocationResolver>?,
+) {
+    val loads: List<WasmDebugInfoLoad<*>> = listOfNotNull(positions, variables)
+    val missing: Set<WasmDebugInfoPart> = loads.flatMapTo(mutableSetOf()) { it.missing }
+
+    companion object {
+        /** Can take long. A cancel of the current progress ends it. */
+        fun load(wasmBytes: ByteArray?): CdpDebugInfo = CdpDebugInfo(
+            variables = wasmBytes?.let { WasmDwarfVariableResolver.load(it, ProgressManager::checkCanceled) },
+            positions = wasmBytes?.let { CdpSourceLocationResolver.load(it, ProgressManager::checkCanceled) },
+        )
     }
 }

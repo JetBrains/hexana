@@ -1,0 +1,146 @@
+# Facts of the fixtures, written by hand from the .dwarfdump.txt files. DwarfFixtureFilesTest counts them again. See ../../README.md.
+# fixture	kind	function	name	value
+c-dwarf5-O0	function	add	-	0x2-0x63 local4
+c-dwarf5-O0	function	mix	-	0x65-0x143 local4
+c-dwarf5-O0	function	classify	-	0x145-0x255 local4
+c-dwarf5-O0	function	_start	-	0x257-0x2f7 local2
+c-dwarf5-O0	function	removed_by_linker	-	removed
+c-dwarf5-O0	variable	add	left	fbreg+12
+c-dwarf5-O0	variable	add	right	fbreg+8
+c-dwarf5-O0	variable	add	sum	fbreg+4
+c-dwarf5-O0	variable	mix	seed	fbreg+12
+c-dwarf5-O0	variable	mix	count	fbreg+8
+c-dwarf5-O0	variable	mix	total	fbreg+4
+c-dwarf5-O0	variable	mix	step	fbreg+0
+c-dwarf5-O0	variable	classify	level	fbreg+20
+c-dwarf5-O0	variable	classify	amount	fbreg+16
+c-dwarf5-O0	variable	classify	scaled	fbreg+12
+c-dwarf5-O0	variable	classify	result	fbreg+8
+c-dwarf5-O0	variable	_start	added	fbreg+12
+c-dwarf5-O0	variable	_start	mixed	fbreg+8
+c-dwarf5-O0	variable	_start	classified	fbreg+4
+c-dwarf5-O0	inlined-call	classify	scale	35
+c-dwarf5-O0	inlined-variable	classify/scale	value	fbreg+28
+c-dwarf5-O0	inlined-variable	classify/scale	factor	fbreg+24
+c-dwarf5-O0	global	-	ticks	0x400
+c-dwarf5-O0	global	-	limit	0x404
+c-dwarf5-O0	enum-value	Level	LEVEL_LOW	-5
+c-dwarf5-O0	enum-value	Level	LEVEL_HIGH	7
+c-dwarf5-O2	function	add	-	0x2-0x16 global0
+c-dwarf5-O2	function	mix	-	0x18-0xd5 global0
+c-dwarf5-O2	function	classify	-	0xd6-0x10f global0
+c-dwarf5-O2	function	_start	-	0x110-0x135 global0
+c-dwarf5-O2	function	removed_by_linker	-	removed
+c-dwarf5-O2	variable	add	left	local0
+c-dwarf5-O2	variable	add	right	local1
+c-dwarf5-O2	variable	add	sum	unread
+c-dwarf5-O2	variable	mix	seed	local0
+c-dwarf5-O2	variable	mix	count	unread
+c-dwarf5-O2	variable	mix	total	unread
+c-dwarf5-O2	variable	mix	step	unread
+c-dwarf5-O2	variable	classify	level	unread
+c-dwarf5-O2	variable	classify	amount	local1
+c-dwarf5-O2	variable	classify	scaled	unread
+c-dwarf5-O2	variable	classify	result	unread
+c-dwarf5-O2	variable	_start	added	unread
+c-dwarf5-O2	variable	_start	mixed	unread
+c-dwarf5-O2	variable	_start	classified	unread
+c-dwarf5-O2	inlined-call	classify	scale	35
+c-dwarf5-O2	inlined-variable	classify/scale	value	local1
+c-dwarf5-O2	inlined-variable	classify/scale	factor	unread
+c-dwarf5-O2	global	-	ticks	0x400
+c-dwarf5-O2	global	-	limit	0x404
+c-dwarf5-O2	enum-value	Level	LEVEL_LOW	-5
+c-dwarf5-O2	enum-value	Level	LEVEL_HIGH	7
+c-dwarf4-O0	function	add	-	0x2-0x63 local4
+c-dwarf4-O0	function	mix	-	0x65-0x143 local4
+c-dwarf4-O0	function	classify	-	0x145-0x255 local4
+c-dwarf4-O0	function	_start	-	0x257-0x2f7 local2
+c-dwarf4-O0	function	removed_by_linker	-	removed
+c-dwarf4-O0	variable	add	left	fbreg+12
+c-dwarf4-O0	variable	add	right	fbreg+8
+c-dwarf4-O0	variable	add	sum	fbreg+4
+c-dwarf4-O0	variable	mix	seed	fbreg+12
+c-dwarf4-O0	variable	mix	count	fbreg+8
+c-dwarf4-O0	variable	mix	total	fbreg+4
+c-dwarf4-O0	variable	mix	step	fbreg+0
+c-dwarf4-O0	variable	classify	level	fbreg+20
+c-dwarf4-O0	variable	classify	amount	fbreg+16
+c-dwarf4-O0	variable	classify	scaled	fbreg+12
+c-dwarf4-O0	variable	classify	result	fbreg+8
+c-dwarf4-O0	variable	_start	added	fbreg+12
+c-dwarf4-O0	variable	_start	mixed	fbreg+8
+c-dwarf4-O0	variable	_start	classified	fbreg+4
+c-dwarf4-O0	inlined-call	classify	scale	35
+c-dwarf4-O0	inlined-variable	classify/scale	value	fbreg+28
+c-dwarf4-O0	inlined-variable	classify/scale	factor	fbreg+24
+c-dwarf4-O0	global	-	ticks	0x400
+c-dwarf4-O0	global	-	limit	0x404
+c-dwarf4-O0	enum-value	Level	LEVEL_LOW	-5
+c-dwarf4-O0	enum-value	Level	LEVEL_HIGH	7
+c-dwarf5-two-units	function	add	-	0x2-0x63 local4
+c-dwarf5-two-units	function	mix	-	0x65-0x143 local4
+c-dwarf5-two-units	function	classify	-	0x145-0x255 local4
+c-dwarf5-two-units	function	_start	-	0x257-0x349 local2
+c-dwarf5-two-units	function	removed_by_linker	-	removed
+c-dwarf5-two-units	function	add_twice	-	0x34b-0x3e9 local4
+c-dwarf5-two-units	function	add_thrice	-	0x3eb-0x497 local4
+c-dwarf5-two-units	variable	add	left	fbreg+12
+c-dwarf5-two-units	variable	add	right	fbreg+8
+c-dwarf5-two-units	variable	add	sum	fbreg+4
+c-dwarf5-two-units	variable	mix	seed	fbreg+12
+c-dwarf5-two-units	variable	mix	count	fbreg+8
+c-dwarf5-two-units	variable	mix	total	fbreg+4
+c-dwarf5-two-units	variable	mix	step	fbreg+0
+c-dwarf5-two-units	variable	classify	level	fbreg+20
+c-dwarf5-two-units	variable	classify	amount	fbreg+16
+c-dwarf5-two-units	variable	classify	scaled	fbreg+12
+c-dwarf5-two-units	variable	classify	result	fbreg+8
+c-dwarf5-two-units	variable	_start	added	fbreg+12
+c-dwarf5-two-units	variable	_start	mixed	fbreg+8
+c-dwarf5-two-units	variable	_start	classified	fbreg+4
+c-dwarf5-two-units	variable	add_twice	first	fbreg+20
+c-dwarf5-two-units	variable	add_twice	bonus	fbreg+16
+c-dwarf5-two-units	variable	add_twice	twice	fbreg+12
+c-dwarf5-two-units	variable	add_thrice	second	fbreg+20
+c-dwarf5-two-units	variable	add_thrice	extra	fbreg+16
+c-dwarf5-two-units	variable	add_thrice	thrice	fbreg+12
+c-dwarf5-two-units	inlined-call	classify	scale	35
+c-dwarf5-two-units	inlined-call	add_twice	widen	10
+c-dwarf5-two-units	inlined-call	add_thrice	widen	16
+c-dwarf5-two-units	inlined-variable	classify/scale	value	fbreg+28
+c-dwarf5-two-units	inlined-variable	classify/scale	factor	fbreg+24
+c-dwarf5-two-units	inlined-variable	add_twice/widen	base	fbreg+28
+c-dwarf5-two-units	inlined-variable	add_twice/widen	doubled	fbreg+24
+c-dwarf5-two-units	inlined-variable	add_thrice/widen	base	fbreg+28
+c-dwarf5-two-units	inlined-variable	add_thrice/widen	doubled	fbreg+24
+c-dwarf5-two-units	global	-	ticks	0x400
+c-dwarf5-two-units	global	-	limit	0x404
+c-dwarf5-two-units	enum-value	Level	LEVEL_LOW	-5
+c-dwarf5-two-units	enum-value	Level	LEVEL_HIGH	7
+c-dwarf5-header	function	_start	-	0x2-0x66 local2
+c-dwarf5-header	function	clamp	-	0x67-0xda local4
+c-dwarf5-header	variable	_start	clamped	fbreg+12
+c-dwarf5-header	variable	clamp	value	fbreg+12
+c-dwarf5-header	variable	clamp	limit	fbreg+8
+c-dwarf5-header	variable	clamp	result	fbreg+4
+c-dwarf5-header	global	-	ticks	0x400
+cpp-dwarf4-variadic	function	plain_product	-	0x2-0x4d local4
+cpp-dwarf4-variadic	function	_start	-	0x4e-0x97 global0
+cpp-dwarf4-variadic	function	sum_all<int, int, int>	-	0x99-0x12e local5
+cpp-dwarf4-variadic	variable	plain_product	left	fbreg+12
+cpp-dwarf4-variadic	variable	plain_product	right	fbreg+8
+cpp-dwarf4-variadic	variable	plain_product	product	fbreg+4
+cpp-dwarf4-variadic	variable	sum_all<int, int, int>	values	fbreg+12
+cpp-dwarf4-variadic	variable	sum_all<int, int, int>	values	fbreg+8
+cpp-dwarf4-variadic	variable	sum_all<int, int, int>	values	fbreg+4
+cpp-dwarf4-variadic	variable	sum_all<int, int, int>	sum	fbreg+0
+cpp-dwarf4-variadic	global	-	total	0x400
+rust-dwarf5	function	rust_add	-	0x2-0x30 local2
+rust-dwarf5	function	rust_mix	-	0x31-0x85 local2
+rust-dwarf5	function	panic	-	removed
+rust-dwarf5	variable	rust_add	left	fbreg+4
+rust-dwarf5	variable	rust_add	right	fbreg+8
+rust-dwarf5	variable	rust_mix	seed	fbreg+0
+rust-dwarf5	variable	rust_mix	mask	fbreg+4
+rust-dwarf5	variable	rust_mix	mixed	fbreg+8

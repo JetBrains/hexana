@@ -1,0 +1,554 @@
+# sha256 9443861e3cb52787b5b3eff0f3bfabd1b440f0e0b3bbfd3a0b9582b0bad49aea
+c-dwarf4-O0.wasm:	file format WASM
+
+.debug_abbrev contents:
+Abbrev table for offset: 0x00000000
+[1] DW_TAG_compile_unit	DW_CHILDREN_yes
+	DW_AT_producer	DW_FORM_strp
+	DW_AT_language	DW_FORM_data2
+	DW_AT_name	DW_FORM_strp
+	DW_AT_stmt_list	DW_FORM_sec_offset
+	DW_AT_comp_dir	DW_FORM_strp
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_ranges	DW_FORM_sec_offset
+
+[2] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_external	DW_FORM_flag_present
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_location	DW_FORM_exprloc
+
+[3] DW_TAG_volatile_type	DW_CHILDREN_no
+	DW_AT_type	DW_FORM_ref4
+
+[4] DW_TAG_base_type	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_encoding	DW_FORM_data1
+	DW_AT_byte_size	DW_FORM_data1
+
+[5] DW_TAG_enumeration_type	DW_CHILDREN_yes
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_name	DW_FORM_strp
+	DW_AT_byte_size	DW_FORM_data1
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+
+[6] DW_TAG_enumerator	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_const_value	DW_FORM_sdata
+
+[7] DW_TAG_subprogram	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_frame_base	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_prototyped	DW_FORM_flag_present
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_external	DW_FORM_flag_present
+
+[8] DW_TAG_formal_parameter	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[9] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[10] DW_TAG_lexical_block	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_high_pc	DW_FORM_data4
+
+[11] DW_TAG_subprogram	DW_CHILDREN_yes
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_prototyped	DW_FORM_flag_present
+	DW_AT_type	DW_FORM_ref4
+	DW_AT_inline	DW_FORM_data1
+
+[12] DW_TAG_formal_parameter	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[13] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_type	DW_FORM_ref4
+
+[14] DW_TAG_inlined_subroutine	DW_CHILDREN_yes
+	DW_AT_abstract_origin	DW_FORM_ref4
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_call_file	DW_FORM_data1
+	DW_AT_call_line	DW_FORM_data1
+	DW_AT_call_column	DW_FORM_data1
+
+[15] DW_TAG_formal_parameter	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_abstract_origin	DW_FORM_ref4
+
+[16] DW_TAG_variable	DW_CHILDREN_no
+	DW_AT_location	DW_FORM_exprloc
+	DW_AT_abstract_origin	DW_FORM_ref4
+
+[17] DW_TAG_subprogram	DW_CHILDREN_yes
+	DW_AT_low_pc	DW_FORM_addr
+	DW_AT_high_pc	DW_FORM_data4
+	DW_AT_frame_base	DW_FORM_exprloc
+	DW_AT_name	DW_FORM_strp
+	DW_AT_decl_file	DW_FORM_data1
+	DW_AT_decl_line	DW_FORM_data1
+	DW_AT_prototyped	DW_FORM_flag_present
+	DW_AT_external	DW_FORM_flag_present
+
+
+.debug_info contents:
+0x00000000: Compile Unit: length = 0x0000021f, format = DWARF32, version = 0x0004, abbr_offset = 0x0000, addr_size = 0x04 (next unit at 0x00000223)
+
+0x0000000b: DW_TAG_compile_unit
+              DW_AT_producer	("clang version 20.1.8-wasi-sdk (https://github.com/llvm/llvm-project 87f0227cb60147a26a1eeb4fb06e3b505e9c7261)")
+              DW_AT_language	(DW_LANG_C11)
+              DW_AT_name	("wasm_debug.c")
+              DW_AT_stmt_list	(0x00000000)
+              DW_AT_comp_dir	(".")
+              DW_AT_low_pc	(0x00000000)
+              DW_AT_ranges	(0x00000000
+                 [0x00000002, 0x00000063)
+                 [0x00000065, 0x00000143)
+                 [0x00000145, 0x00000255)
+                 [0x00000257, 0x000002f7))
+
+0x00000026:   DW_TAG_variable
+                DW_AT_name	("ticks")
+                DW_AT_type	(0x00000037 "volatile int")
+                DW_AT_external	(true)
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(4)
+                DW_AT_location	(DW_OP_addr 0x400)
+
+0x00000037:   DW_TAG_volatile_type
+                DW_AT_type	(0x0000003c "int")
+
+0x0000003c:   DW_TAG_base_type
+                DW_AT_name	("int")
+                DW_AT_encoding	(DW_ATE_signed)
+                DW_AT_byte_size	(0x04)
+
+0x00000043:   DW_TAG_variable
+                DW_AT_name	("limit")
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(5)
+                DW_AT_location	(DW_OP_addr 0x404)
+
+0x00000054:   DW_TAG_enumeration_type
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_name	("Level")
+                DW_AT_byte_size	(0x04)
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(2)
+
+0x00000060:     DW_TAG_enumerator
+                  DW_AT_name	("LEVEL_LOW")
+                  DW_AT_const_value	(-5)
+
+0x00000066:     DW_TAG_enumerator
+                  DW_AT_name	("LEVEL_HIGH")
+                  DW_AT_const_value	(7)
+
+0x0000006c:     NULL
+
+0x0000006d:   DW_TAG_subprogram
+                DW_AT_low_pc	(dead code)
+                DW_AT_high_pc	(0x000001c9)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x4, DW_OP_stack_value)
+                DW_AT_name	("removed_by_linker")
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(13)
+                DW_AT_prototyped	(true)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+
+0x00000085:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("ghost_input")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(13)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000093:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("ghost_step")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(13)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000a1:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +4)
+                  DW_AT_name	("ghost_sum")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(14)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000af:     NULL
+
+0x000000b0:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x00000002)
+                DW_AT_high_pc	(0x00000063)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x4, DW_OP_stack_value)
+                DW_AT_name	("add")
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(19)
+                DW_AT_prototyped	(true)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+
+0x000000c8:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("left")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(19)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000d6:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("right")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(19)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000e4:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +4)
+                  DW_AT_name	("sum")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(20)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000000f2:     NULL
+
+0x000000f3:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x00000065)
+                DW_AT_high_pc	(0x00000143)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x4, DW_OP_stack_value)
+                DW_AT_name	("mix")
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(25)
+                DW_AT_prototyped	(true)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+
+0x0000010b:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("seed")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(25)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000119:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("count")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(25)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000127:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +4)
+                  DW_AT_name	("total")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(26)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000135:     DW_TAG_lexical_block
+                  DW_AT_low_pc	(0x00000094)
+                  DW_AT_high_pc	(0x00000114)
+
+0x0000013e:       DW_TAG_variable
+                    DW_AT_location	(DW_OP_fbreg +0)
+                    DW_AT_name	("step")
+                    DW_AT_decl_file	("./wasm_debug.c")
+                    DW_AT_decl_line	(27)
+                    DW_AT_type	(0x0000003c "int")
+
+0x0000014c:       NULL
+
+0x0000014d:     NULL
+
+0x0000014e:   DW_TAG_subprogram
+                DW_AT_name	("scale")
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(7)
+                DW_AT_prototyped	(true)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_inline	(DW_INL_inlined)
+
+0x0000015a:     DW_TAG_formal_parameter
+                  DW_AT_name	("value")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(7)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000165:     DW_TAG_variable
+                  DW_AT_name	("factor")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(8)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000170:     NULL
+
+0x00000171:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x00000145)
+                DW_AT_high_pc	(0x00000255)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x4, DW_OP_stack_value)
+                DW_AT_name	("classify")
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(34)
+                DW_AT_prototyped	(true)
+                DW_AT_type	(0x0000003c "int")
+                DW_AT_external	(true)
+
+0x00000189:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +20)
+                  DW_AT_name	("level")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(34)
+                  DW_AT_type	(0x00000054 "Level")
+
+0x00000197:     DW_TAG_formal_parameter
+                  DW_AT_location	(DW_OP_fbreg +16)
+                  DW_AT_name	("amount")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(34)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000001a5:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("scaled")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(35)
+                  DW_AT_type	(0x0000003c "int")
+
+0x000001b3:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("result")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(36)
+                  DW_AT_type	(0x00000054 "Level")
+
+0x000001c1:     DW_TAG_inlined_subroutine
+                  DW_AT_abstract_origin	(0x0000014e "scale")
+                  DW_AT_low_pc	(0x00000177)
+                  DW_AT_high_pc	(0x000001ad)
+                  DW_AT_call_file	("./wasm_debug.c")
+                  DW_AT_call_line	(35)
+                  DW_AT_call_column	(16)
+
+0x000001d1:       DW_TAG_formal_parameter
+                    DW_AT_location	(DW_OP_fbreg +28)
+                    DW_AT_abstract_origin	(0x0000015a "value")
+
+0x000001d9:       DW_TAG_variable
+                    DW_AT_location	(DW_OP_fbreg +24)
+                    DW_AT_abstract_origin	(0x00000165 "factor")
+
+0x000001e1:       NULL
+
+0x000001e2:     NULL
+
+0x000001e3:   DW_TAG_subprogram
+                DW_AT_low_pc	(0x00000257)
+                DW_AT_high_pc	(0x000002f7)
+                DW_AT_frame_base	(DW_OP_WASM_location 0x0 0x2, DW_OP_stack_value)
+                DW_AT_name	("_start")
+                DW_AT_decl_file	("./wasm_debug.c")
+                DW_AT_decl_line	(46)
+                DW_AT_prototyped	(true)
+                DW_AT_external	(true)
+
+0x000001f7:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +12)
+                  DW_AT_name	("added")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(47)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000205:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +8)
+                  DW_AT_name	("mixed")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(48)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000213:     DW_TAG_variable
+                  DW_AT_location	(DW_OP_fbreg +4)
+                  DW_AT_name	("classified")
+                  DW_AT_decl_file	("./wasm_debug.c")
+                  DW_AT_decl_line	(49)
+                  DW_AT_type	(0x0000003c "int")
+
+0x00000221:     NULL
+
+0x00000222:   NULL
+
+.debug_line contents:
+debug_line[0x00000000]
+Line table prologue:
+    total_length: 0x000001ee
+          format: DWARF32
+         version: 4
+ prologue_length: 0x00000024
+ min_inst_length: 1
+max_ops_per_inst: 1
+ default_is_stmt: 1
+       line_base: -5
+      line_range: 14
+     opcode_base: 13
+standard_opcode_lengths[DW_LNS_copy] = 0
+standard_opcode_lengths[DW_LNS_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_advance_line] = 1
+standard_opcode_lengths[DW_LNS_set_file] = 1
+standard_opcode_lengths[DW_LNS_set_column] = 1
+standard_opcode_lengths[DW_LNS_negate_stmt] = 0
+standard_opcode_lengths[DW_LNS_set_basic_block] = 0
+standard_opcode_lengths[DW_LNS_const_add_pc] = 0
+standard_opcode_lengths[DW_LNS_fixed_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_set_prologue_end] = 0
+standard_opcode_lengths[DW_LNS_set_epilogue_begin] = 0
+standard_opcode_lengths[DW_LNS_set_isa] = 1
+file_names[  1]:
+           name: "wasm_debug.c"
+      dir_index: 0
+       mod_time: 0x00000000
+         length: 0x00000000
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000000000002     19      0      1   0             0       0  is_stmt
+0x0000000000000026     20     13      1   0             0       0  is_stmt prologue_end
+0x000000000000002d     20     20      1   0             0       0
+0x0000000000000034     20     18      1   0             0       0
+0x000000000000003b     20      7      1   0             0       0
+0x0000000000000042     21     11      1   0             0       0  is_stmt
+0x0000000000000049     21      9      1   0             0       0
+0x0000000000000058     22     10      1   0             0       0  is_stmt
+0x000000000000005f     22      3      1   0             0       0
+0x0000000000000063     22      3      1   0             0       0  end_sequence
+0x0000000000000065     25      0      1   0             0       0  is_stmt
+0x0000000000000089     26      7      1   0             0       0  is_stmt prologue_end
+0x0000000000000094     27     12      1   0             0       0  is_stmt
+0x000000000000009f     27     22      1   0             0       0
+0x00000000000000aa     27     29      1   0             0       0
+0x00000000000000b1     27     27      1   0             0       0
+0x00000000000000b8     27      3      1   0             0       0
+0x00000000000000c8     28     13      1   0             0       0  is_stmt
+0x00000000000000cf     28     19      1   0             0       0
+0x00000000000000da     28     25      1   0             0       0
+0x00000000000000e9     28     23      1   0             0       0
+0x00000000000000f0     28     11      1   0             0       0
+0x00000000000000f7     27     40      1   0             0       0  is_stmt
+0x0000000000000110     27      3      1   0             0       0
+0x0000000000000112     27      3      1   0             0       0
+0x0000000000000114     30     11      1   0             0       0  is_stmt
+0x000000000000011b     30      9      1   0             0       0
+0x000000000000012a     31     10      1   0             0       0  is_stmt
+0x0000000000000131     31     18      1   0             0       0
+0x0000000000000138     31     16      1   0             0       0
+0x000000000000013f     31      3      1   0             0       0
+0x0000000000000143     31      3      1   0             0       0  end_sequence
+0x0000000000000145     34      0      1   0             0       0  is_stmt
+0x0000000000000169     35     22      1   0             0       0  is_stmt prologue_end
+0x0000000000000177      8     16      1   0             0       0  is_stmt
+0x000000000000017e      8     22      1   0             0       0
+0x0000000000000189      8      7      1   0             0       0
+0x0000000000000190      9     10      1   0             0       0  is_stmt
+0x0000000000000197      9     19      1   0             0       0
+0x00000000000001a6      9     17      1   0             0       0
+0x00000000000001ad     35      7      1   0             0       0  is_stmt
+0x00000000000001b4     36     23      1   0             0       0  is_stmt
+0x00000000000001bb     36     32      1   0             0       0
+0x00000000000001ca     36     30      1   0             0       0
+0x00000000000001d1     36     23      1   0             0       0
+0x00000000000001ed     36     14      1   0             0       0
+0x00000000000001f4     37     11      1   0             0       0  is_stmt
+0x00000000000001fb     37      9      1   0             0       0
+0x000000000000020a     38     10      1   0             0       0  is_stmt
+0x0000000000000211     38     20      1   0             0       0
+0x0000000000000218     38     17      1   0             0       0
+0x000000000000021f     38     10      1   0             0       0
+0x0000000000000233     38     28      1   0             0       0
+0x000000000000023e     38     10      1   0             0       0
+0x0000000000000240      0     10      1   0             0       0
+0x0000000000000241     38     37      1   0             0       0
+0x000000000000024c      0     37      1   0             0       0
+0x000000000000024d     38     10      1   0             0       0
+0x0000000000000251     38      3      1   0             0       0
+0x0000000000000255     38      3      1   0             0       0  end_sequence
+0x0000000000000257     46      0      1   0             0       0  is_stmt
+0x0000000000000275     47     15      1   0             0       0  is_stmt prologue_end
+0x0000000000000289     47      7      1   0             0       0
+0x0000000000000290     48     19      1   0             0       0  is_stmt
+0x0000000000000297     48     15      1   0             0       0
+0x00000000000002a7     48      7      1   0             0       0
+0x00000000000002ae     49     40      1   0             0       0  is_stmt
+0x00000000000002b5     49     20      1   0             0       0
+0x00000000000002c5     49      7      1   0             0       0
+0x00000000000002cc     54     11      1   0             0       0  is_stmt
+0x00000000000002d3     54      9      1   0             0       0
+0x00000000000002e2     55      1      1   0             0       0  is_stmt
+0x00000000000002f7     55      1      1   0             0       0  is_stmt end_sequence
+
+
+.debug_str contents:
+0x00000000: "classify"
+0x00000009: "mix"
+0x0000000d: "ghost_input"
+0x00000019: "_start"
+0x00000020: "amount"
+0x00000027: "count"
+0x0000002d: "int"
+0x00000031: "result"
+0x00000038: "limit"
+0x0000003e: "right"
+0x00000044: "left"
+0x00000049: "ticks"
+0x0000004f: "factor"
+0x00000056: "removed_by_linker"
+0x00000068: "ghost_step"
+0x00000073: "ghost_sum"
+0x0000007d: "level"
+0x00000083: "Level"
+0x00000089: "total"
+0x0000008f: "value"
+0x00000095: "scale"
+0x0000009b: "mixed"
+0x000000a1: "scaled"
+0x000000a8: "classified"
+0x000000b3: "seed"
+0x000000b8: "added"
+0x000000be: "add"
+0x000000c2: "wasm_debug.c"
+0x000000cf: "LEVEL_LOW"
+0x000000d9: "LEVEL_HIGH"
+0x000000e4: "."
+0x000000e6: "clang version 20.1.8-wasi-sdk (https://github.com/llvm/llvm-project 87f0227cb60147a26a1eeb4fb06e3b505e9c7261)"
+
+.debug_ranges contents:
+00000000 fffffffe fffffffe
+00000000 00000002 00000063
+00000000 00000065 00000143
+00000000 00000145 00000255
+00000000 00000257 000002f7
+00000000 <End of list>

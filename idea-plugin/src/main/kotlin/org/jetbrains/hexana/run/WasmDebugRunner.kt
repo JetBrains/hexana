@@ -26,16 +26,17 @@ import com.intellij.util.io.BaseOutputReader
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugProcessStarter
 import com.intellij.xdebugger.XDebugSession
+import org.jetbrains.hexana.shared.WasmDebugInfoLoad
 import org.jetbrains.hexana.shared.WasmRunInput
 import org.jetbrains.hexana.shared.buildWasmtimeGdbArgs
 import org.jetbrains.hexana.shared.looksLikeWamrDebugNotSupported
 import org.jetbrains.hexana.toCommonByteBuffer
 import org.jetbrains.hexana.wasisdk.WasiSdkOffer
 import java.io.File
+import java.io.IOException
 import java.net.ServerSocket
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * A [GenericProgramRunner] that handles the **Debug** executor for
@@ -57,7 +58,13 @@ import java.util.concurrent.TimeUnit
  * remote debug stub, then launches LLDB separately and connects to
  * the stub via `process connect --plugin wasm connect://<host>:<port>`.
  */
-class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
+class WasmDebugRunner internal constructor(
+    /** Null: the limits of the selected runtime. */
+    private val limits: DebugStartLimits?,
+) : GenericProgramRunner<RunnerSettings>() {
+
+    /** For the platform. */
+    constructor() : this(null)
 
     override fun getRunnerId(): String = RUNNER_ID
 
@@ -89,7 +96,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         // events, keeping the IDE responsive.
         val dwarfResolver = ProgressManager.getInstance()
             .runProcessWithProgressSynchronously(
-                ThrowableComputable { createDwarfResolver(configuration) },
+                ThrowableComputable { loadDebugInfo(configuration)?.resolver },
                 "Preparing Wasmtime debug session\u2026",
                 true,
                 environment.project,
@@ -179,7 +186,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      */
     internal class WamrPrepResult(
         val iwasmHandler: OSProcessHandler,
-        val dwarfResolver: WasmDwarfVariableResolver?,
+        val debugInfo: WasmDebugInfoLoad<WasmDwarfVariableResolver>?,
         val debugHost: String,
         val debugPort: Int,
         /** The LLDB that passed the start check. */
@@ -192,12 +199,14 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      */
     internal class WasmtimeGdbPrepResult(
         val wasmtimeHandler: OSProcessHandler,
-        val dwarfResolver: WasmDwarfVariableResolver?,
+        val debugInfo: WasmDebugInfoLoad<WasmDwarfVariableResolver>?,
         val debugHost: String,
         val debugPort: Int,
         val executedWasmPath: String?,
         /** The LLDB that passed the start check. */
         val lldbPath: String,
+        /** Whether Wasmtime said that its debug server listens. */
+        val serverAnnounced: Boolean,
     )
 
     /**
@@ -212,10 +221,19 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         configuration: WasmRunConfiguration,
         environment: ExecutionEnvironment,
     ): RunContentDescriptor? {
+        val launch = DebugLaunch()
+        return launch.guard { startWasmtimeGdbSession(configuration, environment, launch) }
+    }
+
+    private fun startWasmtimeGdbSession(
+        configuration: WasmRunConfiguration,
+        environment: ExecutionEnvironment,
+        launch: DebugLaunch,
+    ): RunContentDescriptor? {
         offerWasiSdkIfAbsent(environment.project, configuration)
         val prep = ProgressManager.getInstance()
             .runProcessWithProgressSynchronously(
-                ThrowableComputable { prepareWasmtimeGdbSession(configuration, environment) },
+                ThrowableComputable { prepareWasmtimeGdbSession(configuration, environment, launch) },
                 "Starting Wasmtime debug server…",
                 true,
                 environment.project,
@@ -231,6 +249,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                 LOG.info("Starting LLDB for Wasmtime gdbstub connection: ${prep.lldbPath}")
 
                 val lldbHandler = MostlySilentOSProcessHandler(lldbCommandLine)
+                launch.own("LLDB") { lldbHandler.endProcess() }
                 val lldb = LldbCommunicator(lldbHandler)
                 lldb.attachToProcessHandler()
 
@@ -267,8 +286,10 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     executedWasmPath = prep.executedWasmPath,
                     captureGdbstubAddress = configuration.gdbstubCaptureAddress,
                     lldbPath = prep.lldbPath,
+                    serverAnnounced = prep.serverAnnounced,
+                    limits = limits ?: DebugStartLimits.WASMTIME,
                 ).also {
-                    it.dwarfVariableResolver = prep.dwarfResolver
+                    it.useDebugInfo(prep.debugInfo, configuration, environment.project)
                 }
             }
         }
@@ -280,11 +301,12 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      * Performs all blocking preparatory work for a Wasmtime gdbstub debug
      * session: probes gdbstub capability and LLDB, picks a free port, launches
      * wasmtime with `-g <host>:<port>`, and waits for the readiness line.
-     * Intended to run inside a modal progress task.
+     * Intended to run inside a modal progress task. [launch] owns wasmtime.
      */
     internal fun prepareWasmtimeGdbSession(
         configuration: WasmRunConfiguration,
         environment: ExecutionEnvironment,
+        launch: DebugLaunch = DebugLaunch(),
     ): WasmtimeGdbPrepResult {
         val wasmtimePath = configuration.wasmtimePath.ifBlank {
             WasmRuntimeSettings.getInstance().effectiveWasmtimePath()
@@ -325,6 +347,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         LOG.info("Starting Wasmtime gdbstub: ${wasmtimeCommandLine.commandLineString}")
 
         val wasmtimeHandler = MostlySilentOSProcessHandler(wasmtimeCommandLine)
+        launch.own("Wasmtime") { wasmtimeHandler.endProcess() }
         ProcessTerminatedListener.attach(wasmtimeHandler)
 
         // Wait for wasmtime to print "Debugger listening on 127.0.0.1:<port>".
@@ -345,12 +368,10 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         })
         wasmtimeHandler.startNotify()
 
-        val ready = readyLatch.await(WASMTIME_GDB_READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        val readyWaitMs = (limits ?: DebugStartLimits.WASMTIME).readyWaitMs
+        val ready = readyLatch.awaitOrCancel(readyWaitMs)
         if (!ready) {
-            LOG.warn(
-                "Timed out waiting for Wasmtime gdbstub readiness " +
-                    "(${WASMTIME_GDB_READY_TIMEOUT_MS}ms). Proceeding anyway."
-            )
+            LOG.warn("Timed out waiting for Wasmtime gdbstub readiness (${readyWaitMs}ms). Proceeding anyway.")
         }
         if (wasmtimeHandler.isProcessTerminated) {
             val output = wasmtimeOutput.joinToString("").trim()
@@ -361,21 +382,30 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
             )
         }
 
-        val dwarfResolver = createDwarfResolver(configuration)
-
         return WasmtimeGdbPrepResult(
             wasmtimeHandler = wasmtimeHandler,
-            dwarfResolver = dwarfResolver,
+            debugInfo = loadDebugInfo(configuration),
             debugHost = debugHost,
             debugPort = debugPort,
             executedWasmPath = buildResult.executedWasmPath,
             lldbPath = lldbPath,
+            // The end of the process also ends the wait, but that is an error above.
+            serverAnnounced = ready,
         )
     }
 
     private fun doExecuteWamr(
         configuration: WasmRunConfiguration,
         environment: ExecutionEnvironment,
+    ): RunContentDescriptor? {
+        val launch = DebugLaunch()
+        return launch.guard { startWamrSession(configuration, environment, launch) }
+    }
+
+    private fun startWamrSession(
+        configuration: WasmRunConfiguration,
+        environment: ExecutionEnvironment,
+        launch: DebugLaunch,
     ): RunContentDescriptor? {
         offerWasiSdkIfAbsent(environment.project, configuration)
         // All blocking preparatory work (iwasm launch, server
@@ -384,7 +414,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         // IDE stays responsive while we wait.
         val prep = ProgressManager.getInstance()
             .runProcessWithProgressSynchronously(
-                ThrowableComputable { prepareWamrSession(configuration) },
+                ThrowableComputable { prepareWamrSession(configuration, launch) },
                 "Starting WAMR debug server\u2026",
                 true,
                 environment.project,
@@ -401,6 +431,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                 LOG.info("Starting LLDB for WAMR remote connection")
 
                 val lldbHandler = OSProcessHandler(lldbCommandLine)
+                launch.own("LLDB") { lldbHandler.endProcess() }
 
                 val lldb = LldbCommunicator(lldbHandler)
                 lldb.attachToProcessHandler()
@@ -429,8 +460,9 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     executedWasmPath = configuration.wasmFilePath.takeIf { it.isNotBlank() },
                     engine = WasmEngine.WAMR,
                     lldbPath = prep.lldbPath,
+                    limits = limits ?: DebugStartLimits.WAMR,
                 ).also {
-                    it.dwarfVariableResolver = prep.dwarfResolver
+                    it.useDebugInfo(prep.debugInfo, configuration, environment.project)
                 }
             }
         }
@@ -443,10 +475,11 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
      * session: checks LLDB, launches iwasm, waits for the debug server to
      * become ready, and pre-parses DWARF metadata. This method
      * is intended to run inside a modal progress task so the
-     * EDT stays responsive.
+     * EDT stays responsive. [launch] owns iwasm.
      */
     internal fun prepareWamrSession(
         configuration: WasmRunConfiguration,
+        launch: DebugLaunch = DebugLaunch(),
     ): WamrPrepResult {
         val debugHost = WamrDebugCommandLineState.DEFAULT_DEBUG_HOST
         val debugPort = allocateFreePort()
@@ -479,6 +512,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         LOG.info("Starting WAMR debug server: ${iwasmCommandLine.commandLineString}")
 
         val iwasmHandler = OSProcessHandler(iwasmCommandLine)
+        launch.own("WAMR") { iwasmHandler.endProcess() }
         ProcessTerminatedListener.attach(iwasmHandler)
 
         // Wait for the WAMR debug server to start listening
@@ -507,13 +541,12 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         })
         iwasmHandler.startNotify()
 
-        val serverReady = serverReadyLatch.await(
-            WAMR_DEBUG_SERVER_READY_TIMEOUT_MS, TimeUnit.MILLISECONDS
-        )
+        val readyWaitMs = (limits ?: DebugStartLimits.WAMR).readyWaitMs
+        val serverReady = serverReadyLatch.awaitOrCancel(readyWaitMs)
         if (!serverReady) {
             LOG.warn(
                 "Timed out waiting for WAMR debug server to start " +
-                    "listening (${WAMR_DEBUG_SERVER_READY_TIMEOUT_MS}ms). " +
+                    "listening (${readyWaitMs}ms). " +
                     "Proceeding with LLDB connection anyway."
             )
         }
@@ -543,47 +576,38 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
             throw ExecutionException(details)
         }
 
-        val dwarfResolver = createDwarfResolver(configuration)
-
         return WamrPrepResult(
             iwasmHandler = iwasmHandler,
-            dwarfResolver = dwarfResolver,
+            debugInfo = loadDebugInfo(configuration),
             debugHost = buildResult.debugHost,
             debugPort = buildResult.debugPort,
             lldbPath = lldbPath,
         )
     }
 
-    private fun createDwarfResolver(configuration: WasmRunConfiguration): WasmDwarfVariableResolver? {
-        return try {
-            val wasmFile = File(configuration.wasmFilePath)
-            if (wasmFile.exists()) {
-                WasmDwarfVariableResolver.create(wasmFile.readBytes())
-            } else null
-        } catch (e: Exception) {
-            LOG.debug("Failed to create DWARF variable resolver: ${e.message}")
+    /** Null if there is no module file to read. */
+    private fun loadDebugInfo(configuration: WasmRunConfiguration): WasmDebugInfoLoad<WasmDwarfVariableResolver>? {
+        val bytes = try {
+            File(configuration.wasmFilePath).takeIf { it.exists() }?.readBytes()
+        } catch (e: IOException) {
+            LOG.warn("Failed to read ${configuration.wasmFilePath} for its debug info", e)
             null
-        }
+        } ?: return null
+        return WasmDwarfVariableResolver.load(bytes, ProgressManager::checkCanceled)
+    }
+
+    private fun WasmDebugProcess.useDebugInfo(
+        debugInfo: WasmDebugInfoLoad<WasmDwarfVariableResolver>?,
+        configuration: WasmRunConfiguration,
+        project: Project,
+    ) {
+        if (debugInfo == null) return
+        useDebugInfo(debugInfo, DebugInfoNotice(project, File(configuration.wasmFilePath).name, DebugInfoNotice.Kind.LLDB))
     }
 
     companion object {
         private val LOG = Logger.getInstance(WasmDebugRunner::class.java)
         const val RUNNER_ID = "WasmDebugRunner"
-
-        /**
-         * Maximum time to wait for the WAMR debug server to print its
-         * "Debug server listening on ..." message. If the timeout
-         * expires, the connection attempt proceeds anyway (the connect
-         * retry loop in [WamrDebugProcess] will handle the failure).
-         */
-        private const val WAMR_DEBUG_SERVER_READY_TIMEOUT_MS = 10_000L
-
-        /**
-         * Maximum time to wait for Wasmtime to print "Debugger listening on"
-         * when started with the gdbstub flag. If the timeout expires the
-         * connection attempt proceeds anyway.
-         */
-        private const val WASMTIME_GDB_READY_TIMEOUT_MS = 15_000L
 
         private const val PROBE_TIMEOUT_MS = 10_000
 

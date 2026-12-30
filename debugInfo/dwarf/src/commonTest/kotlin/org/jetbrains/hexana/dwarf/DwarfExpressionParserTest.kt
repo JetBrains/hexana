@@ -348,6 +348,73 @@ class DwarfExpressionParserTest {
         assertIs<DwarfExprOp.Other>(result.operations[2]) // DW_OP_plus
     }
 
+    // --- Indexes of .debug_addr ---
+
+    private val addresses = mapOf(2uL to 0x404uL, 300uL to 0xfffffff0uL)
+
+    @Test
+    fun parseAddrx() {
+        // DW_OP_addrx (0xa1) + ULEB128 index
+        val near = DwarfExpressionParser.parse(byteArrayOf(0xA1.toByte(), 0x02), 4, addresses::get)
+        val far = DwarfExpressionParser.parse(byteArrayOf(0xA1.toByte(), 0xAC.toByte(), 0x02), 4, addresses::get)
+        assertEquals(listOf<DwarfExprOp>(DwarfExprOp.Address(0x404)), near.operations)
+        assertEquals(listOf<DwarfExprOp>(DwarfExprOp.Address(0xfffffff0L)), far.operations)
+    }
+
+    @Test
+    fun parseConstx() {
+        // DW_OP_constx (0xa2) + ULEB128 index, DW_OP_stack_value
+        val result = DwarfExpressionParser.parse(byteArrayOf(0xA2.toByte(), 0x02, 0x9F.toByte()), 4, addresses::get)
+        assertEquals(listOf(DwarfExprOp.ConstUnsigned(0x404), DwarfExprOp.StackValue), result.operations)
+    }
+
+    @Test
+    fun parseIndexWithoutEntry() {
+        val address = DwarfExpressionParser.parse(byteArrayOf(0xA1.toByte(), 0x07), 4, addresses::get)
+        val constant = DwarfExpressionParser.parse(byteArrayOf(0xA2.toByte(), 0x07, 0x9F.toByte()), 4, addresses::get)
+        val noTable = DwarfExpressionParser.parse(byteArrayOf(0xA1.toByte(), 0x02))
+        assertEquals(listOf<DwarfExprOp>(DwarfExprOp.UnresolvedIndex(0xA1u, 7)), address.operations)
+        assertEquals(listOf(DwarfExprOp.UnresolvedIndex(0xA2u, 7), DwarfExprOp.StackValue), constant.operations)
+        assertEquals(listOf<DwarfExprOp>(DwarfExprOp.UnresolvedIndex(0xA1u, 2)), noTable.operations)
+    }
+
+    // --- Operations without a model ---
+
+    @Test
+    fun parseGoesOnAfterOperationsOfKnownLength() {
+        val withoutOperands = (0x12..0x14) + (0x16..0x17) + (0x19..0x22) + (0x24..0x27) + (0x29..0x2e) + listOf(0x96, 0x97, 0x9b)
+        val operands = withoutOperands.associateWith { 0 } + mapOf(0x15 to 1, 0x2f to 2, 0x28 to 2) // pick, skip, bra
+        for ((opcode, length) in operands) {
+            // The operand bytes are 0x9f, so a reader that does not skip them sees DW_OP_stack_value.
+            val bytes = byteArrayOf(opcode.toByte()) + ByteArray(length) { 0x9F.toByte() } + byteArrayOf(0x91.toByte(), 0x04)
+            assertEquals(
+                listOf(DwarfExprOp.Other(opcode.toUByte()), DwarfExprOp.FrameBaseOffset(4)),
+                DwarfExpressionParser.parse(bytes).operations,
+                "operation 0x${opcode.toString(16)}",
+            )
+        }
+    }
+
+    @Test
+    fun parseStopsAtOperationOfUnknownLength() {
+        // implicit_pointer, entry_value, const_type, regval_type, convert, GNU_entry_value and a code nobody knows
+        for (opcode in listOf(0xa0, 0xa3, 0xa4, 0xa5, 0xa8, 0xf3, 0xe7)) {
+            val bytes = byteArrayOf(0x91.toByte(), 0x04, opcode.toByte(), 0x01, 0x9F.toByte())
+            assertEquals(
+                listOf(DwarfExprOp.FrameBaseOffset(4), DwarfExprOp.Other(opcode.toUByte())),
+                DwarfExpressionParser.parse(bytes).operations,
+                "operation 0x${opcode.toString(16)}",
+            )
+        }
+    }
+
+    @Test
+    fun implicitValueLongerThanTheExpressionIsNotAllocated() {
+        // DW_OP_implicit_value (0x9e) + ULEB128 length 0x7ffffff0
+        val bytes = byteArrayOf(0x9E.toByte(), 0xF0.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x07, 0x01)
+        assertFailsWith<Exception>("an allocation of this size is an OutOfMemoryError") { DwarfExpressionParser.parse(bytes) }
+    }
+
     // --- Describe method ---
 
     @Test

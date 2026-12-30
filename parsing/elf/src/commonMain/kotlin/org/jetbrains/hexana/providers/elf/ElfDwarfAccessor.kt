@@ -8,6 +8,7 @@ import org.jetbrains.hexana.dwarf.DwarfLineSection
 import org.jetbrains.hexana.dwarf.DwarfLineStrSection
 import org.jetbrains.hexana.dwarf.DwarfLocSection
 import org.jetbrains.hexana.dwarf.DwarfSection
+import org.jetbrains.hexana.dwarf.DwarfStrOffsetsSection
 import org.jetbrains.hexana.dwarf.DwarfStrSection
 
 /**
@@ -36,6 +37,7 @@ class ElfDwarfAccessor(
             ".debug_line_str" -> DwarfLineStrSection(start, size, this)
             ".debug_addr" -> DwarfAddressSection(start, size, this)
             ".debug_loc" -> DwarfLocSection(start, size, this)
+            ".debug_str_offsets" -> DwarfStrOffsetsSection(start, size, this)
             else -> DwarfSection(start, size, this)
         }
     }

@@ -120,6 +120,7 @@ internal class WasmExecutionStack(
             lldb = lldb,
             frameIndex = frameIndex,
             dwarfVariableResolver = dwarfVariableResolver,
+            missing = debugProcess?.missingDebugInfo.orEmpty(),
             engine = debugProcess?.engine ?: WasmEngine.WASMTIME,
             guestOnly = debugProcess?.guestOnlyDebugging ?: false,
         )

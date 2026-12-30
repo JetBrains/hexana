@@ -1,6 +1,8 @@
 package org.jetbrains.hexana.run
 
 import com.intellij.testFramework.UsefulTestCase
+import org.jetbrains.hexana.dwarf.UnsupportedDwarfFormException
+import org.jetbrains.hexana.shared.WasmDebugInfoPart
 import java.io.File
 
 class WasmDwarfVariableResolverTest : UsefulTestCase() {
@@ -185,6 +187,161 @@ class WasmDwarfVariableResolverTest : UsefulTestCase() {
         assertFalse(
             "full wasm-bindgen wrapper should NOT have a DWARF subprogram",
             resolver.hasDwarfSubprogram(fullWrapper),
+        )
+    }
+
+    // ── C fixtures with DWARF 4 and 5 ───────────────────────────────
+
+    fun testLocationsInUnoptimizedModules() {
+        for (module in listOf("c-dwarf5-O0", "c-dwarf4-O0", "c-dwarf5-two-units")) assertLocations(module)
+    }
+
+    fun testLocationsInAnOptimizedModule() = assertLocations("c-dwarf5-O2")
+
+    private fun assertLocations(module: String) {
+        val load = WasmDwarfVariableResolver.load(WasmDebugFixtures.bytes(module))
+        assertEquals(module, emptySet<WasmDebugInfoPart>(), load.missing)
+        assertEquals(module, 0, load.failedUnits)
+        assertNull(module, load.firstCause)
+        val resolver = load.resolver!!
+
+        val variables = WasmDebugFixtures.facts(module).filter { it.kind == "variable" }
+        assertTrue(module, variables.isNotEmpty())
+        for ((_, function, name, value) in variables) {
+            val place = "$name of $function in $module"
+            val expected = when {
+                value.startsWith("fbreg") -> "DW_OP_fbreg(${value.removePrefix("fbreg+")})"
+                value.startsWith("local") -> "wasm-local[${value.removePrefix("local")}]"
+                else -> null
+            }
+            assertEquals(place, expected, resolver.describeVariableLocation(name, function)?.substringBefore(", "))
+            assertEquals(place, expected != null, resolver.hasLocationMetadata(name, function))
+            assertTrue(place, resolver.isKnownInDwarf(name, function))
+        }
+        for ((_, _, name, value) in WasmDebugFixtures.facts(module).filter { it.kind == "global" }) {
+            assertEquals("DW_OP_addr($value)", resolver.describeVariableLocation(name, null))
+        }
+        // Variables of inlined calls do not belong to the function around them.
+        for ((_, path, name) in WasmDebugFixtures.facts(module).filter { it.kind == "inlined-variable" }) {
+            assertFalse("$name of $path in $module", resolver.isKnownInDwarf(name, path.substringBefore('/')))
+        }
+    }
+
+    fun testNoNamesAreGuessedNextToUnreadLocations() {
+        val bytes = WasmDebugFixtures.bytes("c-dwarf5-O2")
+        val resolver = WasmDwarfVariableResolver.create(bytes)!!
+
+        assertEquals(mapOf(0L to "left", 1L to "right"), resolver.buildWasmLocalToNameMap("add"))
+        assertEquals(mapOf(0L to "seed"), resolver.buildWasmLocalToNameMap("mix"))
+        assertEquals(emptyMap<Long, String>(), resolver.buildWasmLocalToNameMap("_start"))
+        assertEquals(emptyMap<Long, String>(), resolver.buildWasmLocalToNameMap("scale"))
+        for (function in WasmDebugFixtures.functions("c-dwarf5-O2")) {
+            assertTrue(function.name, resolver.hasUnreadVariables(function.name))
+            assertTrue(function.name, resolver.hasUnreadVariables(function.name, moduleOffset(bytes, function.middle)))
+        }
+    }
+
+    fun testUnsupportedFormIsReported() {
+        val load = WasmDwarfVariableResolver.load(WasmDebugFixtures.bytes("broken/unsupported-form"))
+
+        assertTrue("${load.missing}", WasmDebugInfoPart.VARIABLES in load.missing)
+        assertFalse("${load.missing}", WasmDebugInfoPart.SOURCE_POSITIONS in load.missing)
+        assertEquals(1, load.failedUnits)
+        assertInstanceOf(load.firstCause, UnsupportedDwarfFormException::class.java)
+    }
+
+    fun testUnreadLineTablesAreReported() {
+        for (module in listOf("broken/line-table", "broken/one-line-table")) {
+            val load = WasmDwarfVariableResolver.load(WasmDebugFixtures.bytes(module))
+            assertEquals(module, setOf(WasmDebugInfoPart.SOURCE_POSITIONS), load.missing)
+            assertEquals(module, "DW_OP_fbreg(12)", load.resolver!!.describeVariableLocation("left", "add"))
+        }
+    }
+
+    fun testUnreadUnitGetsNoNamesOfAnotherUnit() {
+        val bytes = WasmDebugFixtures.bytes("broken/one-unit-unsupported")
+        val load = WasmDwarfVariableResolver.load(bytes)
+        assertTrue("${load.missing}", WasmDebugInfoPart.VARIABLES in load.missing)
+        assertEquals(1, load.failedUnits)
+        val resolver = load.resolver!!
+        val functions = WasmDebugFixtures.functions("c-dwarf5-two-units").associateBy { it.name }
+        val inAdd = moduleOffset(bytes, functions.getValue("add").middle)
+        val inAddTwice = moduleOffset(bytes, functions.getValue("add_twice").middle)
+
+        val names = mapOf(0L to "left", 1L to "right", 2L to "sum")
+        assertEquals(names, resolver.buildWasmLocalToNameMap("add"))
+        assertEquals(names, resolver.buildWasmLocalToNameMap("add", inAdd))
+        assertEquals(names, resolver.buildWasmLocalToNameMapByOffset(inAdd))
+        assertFalse(resolver.hasUnreadVariables("add", inAdd))
+
+        assertEquals(emptyMap<Long, String>(), resolver.buildWasmLocalToNameMap("add_twice"))
+        assertEquals(emptyMap<Long, String>(), resolver.buildWasmLocalToNameMap("add_twice", inAddTwice))
+        assertEquals(emptyMap<Long, String>(), resolver.buildWasmLocalToNameMapByOffset(inAddTwice))
+        assertFalse(resolver.isKnownInDwarf("left", "add_twice"))
+        assertNull(resolver.describeVariableLocation("left", "add_twice"))
+    }
+
+    fun testModuleWithoutDebugInfoMissesNothing() {
+        val load = WasmDwarfVariableResolver.load(loadWasmResource("string.wasm"))
+        assertNull(load.resolver)
+        assertEquals(emptySet<WasmDebugInfoPart>(), load.missing)
+        assertNull(load.firstCause)
+    }
+
+    /** What is missing in a component belongs to the embedded module that has the debug info. */
+    fun testUnreadPartOfAComponentIsReported() {
+        val component = WasmComponentTestBuilder.component(
+            loadWasmResource("string.wasm"),
+            WasmDebugFixtures.bytes("broken/unsupported-form"),
+        )
+        val load = WasmDwarfVariableResolver.load(component)
+        assertTrue("${load.missing}", WasmDebugInfoPart.VARIABLES in load.missing)
+    }
+
+    // ── Functions that the linker removed ───────────────────────────
+
+    /** `removed_by_linker` stands before `add` in the debug info, and its range covers `add`. */
+    fun testFunctionsShowTheirOwnNamesNextToARemovedFunction() {
+        for ((module, factsOf) in MODULES_WITH_A_REMOVED_FUNCTION) {
+            val bytes = WasmDebugFixtures.bytes(module)
+            val resolver = WasmDwarfVariableResolver.create(bytes)!!
+            for (function in WasmDebugFixtures.functions(factsOf)) {
+                // All variables live in memory, so the locals get the names by position, parameters first.
+                val names = WasmDebugFixtures.facts(factsOf).filter { it.kind == "variable" && it.function == function.name }
+                    .mapIndexed { index, fact -> index.toLong() to fact.name }.toMap()
+                assertEquals("${function.name} in $module", names, resolver.buildWasmLocalToNameMap(function.name))
+                for (offset in listOf(function.start, function.middle).map { moduleOffset(bytes, it) }) {
+                    val place = "${function.name} at $offset in $module"
+                    assertEquals(place, names, resolver.buildWasmLocalToNameMapByOffset(offset))
+                    assertEquals(place, names, resolver.buildWasmLocalToNameMap(function.name, offset))
+                }
+            }
+            assertFalse(module, resolver.hasDwarfSubprogram("removed_by_linker"))
+            assertEquals(module, emptyMap<Long, String>(), resolver.buildWasmLocalToNameMap("removed_by_linker"))
+        }
+    }
+
+    fun testFunctionsNextToARemovedFunctionHaveNoUnreadVariables() {
+        for ((module, factsOf) in MODULES_WITH_A_REMOVED_FUNCTION) {
+            val bytes = WasmDebugFixtures.bytes(module)
+            val resolver = WasmDwarfVariableResolver.create(bytes)!!
+            for (function in WasmDebugFixtures.functions(factsOf)) {
+                assertFalse("${function.name} in $module", resolver.hasUnreadVariables(function.name))
+                for (offset in listOf(function.start, function.middle).map { moduleOffset(bytes, it) }) {
+                    assertFalse("${function.name} at $offset in $module", resolver.hasUnreadVariables(function.name, offset))
+                }
+            }
+        }
+    }
+
+    private fun moduleOffset(module: ByteArray, codeOffset: ULong): Int = (WasmDebugFixtures.codeStart(module) + codeOffset).toInt()
+
+    private companion object {
+        /** Each module with the fixture that has the expected values. */
+        val MODULES_WITH_A_REMOVED_FUNCTION = mapOf(
+            "c-dwarf5-O0" to "c-dwarf5-O0",
+            "c-dwarf4-O0" to "c-dwarf4-O0",
+            "broken/removed-at-zero" to "c-dwarf5-O0",
         )
     }
 

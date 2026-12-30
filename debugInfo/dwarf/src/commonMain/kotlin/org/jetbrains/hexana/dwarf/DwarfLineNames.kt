@@ -2,16 +2,27 @@ package org.jetbrains.hexana.dwarf
 
 import org.jetbrains.hexana.io.CommonByteBuffer
 
-/** Value of a string attribute or line table entry; null when Hexana cannot read it. */
-internal fun CommonByteBuffer.dwarfString(form: Form, value: Any, accessor: DwarfAccessor): String? {
-    val section = when (form) {
-        Form.DW_FORM_string -> return value as? String
-        Form.DW_FORM_line_strp -> accessor.section(".debug_line_str") as? DwarfStringSection
-        Form.DW_FORM_strp -> accessor.debugStrSection()
-        // The strx forms need a base offset that the line table header does not carry, strp_sup points into another file.
-        else -> null
-    } ?: return null
-    val offset = dwarfUnsignedValue(value) ?: return null
+/**
+ * Value of a string attribute or line table entry; null when Hexana cannot read it.
+ *
+ * [offsetOfIndex] finds the offset in `.debug_str` for a `strx` form. It needs a base that only a unit has, so the names of
+ * a line table are read without it.
+ */
+internal fun CommonByteBuffer.dwarfString(
+    form: Form,
+    value: Any,
+    accessor: DwarfAccessor,
+    offsetOfIndex: (ULong) -> ULong? = { null },
+): String? {
+    val number = dwarfUnsignedValue(value)
+    val (section, offset) = when {
+        form == Form.DW_FORM_string -> return value as? String
+        form == Form.DW_FORM_line_strp -> accessor.section(".debug_line_str") as? DwarfStringSection to number
+        form == Form.DW_FORM_strp -> accessor.debugStrSection() to number
+        form.isStringIndex -> accessor.debugStrSection() to number?.let(offsetOfIndex)
+        else -> return null // strp_sup points into another file
+    }
+    if (section == null || offset == null) return null
     return with(section) { stringAt(offset) }
 }
 
