@@ -75,5 +75,5 @@ private fun notifyRun(project: Project, type: NotificationType, title: String, c
  * Balloons show HTML, while file names, import names and the output of tools are plain text. Quotes stay as they are:
  * the text never stands in an attribute, and the notification log would show the entities.
  */
-private fun escapeMarkup(text: String): String =
+internal fun escapeMarkup(text: String): String =
     StringUtil.replace(text, listOf("&", "<", ">"), listOf("&amp;", "&lt;", "&gt;"))

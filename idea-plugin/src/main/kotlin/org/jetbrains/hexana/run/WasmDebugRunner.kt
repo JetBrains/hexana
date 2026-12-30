@@ -102,8 +102,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     WasmRuntimeSettings.getInstance().effectiveWasmtimePath()
                 }
 
-                val lldbExe = resolveLldbPath(configuration)
-                notifyIfLldbMissing(environment.project, lldbExe)
+                val lldbExe = resolveLldb(configuration).path
                 val commandLine = GeneralCommandLine().apply {
                     exePath = lldbExe
                     addParameters(
@@ -183,6 +182,8 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val dwarfResolver: WasmDwarfVariableResolver?,
         val debugHost: String,
         val debugPort: Int,
+        /** The LLDB that passed the start check. */
+        val lldbPath: String,
     )
 
     /**
@@ -195,12 +196,14 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val debugHost: String,
         val debugPort: Int,
         val executedWasmPath: String?,
+        /** The LLDB that passed the start check. */
+        val lldbPath: String,
     )
 
     /**
      * Launches a Wasmtime gdbstub debug session.
      *
-     * 1. Probes whether the configured wasmtime supports `-g` (gdbstub).
+     * 1. Probes whether the configured wasmtime supports `-g` (gdbstub) and whether LLDB starts.
      * 2. Starts wasmtime with `-g <host>:<port>` in a modal progress task.
      * 3. Waits for "Debugger listening on" in wasmtime output.
      * 4. Starts a plain LLDB and connects via `process connect --plugin wasm`.
@@ -220,14 +223,12 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
 
         val starter = object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess {
-                val lldbExe = resolveLldbPath(configuration)
-                notifyIfLldbMissing(environment.project, lldbExe)
                 val lldbCommandLine = GeneralCommandLine().apply {
-                    exePath = lldbExe
+                    exePath = prep.lldbPath
                     withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.CONSOLE)
                 }
 
-                LOG.info("Starting LLDB for Wasmtime gdbstub connection: $lldbExe")
+                LOG.info("Starting LLDB for Wasmtime gdbstub connection: ${prep.lldbPath}")
 
                 val lldbHandler = MostlySilentOSProcessHandler(lldbCommandLine)
                 val lldb = LldbCommunicator(lldbHandler)
@@ -265,6 +266,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     debugPort = prep.debugPort,
                     executedWasmPath = prep.executedWasmPath,
                     captureGdbstubAddress = configuration.gdbstubCaptureAddress,
+                    lldbPath = prep.lldbPath,
                 ).also {
                     it.dwarfVariableResolver = prep.dwarfResolver
                 }
@@ -276,7 +278,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
 
     /**
      * Performs all blocking preparatory work for a Wasmtime gdbstub debug
-     * session: probes gdbstub capability, picks a free port, launches
+     * session: probes gdbstub capability and LLDB, picks a free port, launches
      * wasmtime with `-g <host>:<port>`, and waits for the readiness line.
      * Intended to run inside a modal progress task.
      */
@@ -290,6 +292,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
 
         // Probe whether this wasmtime version supports the gdbstub flag.
         probeWasmtimeGdbSupport(wasmtimePath, configuration.workingDirectory)
+        val lldbPath = checkedLldbPath(environment.project, resolveLldb(configuration))
 
         // Pick a free ephemeral port the same way WAMR does.
         val debugHost = WamrDebugCommandLineState.DEFAULT_DEBUG_HOST
@@ -366,6 +369,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
             debugHost = debugHost,
             debugPort = debugPort,
             executedWasmPath = buildResult.executedWasmPath,
+            lldbPath = lldbPath,
         )
     }
 
@@ -389,10 +393,8 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val starter = object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess {
                 // Step 2: Start LLDB (no inferior — we'll connect remotely)
-                val lldbExe = resolveLldbPath(configuration)
-                notifyIfLldbMissing(environment.project, lldbExe)
                 val lldbCommandLine = GeneralCommandLine().apply {
-                    exePath = lldbExe
+                    exePath = prep.lldbPath
                     withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.CONSOLE)
                 }
 
@@ -426,6 +428,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                     debugPort = prep.debugPort,
                     executedWasmPath = configuration.wasmFilePath.takeIf { it.isNotBlank() },
                     engine = WasmEngine.WAMR,
+                    lldbPath = prep.lldbPath,
                 ).also {
                     it.dwarfVariableResolver = prep.dwarfResolver
                 }
@@ -437,7 +440,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
 
     /**
      * Performs all blocking preparatory work for a WAMR debug
-     * session: launches iwasm, waits for the debug server to
+     * session: checks LLDB, launches iwasm, waits for the debug server to
      * become ready, and pre-parses DWARF metadata. This method
      * is intended to run inside a modal progress task so the
      * EDT stays responsive.
@@ -454,6 +457,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
         // With stubs iwasm starts in their temp directory, where a relative path cannot
         // name it anyway, so the configured working directory is the one to probe in.
         probeWamrDebugSupport(iwasmPath, configuration.workingDirectory)
+        val lldbPath = checkedLldbPath(configuration.project, resolveLldb(configuration))
         val buildResult = WamrDebugCommandLineState.buildWamrArguments(configuration, debugHost, debugPort)
 
         // Step 1: Start iwasm with debug server
@@ -546,6 +550,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
             dwarfResolver = dwarfResolver,
             debugHost = buildResult.debugHost,
             debugPort = buildResult.debugPort,
+            lldbPath = lldbPath,
         )
     }
 
@@ -595,8 +600,44 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
          */
         private val WASMTIME_RUN_USAGE_LINE = Regex("""^Usage: .+ run \[OPTIONS]""", RegexOption.MULTILINE)
 
-        /** Default LLDB executable name, resolved via PATH. */
-        internal val DEFAULT_LLDB_PATH = if (SystemInfo.isWindows) "lldb.exe" else "lldb"
+        /** Default LLDB executable name, resolved via PATH. Replaced in tests: most computers have an `lldb`. */
+        internal var DEFAULT_LLDB_PATH = if (SystemInfo.isWindows) "lldb.exe" else "lldb"
+
+        /** What [findDefaultLldb] asks. Replaced in tests, so that they do not depend on the LLDB of the computer. */
+        internal var defaultLldbLookup: () -> String? = {
+            val lldb = resolveDefaultLldbPath()
+            if (lldb.contains('/') || lldb.contains('\\')) lldb else PathEnvironmentVariableUtil.findInPath(lldb)?.absolutePath
+        }
+
+        /** The full path of the LLDB found on this computer, or `null` if there is none. */
+        internal fun findDefaultLldb(): String? = defaultLldbLookup()
+
+        /**
+         * The LLDB for [configuration] and the reason.
+         *
+         * WAMR debugging requires LLDB 22+ which includes the Wasm process plugin. On macOS the
+         * system LLDB (Apple's build) does not include this plugin, so users need the LLDB of a
+         * wasi-sdk or a standalone LLVM/LLDB build (e.g. via Homebrew).
+         */
+        internal fun resolveLldb(configuration: WasmRunConfiguration): ResolvedLldb =
+            WasmRuntimeSettings.getInstance().resolveLldb(configuration.lldbPath)
+
+        /**
+         * The path of [lldb] if it starts, see [findLldbStartProblem]. Otherwise throws an [ExecutionException]
+         * whose message is notification content. Blocks; not for the EDT.
+         */
+        internal fun checkedLldbPath(project: Project, lldb: ResolvedLldb): String {
+            val problem = findLldbStartProblem(lldb.path) ?: return lldb.path
+            // A download helps only if no path is set: a set path wins over the wasi-sdk.
+            if (lldb.source == LldbSource.NOT_FOUND) WasiSdkOffer.showLldbMissingNotification(project)
+            val settings = WasmRuntimeSettings.getInstance()
+            val afterClearing = when (lldb.source) {
+                LldbSource.RUN_CONFIGURATION -> settings.resolveLldb()
+                LldbSource.SETTINGS -> settings.resolveLldbWithoutSettingsPath()
+                LldbSource.WASI_SDK, LldbSource.DEFAULT, LldbSource.NOT_FOUND -> null
+            }
+            throw ExecutionException(toNotificationContent(problem.describe(lldb, afterClearing)))
+        }
 
         internal const val DISABLE_EXTERNAL_SYMBOL_LOOKUP_COMMAND =
             "settings set symbols.enable-external-lookup false"
@@ -688,34 +729,8 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                 .map { it.second }
         }
 
-        /**
-         * Resolves the LLDB executable path from the run configuration.
-         *
-         * WAMR debugging requires LLDB 22+ which includes the Wasm
-         * process plugin. On macOS the system LLDB (Apple's build)
-         * does not include this plugin, so users must install a
-         * standalone LLVM/LLDB build (e.g. via Homebrew) and point
-         * the configuration to it.
-         */
-        fun resolveLldbPath(configuration: WasmRunConfiguration): String {
-            val configured = configuration.lldbPath.trim()
-            if (configured.isNotBlank()) return configured
-            return WasmRuntimeSettings.getInstance().effectiveLldbPath()
-        }
-
-        /**
-         * Shows the wasi-sdk download offer when the resolved LLDB command
-         * cannot start: an explicit path that does not exist, or a bare
-         * command name absent from PATH. Informational only; the session
-         * start proceeds and fails with the usual platform error.
-         */
-        internal fun notifyIfLldbMissing(project: Project, lldbExe: String) {
-            if (isLldbCommandMissing(lldbExe)) {
-                WasiSdkOffer.showLldbMissingNotification(project)
-            }
-        }
-
-        private fun isLldbCommandMissing(lldbExe: String): Boolean =
+        /** Whether [lldbExe] is a path to no file, or a bare command name absent from PATH. */
+        internal fun isLldbCommandMissing(lldbExe: String): Boolean =
             if (lldbExe.contains('/') || lldbExe.contains('\\')) {
                 !File(lldbExe).exists()
             } else {
@@ -730,7 +745,7 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
          * Offers the wasi-sdk download once per IDE session when a wasm debug
          * session starts with no managed wasi-sdk installed and no explicit
          * LLDB path configured (per run configuration or in settings). Skipped
-         * when LLDB cannot be found at all, because [notifyIfLldbMissing]
+         * when LLDB cannot be found at all, because [checkedLldbPath]
          * already shows the actionable warning for that case. Checks run on a
          * pooled thread; the debug session is never blocked.
          */
@@ -796,12 +811,11 @@ class WasmDebugRunner : GenericProgramRunner<RunnerSettings>() {
                 "Use an iwasm built with WAMR_BUILD_DEBUG_INTERP=1."
 
         /** A bare command name with the file it stands for on PATH; anything else unchanged. */
-        internal fun displayedPath(executable: String): String =
-            if (executable.contains('/') || executable.contains('\\')) {
-                executable
-            } else {
-                PathEnvironmentVariableUtil.findInPath(executable)?.absolutePath ?: executable
-            }
+        internal fun displayedPath(executable: String, findInPath: (String) -> String? = ::findInPath): String =
+            if (executable.contains('/') || executable.contains('\\')) executable else findInPath(executable) ?: executable
+
+        /** The full path of the file that [command] stands for on PATH, or `null`. Reads the folders of PATH; not for the EDT. */
+        internal fun findInPath(command: String): String? = PathEnvironmentVariableUtil.findInPath(command)?.absolutePath
 
         /** Stdout and stderr of a short probe command, or `null` when it cannot be run. */
         private fun readOutput(workingDirectory: String, executable: String, vararg parameters: String): String? = try {

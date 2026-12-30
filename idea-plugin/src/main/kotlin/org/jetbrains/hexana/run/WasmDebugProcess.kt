@@ -19,6 +19,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.util.concurrency.EdtExecutorService
+import com.intellij.util.concurrency.ThreadingAssertions
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebugSessionListener
@@ -31,6 +32,7 @@ import com.intellij.xdebugger.evaluation.EvaluationMode
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.frame.XSuspendContext
 import com.intellij.xdebugger.ui.XDebugTabLayouter
+import org.jetbrains.hexana.HexanaBundle
 import org.jetbrains.hexana.breakpoints.BinaryBreakpointRegistry
 import org.jetbrains.hexana.breakpoints.BinaryExecutionNavigator
 import org.jetbrains.hexana.breakpoints.BinaryExecutionPosition
@@ -68,6 +70,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Where a stop is in wasm terms, as translated from the native/stub PC.
@@ -109,7 +112,20 @@ open class WasmDebugProcess(
      * disassembly tab with per-instruction highlight; null disables it.
      */
     internal val executedWasmPath: String? = null,
+    /** The started LLDB, named in the message when it ends while connecting. */
+    private val lldbPath: String? = null,
 ) : XDebugProcess(session) {
+
+    // These stand above sessionProcessHandler, because its listener can run during construction.
+
+    /** The user or the IDE asked for the end, so the end of LLDB is no news. */
+    @Volatile
+    private var stopRequested = false
+
+    @Volatile
+    private var connectedToDebugServer = false
+
+    private val lldbEndReported = AtomicBoolean(false)
 
     /**
      * Mirrors CdpDebugProcess's session handler. The debugger must expose an
@@ -127,11 +143,13 @@ open class WasmDebugProcess(
         }
 
         override fun destroyProcessImpl() {
+            stopRequested = true
             if (detachOnStop) detachFromDebuggee() else processHandler.destroyProcess()
             notifyProcessTerminated(0)
         }
 
         override fun detachProcessImpl() {
+            stopRequested = true
             if (detachOnStop) detachFromDebuggee() else processHandler.detachProcess()
             notifyProcessDetached()
         }
@@ -144,9 +162,49 @@ open class WasmDebugProcess(
     }.also { wrapper ->
         processHandler.addProcessListener(object : ProcessAdapter() {
             override fun processTerminated(event: ProcessEvent) {
+                reportLldbEnd(event.exitCode)
                 finishSessionWhenDebugTabMounted(event.exitCode)
             }
         })
+    }
+
+    /** Tells the user, once, that LLDB ended by itself before it was connected to the debug server. */
+    private fun reportLldbEnd(exitCode: Int) {
+        if (!deferBreakpointsToLldb || connectedToDebugServer || stopRequested) return
+        if (!lldbEndReported.compareAndSet(false, true)) return
+        val lines = listOf(
+            HexanaBundle.message(
+                "wasm.lldb.ended.connecting",
+                exitCode.toString(),
+                engine.displayName,
+                lldbPath ?: WasmDebugRunner.DEFAULT_LLDB_PATH,
+            ),
+            HexanaBundle.message("wasm.lldb.ended.console"),
+        )
+        session.reportMessage(toNotificationContent(lines), MessageType.ERROR)
+    }
+
+    /**
+     * Whether the process of LLDB is gone; then the session ends. LLDB can end before the listener of
+     * [sessionProcessHandler] is added, and a handler does not repeat the event, so this also reports the end. The user
+     * is not told if the end was asked for, LLDB was already connected, or the exit code is still unknown after
+     * [EXIT_CODE_TIMEOUT_MS]. Waits for that code; not for the EDT.
+     */
+    protected fun hasLldbEnded(): Boolean {
+        ThreadingAssertions.assertBackgroundThread()
+        if (!processHandler.isProcessTerminated) return false
+        // The exit code is set shortly after the state.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(EXIT_CODE_TIMEOUT_MS)
+        while (processHandler.exitCode == null && System.nanoTime() < deadline) Thread.sleep(EXIT_CODE_POLL_INTERVAL_MS)
+        val exitCode = processHandler.exitCode
+        if (exitCode != null) reportLldbEnd(exitCode)
+        finishSessionWhenDebugTabMounted(exitCode)
+        return true
+    }
+
+    /** From here on the end of LLDB is the normal end of the session. */
+    protected fun markConnectedToDebugServer() {
+        connectedToDebugServer = true
     }
 
     /**
@@ -230,8 +288,12 @@ open class WasmDebugProcess(
      * command must be the first LLDB command — any `breakpoint set`
      * commands issued beforehand create a "dummy target" that prevents
      * the wasm process plugin from creating a proper process.
+     *
+     * Override with a getter, without a backing field: LLDB can end while this class is still being constructed, and
+     * [reportLldbEnd] reads the value then.
      */
-    protected var deferBreakpointsToLldb: Boolean = false
+    protected open val deferBreakpointsToLldb: Boolean
+        get() = false
 
     @Volatile
     private var eventLoopThread: Thread? = null
@@ -1097,6 +1159,7 @@ open class WasmDebugProcess(
     }
 
     override fun stop() {
+        stopRequested = true
         LOG.debug("stop() called, eventLoopThread=${eventLoopThread?.name}, processTerminated=${processHandler.isProcessTerminated}")
         endBinaryBreakpointSession()
         eventLoopThread?.interrupt()
@@ -2036,6 +2099,10 @@ open class WasmDebugProcess(
 
         /** How long to wait for LLDB's answer to a breakpoint command after the start. */
         private const val BREAKPOINT_REPLY_TIMEOUT_MS = 5_000L
+
+        /** How long, and how often, [hasLldbEnded] waits for the exit code of an LLDB that is gone. */
+        private const val EXIT_CODE_TIMEOUT_MS = 1_000L
+        private const val EXIT_CODE_POLL_INTERVAL_MS = 10L
 
         /**
          * LLDB command that advances the program counter past the

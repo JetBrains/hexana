@@ -1,6 +1,7 @@
 package org.jetbrains.hexana.run
 
 import com.intellij.openapi.components.*
+import org.jetbrains.hexana.wasisdk.WasiSdkStorage
 
 /**
  * Application-level persistent settings for WebAssembly runtime
@@ -140,12 +141,30 @@ class WasmRuntimeSettings : SimplePersistentStateComponent<WasmRuntimeSettingsSt
     }
 
     /**
-     * Returns the effective LLDB executable path.
+     * Returns the effective LLDB executable path for Wasm debugging.
+     * Can search PATH; not for the EDT.
      */
-    fun effectiveLldbPath(): String {
-        val configured = state.lldbPath
-        if (!configured.isNullOrBlank()) return configured
-        return WasmDebugRunner.resolveDefaultLldbPath()
+    fun effectiveLldbPath(): String = resolveLldb().path
+
+    /**
+     * The LLDB for Wasm debugging: [configurationPath], the settings path, the chosen wasi-sdk or the default.
+     * Can search PATH; not for the EDT.
+     */
+    internal fun resolveLldb(configurationPath: String? = null): ResolvedLldb =
+        resolveLldb(configurationPath, state.lldbPath, chosenWasiSdkLldb(), findDefault = WasmDebugRunner::findDefaultLldb)
+
+    /** What [resolveLldb] would give if the settings had no LLDB path. */
+    internal fun resolveLldbWithoutSettingsPath(): ResolvedLldb = resolveLldb(
+        configurationPath = null,
+        settingsPath = null,
+        chosenWasiSdkLldb(),
+        findDefault = WasmDebugRunner::findDefaultLldb,
+    )
+
+    private fun chosenWasiSdkLldb(): WasiSdkLldb? {
+        val storage = WasiSdkStorage.getInstance()
+        val version = storage.activeVersion() ?: return null
+        return storage.lldbPathForVersion(version)?.let { WasiSdkLldb(version, it.toString()) }
     }
 
     /**

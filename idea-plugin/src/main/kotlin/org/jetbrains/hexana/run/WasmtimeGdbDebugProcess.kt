@@ -41,6 +41,7 @@ class WasmtimeGdbDebugProcess(
     private val debugPort: Int,
     executedWasmPath: String?,
     private val captureGdbstubAddress: ULong? = null,
+    lldbPath: String? = null,
 ) : WasmDebugProcess(
     session,
     console,
@@ -50,16 +51,16 @@ class WasmtimeGdbDebugProcess(
     dwarfInjected = false,
     engine = WasmEngine.WASMTIME,
     executedWasmPath = executedWasmPath,
+    lldbPath = lldbPath,
 ) {
 
     @Volatile
     private var captureBreakpointPending = captureGdbstubAddress != null
 
-    init {
-        // `process connect --plugin wasm` must be the very first LLDB
-        // command; defer breakpoints until after the connection is ready.
-        deferBreakpointsToLldb = true
-    }
+    // `process connect --plugin wasm` must be the very first LLDB
+    // command; defer breakpoints until after the connection is ready.
+    override val deferBreakpointsToLldb: Boolean
+        get() = true
 
     /**
      * Enable per-instruction stepping when the Wasm disassembly tab is
@@ -93,6 +94,7 @@ class WasmtimeGdbDebugProcess(
         val connected = connectWithRetry(communicator)
         if (session.isStopped) return
         if (!connected) {
+            if (hasLldbEnded()) return
             LOG.error(
                 "Failed to connect LLDB to Wasmtime gdbstub at " +
                     "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
@@ -155,16 +157,20 @@ class WasmtimeGdbDebugProcess(
         val connectCmd = "process connect --plugin wasm connect://$debugHost:$debugPort"
 
         for (attempt in 1..MAX_CONNECT_ATTEMPTS) {
+            if (hasLldbEnded()) return false
             LOG.info("Wasmtime gdbstub connect attempt $attempt/$MAX_CONNECT_ATTEMPTS: $connectCmd")
 
             communicator.sendCommand(connectCmd)
 
             val event = communicator.waitForStopEvent(CONNECT_COMMAND_TIMEOUT_MS)
+            // The end of LLDB is an event too, but no connection.
+            if (hasLldbEnded()) return false
 
             if (event != null) {
                 LOG.info(
                     "Connected to Wasmtime gdbstub on attempt $attempt (event: $event)"
                 )
+                markConnectedToDebugServer()
                 return true
             }
 

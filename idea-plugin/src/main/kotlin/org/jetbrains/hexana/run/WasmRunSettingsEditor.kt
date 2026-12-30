@@ -1,5 +1,8 @@
 package org.jetbrains.hexana.run
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.invokeLater
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.SettingsEditor
@@ -170,9 +173,13 @@ class WasmRunSettingsEditor(private val project: Project) : SettingsEditor<WasmR
             project,
             FileChooserDescriptorFactory.singleFile(),
         )
-        (lldbPathField.childComponent as? JBTextField)?.emptyText?.setText(
-            WasmRuntimeSettings.getInstance().effectiveLldbPath()
-        )
+        // Off the EDT: the search on PATH can block. any(): the dialog is modal.
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val lldbPath = WasmRuntimeSettings.getInstance().effectiveLldbPath()
+            invokeLater(ModalityState.any()) {
+                (lldbPathField.childComponent as? JBTextField)?.emptyText?.setText(lldbPath)
+            }
+        }
         chromePathField.addBrowseFolderListener(
             project,
             FileChooserDescriptorFactory.singleFile(),

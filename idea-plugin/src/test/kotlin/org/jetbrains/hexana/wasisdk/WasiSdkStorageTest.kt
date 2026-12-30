@@ -3,6 +3,7 @@ package org.jetbrains.hexana.wasisdk
 import com.google.gson.Gson
 import com.intellij.testFramework.UsefulTestCase
 import org.jetbrains.hexana.shared.WasiSdkReleases
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -93,6 +94,38 @@ class WasiSdkStorageTest : UsefulTestCase() {
         assertEquals(32, manifest.installed[0].version)
     }
 
+    fun testManifestRebuildWhenItCannotBeRead() {
+        // A folder in its place exists and cannot be read as a file, on every system and for every user.
+        Files.createDirectories(tempRoot.resolve("manifest.json"))
+        createFakeInstall(32, "linux")
+        val storage = storage("linux")
+
+        val manifest = storage.readManifest()
+
+        assertEquals(listOf(32), manifest.installed.map { it.version })
+        assertNull(storage.activeVersion())
+    }
+
+    /** A write over a file that could not be read would drop the chosen version. */
+    fun testAWriteKeepsAManifestThatCannotBeRead() {
+        createFakeInstall(33, "linux")
+        val storage = storage("linux")
+        storage.setActiveVersion(33)
+        val manifest = tempRoot.resolve("manifest.json")
+        val before = Files.readString(manifest)
+        // No rights instead of a folder: a write could replace such a file.
+        if (!manifest.toFile().setReadable(false, false) || Files.isReadable(manifest)) return
+
+        val failures = listOf(
+            runCatching { storage.setActiveVersion(null) }.exceptionOrNull(),
+            runCatching { storage.recordInstalled(35) }.exceptionOrNull(),
+        )
+
+        assertTrue(manifest.toFile().setReadable(true))
+        assertEquals(before, Files.readString(manifest))
+        assertTrue("$failures", failures.all { it is IOException })
+    }
+
     // ── activeVersion / setActiveVersion ─────────────────────────────────────
 
     fun testActiveVersionNullWhenNoManifest() {
@@ -169,6 +202,25 @@ class WasiSdkStorageTest : UsefulTestCase() {
         val manifest = storage.readManifest()
         assertEquals(1, manifest.installed.size)
         assertEquals(33, manifest.installed[0].version)
+    }
+
+    fun testRecordInstalledCanKeepTheActiveVersion() {
+        val storage = storage("linux")
+        storage.recordInstalled(33)
+
+        storage.recordInstalled(35, activate = false)
+
+        assertEquals(listOf(35, 33), storage.readManifest().installed.map { it.version })
+        assertEquals(33, storage.activeVersion())
+    }
+
+    fun testRecordInstalledCanLeaveNoVersionActive() {
+        val storage = storage("linux")
+
+        storage.recordInstalled(35, activate = false)
+
+        assertEquals(listOf(35), storage.readManifest().installed.map { it.version })
+        assertNull(storage.activeVersion())
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

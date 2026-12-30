@@ -10,6 +10,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import org.jetbrains.hexana.HexanaBundle
+import org.jetbrains.hexana.run.WasmRuntimeConfigurable
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
@@ -24,7 +25,7 @@ import javax.swing.ListCellRenderer
  * User-visible notifications and dialogs for managed wasi-sdk.
  *
  * [showLldbMissingNotification] is called from [org.jetbrains.hexana.run.WasmDebugRunner]
- * when LLDB resolution fails. The notification offers to download or configure LLDB.
+ * when no LLDB path is set and no LLDB was found. The notification offers to download or configure LLDB.
  */
 object WasiSdkOffer {
 
@@ -44,7 +45,8 @@ object WasiSdkOffer {
                 HexanaBundle.message("hexana.notification.wasisdk.lldb.missing.content"),
                 NotificationType.WARNING,
             )
-        addDownloadAndSettingsActions(notification, project)
+        addDownloadAction(notification, project)
+        addSettingsAction(notification, project)
         notification.notify(project)
     }
 
@@ -62,14 +64,13 @@ object WasiSdkOffer {
                 HexanaBundle.message("hexana.notification.wasisdk.absent.content"),
                 NotificationType.INFORMATION,
             )
-        addDownloadAndSettingsActions(notification, project)
+        addDownloadAction(notification, project)
+        addSettingsAction(notification, project)
         notification.notify(project)
     }
 
-    private fun addDownloadAndSettingsActions(
-        notification: com.intellij.notification.Notification,
-        project: Project?,
-    ) {
+    /** Adds "Download wasi-sdk…", which opens the version chooser. */
+    internal fun addDownloadAction(notification: com.intellij.notification.Notification, project: Project?) {
         notification.addAction(object : com.intellij.openapi.actionSystem.AnAction(
             HexanaBundle.message("hexana.notification.wasisdk.lldb.missing.action.download"),
         ) {
@@ -78,14 +79,17 @@ object WasiSdkOffer {
                 showVersionChooserDialog(project)
             }
         })
+    }
 
+    /** Adds "Open Settings…", which opens the WebAssembly page. */
+    internal fun addSettingsAction(notification: com.intellij.notification.Notification, project: Project?) {
         notification.addAction(object : com.intellij.openapi.actionSystem.AnAction(
             HexanaBundle.message("hexana.notification.wasisdk.lldb.missing.action.settings"),
         ) {
             override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) {
                 notification.expire()
                 com.intellij.openapi.options.ShowSettingsUtil.getInstance()
-                    .showSettingsDialog(project, "wasm.runtime.settings")
+                    .showSettingsDialog(project, WasmRuntimeConfigurable::class.java)
             }
         })
     }
@@ -93,10 +97,10 @@ object WasiSdkOffer {
     /**
      * Shows the version chooser dialog, fetching available versions in the background.
      *
-     * @param onInstalled called on the EDT with the installed version number after a successful
-     *   install. Use this to refresh UI state (e.g. the wasi-sdk combo in Settings).
+     * @param onInstalled called on the EDT with what the install led to. Use this to refresh UI state
+     *   (e.g. the wasi-sdk combo in Settings).
      */
-    fun showVersionChooserDialog(project: Project?, onInstalled: (Int) -> Unit = {}) {
+    internal fun showVersionChooserDialog(project: Project?, onInstalled: (WasiSdkInstallResult) -> Unit = {}) {
         // Fetch releases off the EDT
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             project,

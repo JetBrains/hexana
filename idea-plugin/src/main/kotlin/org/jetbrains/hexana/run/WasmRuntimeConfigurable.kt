@@ -1,29 +1,38 @@
 package org.jetbrains.hexana.run
 
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.invokeLater
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.DslConfigurableBase
 import com.intellij.openapi.options.SearchableConfigurable
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.openapi.ui.emptyText
 import com.intellij.openapi.util.NlsContexts
 import com.intellij.ui.ColoredListCellRenderer
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.toNonNullableProperty
 import org.jetbrains.annotations.NonNls
 import org.jetbrains.hexana.HexanaBundle
+import org.jetbrains.hexana.wasisdk.WasiSdkInstallResult
 import org.jetbrains.hexana.wasisdk.WasiSdkOffer
 import org.jetbrains.hexana.wasisdk.WasiSdkStorage
+import java.util.concurrent.CompletableFuture
 import javax.swing.DefaultComboBoxModel
+import javax.swing.JEditorPane
 import javax.swing.JList
+import javax.swing.event.DocumentEvent
 
 /**
  * Settings page shown under **Build, Execution, Deployment | WebAssembly**.
@@ -40,25 +49,35 @@ class WasmRuntimeConfigurable : DslConfigurableBase(), SearchableConfigurable {
      * [DownloadAction] is an action item -- selecting it triggers a dialog
      * and the selection is immediately reverted to the previous item.
      */
-    private sealed interface WasiSdkItem {
+    internal sealed interface WasiSdkItem {
         /** An installed wasi-sdk version. */
         data class Installed(val version: Int, val path: String) : WasiSdkItem
-        /** Placeholder shown when no version is installed. */
+        /** The chosen version while its LLDB is not on disk. */
+        data class Missing(val version: Int) : WasiSdkItem
+        /** No wasi-sdk is used. */
         object None : WasiSdkItem
         /** Action item -- triggers the version chooser dialog. */
         object DownloadAction : WasiSdkItem
     }
 
+    /** Opens the download dialog. Replaced in tests. */
+    internal var showDownloadDialog: (Project?, (WasiSdkInstallResult) -> Unit) -> Unit =
+        { project, onInstalled -> WasiSdkOffer.showVersionChooserDialog(project, onInstalled) }
+
+    /** The search for the default LLDB of the last created panel. Done once its answer is on the page. */
+    private var lastDefaultLldb = CompletableFuture<String?>()
+
+    /** Whether the search of the last created panel has ended. */
+    internal val isDefaultLldbKnown: Boolean get() = lastDefaultLldb.isDone
+
     override fun createPanel(): DialogPanel {
         val settings = WasmRuntimeSettings.getInstance()
         val sdkStorage = WasiSdkStorage.getInstance()
 
-        // Build the combo once; onReset/onApply/onIsModified reference it via closure.
-        val wasiSdkCombo = buildWasiSdkCombo(sdkStorage)
-        // Assigned when the LLDB path row is built below; the "Use as LLDB path"
-        // button writes into this field so the change goes through the normal
-        // modified/apply cycle and is visible immediately.
-        var lldbPathField: TextFieldWithBrowseButton? = null
+        // Built once; onReset/onApply/onIsModified reference it via closure.
+        val wasiSdk = WasiSdkChoice(sdkStorage)
+        // Looked up once per opening of the page.
+        val defaultLldb = CompletableFuture<String?>().also { lastDefaultLldb = it }
 
         return panel {
             group(HexanaBundle.message("wasm.runtime.settings.group.runtimes")) {
@@ -128,44 +147,95 @@ class WasmRuntimeConfigurable : DslConfigurableBase(), SearchableConfigurable {
             }
             group(HexanaBundle.message("wasm.runtime.settings.group.debugger")) {
                 // wasi-sdk row: JDK-style combo with installed versions and a "Download" action item.
-                // Selecting an installed version marks it active on apply (not on every change).
-                // The "Use as LLDB path" button writes the selected version's lldb into the
-                // LLDB path field below -- the same opt-in that the install notification offers.
+                // The choice is stored on apply. It is used for debugging while the LLDB path below is empty.
                 row(HexanaBundle.message("wasm.runtime.settings.wasisdk.label")) {
-                    cell(wasiSdkCombo).align(AlignX.FILL)
-                    button(HexanaBundle.message("wasm.runtime.settings.wasisdk.use.button")) {
-                        val item = wasiSdkCombo.selectedItem as? WasiSdkItem.Installed ?: return@button
-                        val lldbPath = sdkStorage.lldbPathForVersion(item.version)?.toString() ?: return@button
-                        lldbPathField?.text = lldbPath
-                    }.applyToComponent {
-                        // Enable only when an installed version is selected.
-                        isEnabled = wasiSdkCombo.selectedItem is WasiSdkItem.Installed
-                        wasiSdkCombo.addItemListener { isEnabled = wasiSdkCombo.selectedItem is WasiSdkItem.Installed }
-                    }
-                }.comment(HexanaBundle.message("wasm.runtime.settings.wasisdk.combo.comment"))
-                onApply {
-                    val item = wasiSdkCombo.selectedItem
-                    sdkStorage.setActiveVersion(if (item is WasiSdkItem.Installed) item.version else null)
-                }
-                onReset {
-                    resetWasiSdkCombo(wasiSdkCombo, sdkStorage)
-                }
-                onIsModified {
-                    val item = wasiSdkCombo.selectedItem
-                    val selectedVersion = if (item is WasiSdkItem.Installed) item.version else null
-                    selectedVersion != sdkStorage.activeVersion()
+                    cell(wasiSdk.combo)
+                        .align(AlignX.FILL)
+                        .comment(HexanaBundle.message("wasm.runtime.settings.wasisdk.combo.comment"))
                 }
 
+                lateinit var lldbPathField: TextFieldWithBrowseButton
                 row(HexanaBundle.message("wasm.runtime.settings.lldb.path")) {
-                    textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile())
+                    lldbPathField = textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile())
                         .align(AlignX.FILL)
                         .comment(HexanaBundle.message("wasm.runtime.settings.lldb.path.comment"))
-                        .applyToComponent {
-                            emptyText.text = WasmDebugRunner.resolveDefaultLldbPath()
-                            lldbPathField = this
-                        }
                         .bindText(settings::lldbPathInUi.toNonNullableProperty(""))
+                        .component
                 }
+                lateinit var usedLldbText: JEditorPane
+                row("") {
+                    usedLldbText = text("", MAX_LINE_LENGTH_WORD_WRAP).align(AlignX.FILL).component
+                }
+                val clearRow = row("") {
+                    link(HexanaBundle.message("wasm.runtime.settings.lldb.clear")) {
+                        lldbPathField.text = ""
+                        lldbPathField.textField.requestFocusInWindow()
+                    }
+                }
+
+                // What each typed command name stands for on PATH, null for nothing. Used only on the EDT.
+                val filesInPath = mutableMapOf<String, String?>()
+
+                fun showUsedLldb() {
+                    val sdk = wasiSdk.lldb()
+                    var unknownCommand: String? = null
+                    val used = resolveLldb(
+                        configurationPath = null,
+                        settingsPath = lldbPathField.text,
+                        wasiSdk = sdk,
+                        findInPath = { command ->
+                            if (command !in filesInPath) unknownCommand = command
+                            filesInPath[command]
+                        },
+                        findDefault = { defaultLldb.getNow(null) },
+                    )
+                    val unset = resolveLldb(configurationPath = null, settingsPath = null, sdk) { defaultLldb.getNow(null) }
+                    // Without the answer about the default LLDB, the command name would look like "none was found".
+                    lldbPathField.emptyText.text =
+                        if (unset.source == LldbSource.NOT_FOUND && !defaultLldb.isDone) "" else unset.path
+                    // Until the file of a command is known, nothing is said about the wasi-sdk.
+                    val comparedSdk = sdk.takeIf { unknownCommand == null }
+                    usedLldbText.text = usedLldbLines(used, comparedSdk, wasiSdk, defaultLldb.isDone).joinToString("<br>")
+                    clearRow.visible(used.source == LldbSource.SETTINGS && sdk != null)
+
+                    unknownCommand?.let { command ->
+                        // A folder of PATH can be slow, for example on a network drive.
+                        ApplicationManager.getApplication().executeOnPooledThread {
+                            val file = WasmDebugRunner.findInPath(command)
+                            // any(): the settings dialog is modal.
+                            invokeLater(ModalityState.any()) {
+                                filesInPath[command] = file
+                                showUsedLldb()
+                            }
+                        }
+                    }
+                }
+                wasiSdk.onChange = ::showUsedLldb
+                lldbPathField.textField.document.addDocumentListener(object : DocumentAdapter() {
+                    override fun textChanged(e: DocumentEvent) = showUsedLldb()
+                })
+
+                onApply {
+                    if (wasiSdk.isChanged) {
+                        sdkStorage.setActiveVersion(wasiSdk.version)
+                        wasiSdk.markStored()
+                    }
+                }
+                onReset {
+                    wasiSdk.reset()
+                    showUsedLldb()
+                }
+                onIsModified { wasiSdk.isChanged }
+
+                // It can search the folders of PATH, so not on the EDT.
+                ApplicationManager.getApplication().executeOnPooledThread {
+                    val found = WasmDebugRunner.findDefaultLldb()
+                    invokeLater(ModalityState.any()) {
+                        defaultLldb.complete(found)
+                        showUsedLldb()
+                    }
+                }
+
                 row(HexanaBundle.message("wasm.runtime.settings.chrome.path")) {
                     textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile())
                         .align(AlignX.FILL)
@@ -179,101 +249,147 @@ class WasmRuntimeConfigurable : DslConfigurableBase(), SearchableConfigurable {
         }
     }
 
-    /**
-     * Builds the wasi-sdk combo with [JDK-style rendering][ColoredListCellRenderer]:
-     * installed versions show a bold name and a gray path; a separator-ish gap
-     * precedes the "Download wasi-sdk..." action item. Selecting the action item
-     * restores the previous selection and opens the version chooser dialog.
-     */
-    private fun buildWasiSdkCombo(sdkStorage: WasiSdkStorage): ComboBox<WasiSdkItem> {
-        val model = buildComboModel(sdkStorage)
-        val combo = ComboBox(model)
-        combo.renderer = WasiSdkItemRenderer()
-
-        // Tracks the last real (non-action) selection so picking the download
-        // action and cancelling the dialog restores what was selected before.
-        var lastSelection: WasiSdkItem? = null
-        combo.addItemListener { event ->
-            if (event.stateChange != java.awt.event.ItemEvent.SELECTED) return@addItemListener
-            val item = event.item as? WasiSdkItem ?: return@addItemListener
-            if (item is WasiSdkItem.DownloadAction) {
-                val currentModel = combo.model as DefaultComboBoxModel<WasiSdkItem>
-                val previous = lastSelection ?: findPreviousInstalledOrNone(currentModel)
-                // Defer the revert so the combo finishes its own selection handling first.
-                invokeLater {
-                    combo.selectedItem = previous
-                    WasiSdkOffer.showVersionChooserDialog(null) { installedVersion ->
-                        // Refresh the model after a successful install and select the new version.
-                        val newModel = buildComboModel(sdkStorage)
-                        combo.model = newModel
-                        val newItem = findInstalledItem(newModel, installedVersion)
-                        combo.selectedItem = newItem ?: findPreviousInstalledOrNone(newModel)
-                    }
+    /** The lines below the LLDB path: which LLDB the values now on the page lead to, and what became of the wasi-sdk. */
+    private fun usedLldbLines(
+        used: ResolvedLldb,
+        sdk: WasiSdkLldb?,
+        choice: WasiSdkChoice,
+        isDefaultKnown: Boolean,
+    ): List<String> = buildList {
+        val path = escapeMarkup(used.path)
+        when (used.source) {
+            LldbSource.WASI_SDK ->
+                add(HexanaBundle.message("wasm.runtime.settings.lldb.used.wasisdk", path, used.wasiSdkVersion.toString()))
+            LldbSource.DEFAULT -> add(HexanaBundle.message("wasm.runtime.settings.lldb.used.default", path))
+            // Nothing is said while the default LLDB is still searched for.
+            LldbSource.NOT_FOUND -> if (isDefaultKnown) add(HexanaBundle.message("wasm.runtime.settings.lldb.used.none"))
+            LldbSource.SETTINGS, LldbSource.RUN_CONFIGURATION ->
+                add(HexanaBundle.message("wasm.runtime.settings.lldb.used.path", path))
+        }
+        if (sdk != null && used.source == LldbSource.SETTINGS) {
+            val version = sdk.version.toString()
+            add(
+                if (isSameLldb(used.path, sdk.path)) {
+                    HexanaBundle.message("wasm.runtime.settings.lldb.wasisdk.same", version)
+                } else {
+                    HexanaBundle.message("wasm.runtime.settings.lldb.wasisdk.ignored", version)
                 }
-            } else {
-                lastSelection = item
+            )
+        }
+        (choice.selected as? WasiSdkItem.Missing)?.let {
+            add(HexanaBundle.message("wasm.runtime.settings.lldb.wasisdk.missing", it.version.toString()))
+        }
+        choice.brokenDownload?.let {
+            val version = it.version.toString()
+            val exitCode = it.lldbProblem?.exitCode
+            add(
+                if (exitCode == null) {
+                    HexanaBundle.message("wasm.runtime.settings.lldb.wasisdk.broken", version)
+                } else {
+                    HexanaBundle.message("wasm.runtime.settings.lldb.wasisdk.broken.exit.code", version, exitCode.toString())
+                }
+            )
+        }
+    }
+
+    /**
+     * The wasi-sdk combo with [JDK-style rendering][ColoredListCellRenderer] and its state. Selecting the
+     * "Download wasi-sdk…" action item restores the previous selection and opens the version chooser dialog.
+     */
+    private inner class WasiSdkChoice(private val storage: WasiSdkStorage) {
+        val combo = ComboBox<WasiSdkItem>()
+
+        /** The last selected item that is not the download action. */
+        var selected: WasiSdkItem = WasiSdkItem.None
+            private set
+
+        /** A download from this page whose LLDB does not start, until the selection changes. */
+        var brokenDownload: WasiSdkInstallResult? = null
+            private set
+
+        /** Called after each change except [reset]. */
+        var onChange: () -> Unit = {}
+
+        val version: Int? get() = versionOf(selected)
+
+        /**
+         * The stored version as the page last knew it. The store is not asked again: if it could not be read when the
+         * page opened, the page shows no wasi-sdk, and that is not a choice of the user.
+         */
+        private var stored: Int? = null
+
+        /** Whether the user chose another version than the stored one. */
+        val isChanged: Boolean get() = version != stored
+
+        fun markStored() {
+            stored = version
+        }
+
+        init {
+            combo.renderer = WasiSdkItemRenderer(combo)
+            reset()
+            combo.addItemListener { event ->
+                if (event.stateChange != java.awt.event.ItemEvent.SELECTED) return@addItemListener
+                val item = event.item as? WasiSdkItem ?: return@addItemListener
+                if (item is WasiSdkItem.DownloadAction) {
+                    // Defer the revert so the combo finishes its own selection handling first.
+                    invokeLater {
+                        combo.selectedItem = selected
+                        showDownloadDialog(null, ::onInstalled)
+                    }
+                } else {
+                    selected = item
+                    brokenDownload = null
+                    onChange()
+                }
             }
         }
 
-        // Set initial selection to the active version (or None if nothing active/installed).
-        val activeVersion = sdkStorage.activeVersion()
-        combo.selectedItem = if (activeVersion != null) {
-            findInstalledItem(model, activeVersion) ?: WasiSdkItem.None
-        } else {
-            WasiSdkItem.None
+        /** Shows the stored choice. */
+        fun reset() {
+            brokenDownload = null
+            stored = storage.activeVersion()
+            rebuild(stored)
         }
 
-        return combo
-    }
+        /** The LLDB of the selected version, if its files are there. */
+        fun lldb(): WasiSdkLldb? {
+            val version = version ?: return null
+            return storage.lldbPathForVersion(version)?.let { WasiSdkLldb(version, it.toString()) }
+        }
 
-    /** Rebuilds the combo model from the current disk state. */
-    private fun buildComboModel(sdkStorage: WasiSdkStorage): DefaultComboBoxModel<WasiSdkItem> {
-        val installed = sdkStorage.installedVersions()
-        val model = DefaultComboBoxModel<WasiSdkItem>()
-        if (installed.isEmpty()) {
-            model.addElement(WasiSdkItem.None)
-        } else {
-            for (version in installed) {
-                // lldbPathForVersion returns <root>/wasi-sdk-N.0/bin/lldb; show the install dir.
-                val path = sdkStorage.lldbPathForVersion(version)?.parent?.parent?.toString() ?: ""
-                model.addElement(WasiSdkItem.Installed(version, path))
+        private fun onInstalled(result: WasiSdkInstallResult) {
+            // The download has stored the version that it activated.
+            if (result.activated) stored = result.version
+            rebuild(if (result.activated) result.version else version)
+            brokenDownload = result.takeIf { it.lldbProblem != null }
+            onChange()
+        }
+
+        /** Lists what is on disk now and selects [version]. A new model fires no item event. */
+        private fun rebuild(version: Int?) {
+            val installed = storage.installedVersions()
+            val items = buildList {
+                add(WasiSdkItem.None)
+                storage.activeVersion()?.takeIf { it !in installed }?.let { add(WasiSdkItem.Missing(it)) }
+                installed.mapTo(this) { WasiSdkItem.Installed(it, storage.installDir(it).toString()) }
+                add(WasiSdkItem.DownloadAction)
             }
+            selected = items.firstOrNull { versionOf(it) == version } ?: WasiSdkItem.None
+            val model = DefaultComboBoxModel(items.toTypedArray())
+            model.selectedItem = selected
+            combo.model = model
         }
-        model.addElement(WasiSdkItem.DownloadAction)
-        return model
-    }
 
-    /** Resets the combo to reflect the current active version on disk (called by onReset). */
-    private fun resetWasiSdkCombo(combo: ComboBox<WasiSdkItem>, sdkStorage: WasiSdkStorage) {
-        val newModel = buildComboModel(sdkStorage)
-        combo.model = newModel
-        val activeVersion = sdkStorage.activeVersion()
-        combo.selectedItem = if (activeVersion != null) {
-            findInstalledItem(newModel, activeVersion) ?: WasiSdkItem.None
-        } else {
-            WasiSdkItem.None
+        private fun versionOf(item: WasiSdkItem): Int? = when (item) {
+            is WasiSdkItem.Installed -> item.version
+            is WasiSdkItem.Missing -> item.version
+            WasiSdkItem.None, WasiSdkItem.DownloadAction -> null
         }
-    }
-
-    private fun findInstalledItem(model: DefaultComboBoxModel<WasiSdkItem>, version: Int): WasiSdkItem.Installed? {
-        for (i in 0 until model.size) {
-            val item = model.getElementAt(i)
-            if (item is WasiSdkItem.Installed && item.version == version) return item
-        }
-        return null
-    }
-
-    /** Returns the first [WasiSdkItem.Installed] in the model, or [WasiSdkItem.None] if none. */
-    private fun findPreviousInstalledOrNone(model: DefaultComboBoxModel<WasiSdkItem>): WasiSdkItem {
-        for (i in 0 until model.size) {
-            val item = model.getElementAt(i)
-            if (item is WasiSdkItem.Installed) return item
-        }
-        return WasiSdkItem.None
     }
 
     /** Renders wasi-sdk combo items in JDK-combo style. */
-    private inner class WasiSdkItemRenderer : ColoredListCellRenderer<WasiSdkItem>() {
+    private class WasiSdkItemRenderer(private val combo: ComboBox<WasiSdkItem>) : ColoredListCellRenderer<WasiSdkItem>() {
         override fun customizeCellRenderer(
             list: JList<out WasiSdkItem>,
             value: WasiSdkItem?,
@@ -288,11 +404,20 @@ class WasmRuntimeConfigurable : DslConfigurableBase(), SearchableConfigurable {
                         append("  ${item.path}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     }
                 }
+                is WasiSdkItem.Missing ->
+                    append(HexanaBundle.message("wasm.runtime.settings.wasisdk.status.missing", item.version.toString()))
                 WasiSdkItem.None -> {
-                    append(
-                        HexanaBundle.message("wasm.runtime.settings.wasisdk.status.none"),
-                        SimpleTextAttributes.GRAYED_ATTRIBUTES,
-                    )
+                    val hasVersion = (0 until combo.itemCount).any {
+                        combo.getItemAt(it) is WasiSdkItem.Installed || combo.getItemAt(it) is WasiSdkItem.Missing
+                    }
+                    if (hasVersion) {
+                        append(HexanaBundle.message("wasm.runtime.settings.wasisdk.status.unused"))
+                    } else {
+                        append(
+                            HexanaBundle.message("wasm.runtime.settings.wasisdk.status.none"),
+                            SimpleTextAttributes.GRAYED_ATTRIBUTES,
+                        )
+                    }
                 }
                 WasiSdkItem.DownloadAction -> {
                     icon = AllIcons.Actions.Download

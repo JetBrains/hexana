@@ -31,6 +31,7 @@ class WamrDebugProcess(
     private val debugPort: Int,
     executedWasmPath: String? = null,
     engine: WasmEngine = WasmEngine.WAMR,
+    lldbPath: String? = null,
 ) : WasmDebugProcess(
     session,
     console,
@@ -40,17 +41,17 @@ class WamrDebugProcess(
     dwarfInjected = false,
     engine = engine,
     executedWasmPath = executedWasmPath,
+    lldbPath = lldbPath,
 ) {
 
-    init {
-        // For WAMR, `process connect --plugin wasm` must be the very
-        // first LLDB command. Any `breakpoint set` commands issued
-        // beforehand create a "dummy target" that prevents the wasm
-        // process plugin from creating a proper process (the connect
-        // silently fails and `continue` errors with "Command requires
-        // a current process"). Defer breakpoints until after connect.
-        deferBreakpointsToLldb = true
-    }
+    // For WAMR, `process connect --plugin wasm` must be the very
+    // first LLDB command. Any `breakpoint set` commands issued
+    // beforehand create a "dummy target" that prevents the wasm
+    // process plugin from creating a proper process (the connect
+    // silently fails and `continue` errors with "Command requires
+    // a current process"). Defer breakpoints until after connect.
+    override val deferBreakpointsToLldb: Boolean
+        get() = true
 
     /**
      * Enable per-instruction stepping while the Wasm disassembly tab is
@@ -106,6 +107,7 @@ class WamrDebugProcess(
         val connected = connectWithRetry(communicator)
         if (session.isStopped) return
         if (!connected) {
+            if (hasLldbEnded()) return
             LOG.error(
                 "Failed to connect LLDB to WAMR debug stub at " +
                     "$debugHost:$debugPort after $MAX_CONNECT_ATTEMPTS attempts"
@@ -148,6 +150,7 @@ class WamrDebugProcess(
         val connectCmd = "process connect --plugin wasm connect://$debugHost:$debugPort"
 
         for (attempt in 1..MAX_CONNECT_ATTEMPTS) {
+            if (hasLldbEnded()) return false
             LOG.info("WAMR connect attempt $attempt/$MAX_CONNECT_ATTEMPTS: $connectCmd")
 
             communicator.sendCommand(connectCmd)
@@ -157,9 +160,12 @@ class WamrDebugProcess(
             //   `* thread #1, name = 'nobody', stop reason = trace`
             // which the LldbCommunicator parses into a StopEvent.
             val event = communicator.waitForStopEvent(CONNECT_COMMAND_TIMEOUT_MS)
+            // The end of LLDB is an event too, but no connection.
+            if (hasLldbEnded()) return false
 
             if (event != null) {
                 LOG.info("Successfully connected to WAMR debug stub on attempt $attempt (event: $event)")
+                markConnectedToDebugServer()
                 return true
             }
 

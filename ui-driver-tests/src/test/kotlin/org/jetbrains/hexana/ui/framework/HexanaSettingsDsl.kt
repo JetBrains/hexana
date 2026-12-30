@@ -5,7 +5,6 @@ import com.intellij.driver.sdk.ui.components.UiComponent.Companion.waitFound
 import com.intellij.driver.sdk.ui.components.common.IdeaFrameUI
 import com.intellij.driver.sdk.ui.components.common.ideFrame
 import com.intellij.driver.sdk.ui.components.elements.JCheckBoxUi
-import com.intellij.driver.sdk.ui.components.elements.button
 import com.intellij.driver.sdk.ui.components.elements.checkBox
 import com.intellij.driver.sdk.ui.components.elements.comboBox
 import com.intellij.driver.sdk.ui.components.elements.scrollBars
@@ -28,7 +27,7 @@ private const val BUILD_SETTINGS_GROUP = "Build, Execution, Deployment"
 private const val WEBASSEMBLY_SETTINGS_PAGE = "WebAssembly"
 private const val WASI_SDK_LABEL = "wasi-sdk:"
 private const val LLDB_PATH_LABEL = "LLDB path:"
-private const val USE_AS_LLDB_PATH_BUTTON = "Use as LLDB path"
+private const val USED_LLDB_LINE = "Wasm debugging will use"
 private const val DOWNLOAD_WASI_SDK_ACTION = "Download wasi-sdk…"
 
 internal fun HexanaIde.hexanaSettings(action: HexanaSettingsDsl.() -> Unit) {
@@ -87,8 +86,7 @@ internal class HexanaSettingsDsl internal constructor(
         require(combo.getSelectedItem().contains("wasi-sdk 33.0")) {
             "Expected the installed wasi-sdk 33.0 selector item, got '${combo.getSelectedItem()}'"
         }
-        val useButton = dialog.content().button { byText(USE_AS_LLDB_PATH_BUTTON) }.waitFound(30.seconds)
-        require(useButton.isEnabled()) { "Expected '$USE_AS_LLDB_PATH_BUTTON' to be enabled" }
+        dialog.content { waitOneContainsText(USED_LLDB_LINE, timeout = 30.seconds) }
         require(DOWNLOAD_WASI_SDK_ACTION in combo.listValues()) {
             "Expected '$DOWNLOAD_WASI_SDK_ACTION' in wasi-sdk selector items: ${combo.listValues()}"
         }

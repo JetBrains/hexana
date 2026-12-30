@@ -30,6 +30,7 @@ import org.jetbrains.hexana.firmware.run.StopAtEntry
 import org.jetbrains.hexana.providers.firmware.Backend
 import org.jetbrains.hexana.providers.firmware.BackendSelection
 import org.jetbrains.hexana.run.LldbCommunicator
+import org.jetbrains.hexana.run.WasmDebugRunner
 import org.jetbrains.hexana.run.WasmRuntimeSettings
 import java.io.File
 import java.net.ServerSocket
@@ -403,11 +404,12 @@ class FirmwareDebugRunner : GenericProgramRunner<RunnerSettings>() {
         }
 
         /**
-         * Resolves the LLDB executable path from [WasmRuntimeSettings], sharing the
-         * configured LLDB with the WASM debug lane.
+         * The LLDB path from [WasmRuntimeSettings], else the LLDB found on this computer. The chosen
+         * wasi-sdk is ignored: its LLDB is built for WebAssembly only, not for ARM or RISC-V.
          */
         internal fun effectiveLldbExe(): String =
-            WasmRuntimeSettings.getInstance().effectiveLldbPath()
+            WasmRuntimeSettings.getInstance().state.lldbPath?.takeIf { it.isNotBlank() }
+                ?: WasmDebugRunner.resolveDefaultLldbPath()
 
         private fun isOnPath(exe: String): Boolean =
             PathEnvironmentVariableUtil.findInPath(exe) != null
