@@ -13,8 +13,8 @@ step.
 ## What These Tests Actually Do
 
 - Download an IntelliJ IDEA installer from TeamCity.
-- Resolve a Hexana plugin ZIP either from a local file or from TeamCity.
-- Install the plugin into the test IDE.
+- Resolve a Hexana plugin ZIP and the UI-test probes ZIP built with it, either from local files or from one TeamCity build.
+- Check that both ZIPs belong together, then install both plugins into the test IDE.
 - Open a sample project from `testData/projects/hexana_wasm_project`.
 - Verify that `hello.wasm` can be opened successfully.
 - Run/debug Wasm configurations with Wasmtime and Node.js (core modules, exported functions, component models, DWARF breakpoints).
@@ -38,6 +38,7 @@ Support code:
 - `src/test/kotlin/org/jetbrains/hexana/ui/framework/HexanaUiDriverFramework.kt`
 - `idea-plugin/src/ui-tests-framework/kotlin/org/jetbrains/hexana/uitestframework/HexanaEditorUiTestProbe.kt`
 - `idea-plugin/src/ui-tests-framework/kotlin/org/jetbrains/hexana/uitestframework/HexanaRunConfigurationUiTestProbe.kt`
+- `HexanaUiTestProbesZip.kt`
 - `HexanaTeamCityArtifacts.kt`
 - `HexanaTeamCityIdeDownloader.kt`
 
@@ -72,12 +73,13 @@ Support code:
   `HexanaRunConfigurationUiTestProbe` or a focused helper in `src/test/kotlin/org/jetbrains/hexana/ui/framework/`,
   but the test body itself should stay on the `HexanaIde` entry points above.
 - Use plugin-side `@Remote` probes for Hexana Compose editor state that Driver cannot observe through stable Swing
-  selectors. The packaged `HexanaEditorUiTestProbe` reports provider kind, Hexana tabs, search state, cursor offset, and
+  selectors. `HexanaEditorUiTestProbe` in the companion plugin reports provider kind, Hexana tabs, search state, cursor offset, and
   WAT conversion state.
-- Keep Hexana-specific remote helpers in the packaged UI-test framework boundary. `HexanaRunConfigurationUiTestProbe`
+- Keep Hexana-specific remote helpers in the companion plugin. `HexanaRunConfigurationUiTestProbe`
   may call product APIs to create run configurations, launch debug sessions, and inspect debugger state. The
   breakpoint-inspection helper `org.jetbrains.hexana.run.WasmRunConfigTestHelper` also lives in
-  `idea-plugin/src/ui-tests-framework/kotlin` so the packaged plugin ZIP carries the remote helper boundary.
+  `idea-plugin/src/ui-tests-framework/kotlin`. A `@Remote` reference to any of them names the companion plugin,
+  `HEXANA_UI_TEST_PROBES_PLUGIN_ID`, not Hexana.
 - Do not call `utility(...)`, `singleProject()`, IDE services, Run Content Manager, or MCP transport plumbing directly
   from normal tests. Put that logic behind a focused helper in `src/test/kotlin/org/jetbrains/hexana/ui/framework/`.
 - Verify `HexanaRunConfigurationDriverTest` does not contain any of the legacy run/debug Driver symbols with:
@@ -92,8 +94,10 @@ Support code:
   through the packaged semantic probe. On macOS, both normal and strict mouse clicks can leave the selected tab on
   Console even when Driver locates the rendered `SimpleColoredComponent`; an unconfirmed label click is not a reliable
   user-workflow assertion.
-- Packaged probes intentionally live under `idea-plugin/src/ui-tests-framework/kotlin` and ship in the plugin ZIP used by
-  these tests. Keep them tiny, assertion-oriented, and meaningful as product state rather than test-only behavior.
+- Probes live under `idea-plugin/src/ui-tests-framework/kotlin`. `:idea-plugin:buildPlugin` packs them into
+  `idea-plugin/build/ui-test-probes/ui-test-probes.zip`, a companion plugin that is never published. This module does not
+  depend on `:idea-plugin`, because `-PtestIdeType` and `-PtestIdeVersion` would change the platform it compiles against.
+  Keep the probes tiny, assertion-oriented, and meaningful as product state rather than test-only behavior.
 - Add Compose accessibility names only for durable user-facing controls that Driver must locate or activate. Do not add
   names for internal layout nodes or virtualized table content just to make assertions possible.
 - Do not test behavior with fixed coordinates, pixel colors, screenshots, row heights, font metrics, or exact scroll
@@ -131,6 +135,9 @@ Do not use this module as the default validation path for normal parser or edito
 test class under `ui-driver-tests/src/test/kotlin` is picked up by the aggregator automatically, so no TeamCity DSL
 change is needed unless the build needs new inputs.
 
+The TeamCity build that publishes the plugin ZIP must also publish `idea-plugin/build/ui-test-probes/ui-test-probes.zip`.
+Without it, tests that download the plugin stop before the IDE starts.
+
 ## Required Environment Configuration
 
 Exactly one plugin source mode must be enabled:
@@ -142,6 +149,9 @@ If both are enabled or neither is enabled, the test is expected to fail fast.
 
 Other inputs:
 
+- `HEXANA_LOCAL_PROBES_ZIP`: optional path to the probes ZIP for a local plugin. Defaults to
+  `../ui-test-probes/ui-test-probes.zip` next to the folder of the plugin ZIP, where `buildPlugin` puts it. Set it when the plugin
+  ZIP was copied elsewhere.
 - `HEXANA_PLUGIN_BUILD_NUMBER`: optional TeamCity build number when downloading a plugin
 - `-PtestIdeType=<type>` or `HEXANA_IDE_TYPE`: IDE product to launch. Supported values include
   `IntellijIdea`, `WebStorm`, `CLion`, and `PyCharm`. Defaults to `IntellijIdea`.

@@ -24,6 +24,7 @@ import org.jetbrains.hexana.disassembly.core.Arch
 import org.jetbrains.hexana.HexanaFileEditor
 import org.jetbrains.hexana.HexanaDiffVirtualFile
 import org.jetbrains.hexana.shared.diff.BinaryDiffInput
+import org.jetbrains.hexana.shared.diff.nativeSizeDiff
 import org.jetbrains.hexana.io.toCommonByteBuffer
 import org.jetbrains.hexana.providers.BinaryProvider
 import org.jetbrains.hexana.providers.ArchiveBinaryProvider
@@ -39,6 +40,7 @@ import org.jetbrains.hexana.shared.BinaryAnchor
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationsManager
 import org.jetbrains.hexana.providers.format.typeDisplayName
+import org.jetbrains.hexana.wasm.analysis.diff.DiffClass
 import org.jetbrains.hexana.wasm.analysis.typegraph.TypeGraphNodeKind
 import org.jetbrains.hexana.wasm.analysis.typegraph.computeTypeNeighborhood
 import org.jetbrains.hexana.wasm.opcodes.OpCode
@@ -56,6 +58,7 @@ import org.jetbrains.hexana.shared.TableTabsProviderRegistry
 import org.jetbrains.hexana.shared.WasmComponentTableTabsProvider
 import org.jetbrains.hexana.ui.ScriptTabSettings
 import org.jetbrains.hexana.ui.WasmFunctionNavTarget
+import org.jetbrains.hexana.ui.panel.DiffLoadable
 import org.jetbrains.hexana.ui.panel.DisasmLoadState
 import org.jetbrains.hexana.ui.panel.discoverDisasmRanges
 import org.jetbrains.hexana.ui.panel.enrichComponentTabs
@@ -76,6 +79,31 @@ private const val TABLE_TAB_STATE_SCHEMA = "hexana-table-tab-state"
 private const val WAT_FIND_USAGES_CAPTURE_STATE_SCHEMA = "hexana-wat-find-usages-capture-state"
 private const val PROJECT_RELATIVE_FILE_IDENTIFIER_PREFIX = "project-relative:"
 private const val ABSOLUTE_FILE_IDENTIFIER_PREFIX = "absolute:"
+
+private data class NativeDiffUiTestState(
+    val status: String,
+    val changedRowCount: Int = 0,
+    val sections: List<String> = emptyList(),
+    val error: String? = null,
+)
+
+private fun nativeDiffStateOf(editor: HexanaFileEditor): NativeDiffUiTestState {
+    val input = (editor.myFile as? HexanaDiffVirtualFile)?.input
+        ?: return NativeDiffUiTestState(status = "error", error = "Not a diff editor")
+    val sizeTab = editor.diffModel?.let { m ->
+        m.session.tabs.indexOfFirst { it.name == "Size Impact" }.takeIf { it >= 0 }?.let(m.tabs::get)
+    }
+    if (sizeTab?.value == DiffLoadable.Loading) {
+        return NativeDiffUiTestState(status = "loading")
+    }
+    val diff = nativeSizeDiff(input)
+        ?: return NativeDiffUiTestState(status = "error", error = "Size analysis is not available for one or both binaries.")
+    return NativeDiffUiTestState(
+        status = "ready",
+        changedRowCount = diff.rows.count { it.classification != DiffClass.IDENTICAL },
+        sections = diff.rows.map { "${it.classification}:${it.name}" },
+    )
+}
 
 object HexanaEditorUiTestProbe {
     @JvmStatic
@@ -862,7 +890,7 @@ object HexanaEditorUiTestProbe {
         require(editor.myFile is HexanaDiffVirtualFile) {
             "Expected diff virtual file for '$fileName', got ${editor.myFile::class.java.name}"
         }
-        val state = editor.nativeDiffStateForUiTest()
+        val state = nativeDiffStateOf(editor)
         payload(
             NATIVE_DIFF_STATE_SCHEMA,
             buildList {

@@ -3,9 +3,8 @@ package org.jetbrains.hexana.ui.framework
 import com.intellij.driver.client.Driver
 import com.intellij.driver.client.Remote
 import com.intellij.driver.sdk.singleProject
+import org.jetbrains.hexana.ui.HEXANA_UI_TEST_PROBES_PLUGIN_ID
 import org.junit.jupiter.api.Assertions.assertEquals
-
-private const val HEXANA_PLUGIN_ID = "org.jetbrains.hexana"
 
 internal fun Driver.runConfigurationProbeResponds() {
     val probe = utility(HexanaRunConfigurationUiTestProbeRef::class)
@@ -291,7 +290,7 @@ internal fun Driver.stopWasmDebugSession() {
 
 @Remote(
     "org.jetbrains.hexana.uitestframework.HexanaRunConfigurationUiTestProbe",
-    plugin = HEXANA_PLUGIN_ID,
+    plugin = HEXANA_UI_TEST_PROBES_PLUGIN_ID,
 )
 internal interface HexanaRunConfigurationUiTestProbeRef {
     fun frameworkVersion(): String
@@ -339,7 +338,7 @@ internal interface HexanaRunConfigurationUiTestProbeRef {
 
 @Remote(
     "org.jetbrains.hexana.run.WasmRunConfigTestHelper",
-    plugin = HEXANA_PLUGIN_ID,
+    plugin = HEXANA_UI_TEST_PROBES_PLUGIN_ID,
 )
 internal interface NodeJsDebugTestHelperRef {
     fun debugNodeJsWithBreakpointAndInspectVariables(
@@ -357,7 +356,7 @@ internal interface NodeJsDebugTestHelperRef {
 
 @Remote(
     "org.jetbrains.hexana.run.WasmRunConfigTestHelper",
-    plugin = HEXANA_PLUGIN_ID,
+    plugin = HEXANA_UI_TEST_PROBES_PLUGIN_ID,
 )
 internal interface DebugTestHelperRef {
     fun debugWithBreakpointAndInspectVariables(

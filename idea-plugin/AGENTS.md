@@ -39,15 +39,17 @@ Read these files before making structural changes:
     - IntelliJ-facing MCP bridge code only: tool registration, file resolution, and plugin integration.
 - `sourcemap/`:
   - source-map parsing used to connect binary offsets back to source files.
-- `statistics/`:
-  - FUS usage collectors.
 
 This module compiles sources from three locations:
 
 - `src/main/kotlin`
 - `src/main/java`
 - `src/main/gen`
-- `src/ui-tests-framework/kotlin` for packaged Driver `@Remote` probes that are not registered as product extensions
+
+`src/ui-tests-framework` holds the Driver `@Remote` probes. It is a source set of its own, `uiTestProbes`, that can use
+`internal` code of `main`. It becomes a companion plugin, `org.jetbrains.hexana.uitest`, and never ships with Hexana.
+`buildPlugin` also builds `build/ui-test-probes/ui-test-probes.zip` and runs `verifyUiTestPackaging`, which fails when a probe
+class is in the plugin ZIP or the probes ZIP is incomplete.
 
 ## Authoritative Registration Points
 
@@ -58,7 +60,7 @@ This module compiles sources from three locations:
   - the custom file editor
   - WAT and WIT parser/syntax/usage integrations
   - the MCP toolset
-  - settings, notifications, and statistics collectors
+  - settings and notifications
 
 ## Editing Guidance By Area
 
@@ -164,10 +166,13 @@ Testing conventions already used here:
 
 - Run plugin tests: `./gradlew :idea-plugin:test`
 - Also run the native debugging tests with a real lldb-dap (skipped otherwise): add `-PrequireLldbDap`
-- Check binary compatibility with the default and next IDE: `./gradlew :idea-plugin:verifyPlugin -PverifyCompatibilityOnly`
 - Launch sandbox IDE: `./gradlew :idea-plugin:runIde`
 - Build plugin ZIP: `./gradlew :idea-plugin:buildPlugin`
-- Build FUS scheme: `./gradlew :idea-plugin:buildEventsScheme`
+- Check compatibility and internal API use: `./gradlew :idea-plugin:verifyPlugin`. It checks five IDEs (IDEA 2026.2 and
+  2026.3, CLion, WebStorm and PyCharm 2026.2), and the first run downloads about 2 GB for each. To check older or other
+  IDEA versions too, add `-Phexana.verifier.extraIdeaVersions=2025.3,2026.1` (comma-separated, it only adds to the list).
+  With 2026.1 or older the task currently ends in `BUILD FAILED` because of known problems there, so compare the reports
+  in `idea-plugin/build/reports/pluginVerifier` with those of a run on the base branch.
 
 ## Known Constraints
 
@@ -180,7 +185,9 @@ Testing conventions already used here:
 - Linux and Windows Wasmtime debug disable LLDB external symbol lookup before target creation because some LLVM
   distributions can block indefinitely in external symbol locators. Wasmtime's GDB JIT symbol loading remains enabled separately.
 - `HexanaSettings.useBuiltInWasmTools` currently reads as always enabled.
-- `polyglotimpl.DisableMultiReleaseCheck` is intentionally set for Graal/polyglot integration.
+- `polyglotimpl.DisableMultiReleaseCheck` is intentionally set, if unset, right before each place that creates a polyglot
+  Context: `initWasmContext()` in `graalwasm/common`, the script and suite runners in `mcp/scripting`, and
+  `GraalWasmCommandLineState`. A new place that creates a Context must call `disablePolyglotMultiReleaseCheck()` first.
 
 ## Change Patterns That Usually Need Cross-Module Work
 

@@ -76,7 +76,7 @@ Either one alone is sufficient.
 
 ### What is collected
 
-The schema is defined in `extension-lib/src/jsMain/kotlin/org/jetbrains/hexana/vscode/lib/Analytics.kt`. Inspect the source for the authoritative list. Hexana follows the same event taxonomy as the JetBrains plugin — primarily `wasm.file.opened` events, with no source contents or PII in the payload.
+The schema is defined in `extension-lib/src/jsMain/kotlin/org/jetbrains/hexana/vscode/lib/Analytics.kt`. Inspect the source for the authoritative list. Hexana follows the same event taxonomy as the JetBrains plugin — primarily `binary_opened` events, with no source contents or PII in the payload.
 
 ### Storage
 

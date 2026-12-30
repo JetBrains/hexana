@@ -43,9 +43,10 @@ import java.util.Collections
  * ```
  * The `getState` of the run configuration must return a state for the Debug executor, not `null`: the platform asks for
  * it before it calls Hexana, and without one nothing starts and no error is shown. Hexana does not execute that state.
+ *
+ * The methods are override-only: a language plugin implements them, and only Hexana calls them.
  */
 @ApiStatus.Experimental
-@ApiStatus.OverrideOnly
 interface NativeDebugProvider {
     /**
      * Whether Hexana may offer Debug for [profile]. Called often and on any thread, also on the EDT:
@@ -53,6 +54,7 @@ interface NativeDebugProvider {
      *
      * Do not register a runner of your own for the Debug executor and the same profile.
      */
+    @ApiStatus.OverrideOnly
     fun isApplicable(profile: RunProfile): Boolean
 
     /**
@@ -60,6 +62,7 @@ interface NativeDebugProvider {
      * also on the EDT. Usually a check of the file type. A language whose compiler has debug information only for
      * some lines can look at [line] too.
      */
+    @ApiStatus.OverrideOnly
     fun canPutLineBreakpoint(file: VirtualFile, line: Int, project: Project): Boolean
 
     /**
@@ -72,6 +75,7 @@ interface NativeDebugProvider {
      * @throws ExecutionException if there is nothing to debug. Its message is shown to the user, so a failed
      * build should put the first errors of the compiler there.
      */
+    @ApiStatus.OverrideOnly
     @RequiresBackgroundThread
     @Throws(ExecutionException::class)
     fun prepareTarget(environment: ExecutionEnvironment): NativeDebugTarget

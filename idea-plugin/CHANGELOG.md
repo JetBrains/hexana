@@ -21,10 +21,12 @@
 ### Changed
 - **More of a component decoded.** The component WAT view now shows each canonical definition (`canon lift`, `canon lower`, `resource.*` and the async built-ins: `task.*`, `subtask.*`, `stream.*`, `future.*`, `waitable-set.*`, `error-context.*`, `context.*`, `thread.*`) with its options, the start function, and value definitions, where it used to print "not decoded". Map and union types, `tag` core exports and import/export name attributes are decoded too (the WAT view shows `version-suffix`; `implements` and `external-id` are visible to scripts). A malformed entry no longer hides its whole section: the entries before it are shown, followed by a line at the offset that could not be decoded, and the Problems tab reports it. Variant cases, resource destructors and `0x01`-encoded names are now read correctly, so labels and later entries in those sections no longer come out garbled.
 - **Tabs beside the hex view.** A button in the tab bar moves the analysis tabs to the right of the hex view, where they are listed vertically, and back below it. The choice applies to every editor and is remembered across restarts; expanding the docked tabs leaves a thin strip of the hex view to drag back. Tables and the virtualized listings (IL, WAT, Smali, Disassembly) no longer squeeze or wrap their columns and lines in a narrow pane: they scroll horizontally instead.
+- **Plugin name and platform API.** The plugin is now called "Hexana - WebAssembly & Binary Inspector", with a hyphen instead of a long dash. On IDEs 2026.2 and later, Hexana no longer uses internal API of the IntelliJ Platform, so IDE updates are less likely to break it.
 
 ### Deprecated
 
 ### Removed
+- **Usage counter in JetBrains statistics.** Hexana no longer sends the `wasm.file.opened` event to the IDE's own usage statistics. Hexana's own analytics, which you can switch off in the settings, are unchanged.
 
 ### Fixed
 - **Wasm debugger with a runtime built without a debug server.** Debugging with such an `iwasm` (the Homebrew one, for example) now stops before the launch and says to use one built with `WAMR_BUILD_DEBUG_INTERP=1`, instead of showing the raw usage text. For such a wasmtime, the message now says to use an official release binary instead of only asking for a newer version.

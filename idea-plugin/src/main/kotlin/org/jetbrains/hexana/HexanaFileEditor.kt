@@ -81,13 +81,11 @@ import org.jetbrains.hexana.ui.WasmFunctionNavTarget
 import org.jetbrains.hexana.ui.createComposePanel
 import org.jetbrains.hexana.ui.panel.BinaryDiffEditorView
 import org.jetbrains.hexana.ui.panel.BinaryDiffModel
-import org.jetbrains.hexana.ui.panel.DiffLoadable
 import org.jetbrains.hexana.disassembly.capstone.CapstoneWasmDisassembler
 import org.jetbrains.hexana.disassembly.capstone.loadFromClasspath
 import org.jetbrains.hexana.shared.diff.BinaryDiffHost
 import org.jetbrains.hexana.shared.diff.BinaryDiffProviderRegistry
 import org.jetbrains.hexana.shared.diff.DiffOpenRequest
-import org.jetbrains.hexana.shared.diff.nativeSizeDiff
 import org.jetbrains.hexana.ui.panel.Panel
 import org.jetbrains.hexana.ui.panel.decompiledContentPanel
 import org.jetbrains.hexana.ui.panel.decompiledEditorComposable
@@ -316,7 +314,8 @@ class HexanaFileEditor(
         private set
 
     /** The open diff's editor-scoped state; null unless this editor hosts a [HexanaDiffVirtualFile]. */
-    private var diffModel: BinaryDiffModel? = null
+    internal var diffModel: BinaryDiffModel? = null
+        private set
 
     init {
         panel = UiDataProvider.wrapComponent(JPanel(BorderLayout())) { sink ->
@@ -1123,22 +1122,6 @@ class HexanaFileEditor(
         panel.add(createComposePanel { BinaryDiffEditorView(model, stateHolder) })
     }
 
-    internal fun nativeDiffStateForUiTest(): NativeDiffUiTestState {
-        val input = (myFile as? HexanaDiffVirtualFile)?.input
-            ?: return NativeDiffUiTestState(status = "error", error = "Not a diff editor")
-        val sizeTab = diffModel?.let { m -> m.session.tabs.indexOfFirst { it.name == "Size Impact" }.takeIf { it >= 0 }?.let(m.tabs::get) }
-        if (sizeTab?.value == DiffLoadable.Loading) {
-            return NativeDiffUiTestState(status = "loading")
-        }
-        val diff = nativeSizeDiff(input)
-            ?: return NativeDiffUiTestState(status = "error", error = "Size analysis is not available for one or both binaries.")
-        return NativeDiffUiTestState(
-            status = "ready",
-            changedRowCount = diff.rows.count { it.classification != org.jetbrains.hexana.wasm.analysis.diff.DiffClass.IDENTICAL },
-            sections = diff.rows.map { "${it.classification}:${it.name}" },
-        )
-    }
-
     /**
      * Opens what a diff row asked for in its own tab: another diff (a pair of submodules,
      * routed back through the registry) or a single binary with nothing to compare against
@@ -1442,13 +1425,6 @@ class HexanaFileEditor(
         }
     }
 }
-
-internal data class NativeDiffUiTestState(
-    val status: String,
-    val changedRowCount: Int = 0,
-    val sections: List<String> = emptyList(),
-    val error: String? = null,
-)
 
 /**
  * Attempts to decompile [file] using `ClassFileDecompilers.Light` (e.g. Fernflower

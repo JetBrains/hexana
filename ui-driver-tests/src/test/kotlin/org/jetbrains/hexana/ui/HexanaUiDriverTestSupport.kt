@@ -49,13 +49,16 @@ internal object HexanaUiDriverTestSupport {
         testName: String,
         projectDir: Path = resolveProjectDir(),
     ): IDETestContext {
+        val (pluginZip, probesZip) = resolvePluginAndProbesZips()
+        requireMatchingProbes(pluginZip, probesZip)
         val context = Starter.newContext(
             ideInfo = resolveIdeInfo(),
             testName = testName,
         ) {
             project = LocalProjectInfo(projectDir = projectDir.toAbsolutePath().normalize(), isReusable = true)
         }
-        context.pluginConfigurator.installPluginFromPath(resolvePluginZip())
+        context.pluginConfigurator.installPluginFromPath(pluginZip)
+        context.pluginConfigurator.installPluginFromPath(probesZip)
         return context
     }
 
@@ -190,7 +193,8 @@ internal object HexanaUiDriverTestSupport {
         return targetAbs
     }
 
-    private fun resolvePluginZip(): Path {
+    /** The plugin ZIP and where its UI-test probes ZIP must be; whether they match is up to [requireMatchingProbes]. */
+    private fun resolvePluginAndProbesZips(): Pair<Path, Path> {
         val useLocal = isTruthy(System.getenv(useLocalPluginEnv))
         val download = isTruthy(System.getenv(downloadPluginEnv))
 
@@ -215,11 +219,12 @@ internal object HexanaUiDriverTestSupport {
                 "Local plugin zip from '$localPluginZipEnv' does not exist: $pluginZip"
             }
             logOutput("Using local Hexana plugin ZIP from '$localPluginZipEnv': $pluginZip")
-            return pluginZip
+            return pluginZip to localProbesZip(pluginZip)
         }
 
         val buildNumber = System.getenv(pluginBuildNumberEnv)?.trim()?.ifBlank { null }
-        return HexanaTeamCityArtifacts.downloadHexanaPluginZip(buildNumber)
+        val pluginZip = HexanaTeamCityArtifacts.downloadHexanaPluginZip(buildNumber)
+        return pluginZip to pluginZip.resolveSibling(HEXANA_UI_TEST_PROBES_ZIP_NAME)
     }
 
     private fun isTruthy(value: String?): Boolean {

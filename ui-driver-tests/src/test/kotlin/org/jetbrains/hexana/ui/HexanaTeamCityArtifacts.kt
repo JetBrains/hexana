@@ -9,12 +9,16 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import org.apache.http.client.methods.HttpGet
+import java.io.OutputStream
 import java.net.URI
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
 import java.util.*
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.inputStream
 import kotlin.io.path.outputStream
@@ -89,13 +93,27 @@ object HexanaTeamCityArtifacts {
           error(buildTeamCityFailureMessage(artifactUrl, statusCode, responseBody))
         }
 
-        destinationPath.parent?.createDirectories()
-        destinationPath.outputStream().use { output ->
+        writeCompletely(destinationPath) { output ->
           response.entity?.content?.use { input ->
             input.copyTo(output)
           } ?: error("TeamCity returned empty artifact body: $artifactUrl")
         }
       }
+    }
+  }
+
+  /**
+   * Creates [destinationPath] only when [write] has ended without an error: cached downloads are reused by their name,
+   * so a partial file must never get it.
+   */
+  internal fun writeCompletely(destinationPath: Path, write: (OutputStream) -> Unit) {
+    val directory = destinationPath.toAbsolutePath().parent.createDirectories()
+    val partial = Files.createTempFile(directory, destinationPath.fileName.toString(), ".part")
+    try {
+      partial.outputStream().use(write)
+      Files.move(partial, destinationPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+      partial.deleteIfExists()
     }
   }
 
@@ -143,7 +161,7 @@ object HexanaTeamCityArtifacts {
       when {
         matchingArtifacts.size == 1 -> {
           val artifactPath = matchingArtifacts.single()
-          return downloadPluginArtifact(buildRef, artifactPath)
+          return downloadPluginArtifact(buildRef, artifactPath, allArtifacts)
         }
 
         matchingArtifacts.size > 1 -> {
@@ -201,10 +219,14 @@ object HexanaTeamCityArtifacts {
       )
     }
 
-    return downloadPluginArtifact(buildRef, matchingArtifacts.single())
+    return downloadPluginArtifact(buildRef, matchingArtifacts.single(), allArtifacts)
   }
 
-  private fun downloadPluginArtifact(buildRef: BuildRef, artifactPath: String): Path {
+  /**
+   * Downloads the plugin and, from the same build, the ZIP with its UI-test probes into one folder. A build without the
+   * probes artifact leaves no probes file there; [requireMatchingProbes] then stops the test with the reason.
+   */
+  private fun downloadPluginArtifact(buildRef: BuildRef, artifactPath: String, allArtifacts: List<String>): Path {
     val cacheDir = GlobalPaths.instance
       .getCacheDirectoryFor("plugins")
       .resolve("hexana")
@@ -217,6 +239,13 @@ object HexanaTeamCityArtifacts {
       downloadArtifact(buildRef.buildId, artifactPath, pluginZip)
     } else {
       logOutput("Using cached Hexana plugin: $pluginZip")
+    }
+
+    val probesZip = cacheDir.resolve(HEXANA_UI_TEST_PROBES_ZIP_NAME)
+    val probesArtifact = allArtifacts.firstOrNull { it.substringAfterLast('/') == HEXANA_UI_TEST_PROBES_ZIP_NAME }
+    if (!probesZip.exists() && probesArtifact != null) {
+      logOutput("Downloading UI-test probes '$probesArtifact' from TeamCity build ${buildRef.buildId}")
+      downloadArtifact(buildRef.buildId, probesArtifact, probesZip)
     }
     return pluginZip
   }

@@ -31,7 +31,7 @@ Any of the following will open the file in Hexana's editor:
 - Right-click a `.wasm` in the **Project** tool window → **Open**.
 - From an external file manager, double-click — the IDE associates `.wasm` with Hexana when it is the only registered handler.
 
-The first time Hexana opens a `.wasm` file, it indexes the module's sections (imports, exports, functions, types, memory, globals, element and data segments, custom sections including DWARF) and logs the open event to FUS (`org.jetbrains.hexana` event group, event `wasm.file.opened`).
+The first time Hexana opens a `.wasm` file, it indexes the module's sections (imports, exports, functions, types, memory, globals, element and data segments, custom sections including DWARF).
 
 ## What do I see when I open a file?
 

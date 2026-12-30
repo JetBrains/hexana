@@ -13,13 +13,13 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
+import com.intellij.xdebugger.XDebuggerUtil
 import com.intellij.xdebugger.ui.XDebugTabLayouter
 import com.intellij.xdebugger.breakpoints.XBreakpointHandler
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XStackFrame
 import com.intellij.xdebugger.frame.XSuspendContext
-import com.intellij.xdebugger.impl.XDebuggerUtilImpl
 import org.jetbrains.hexana.breakpoints.BinaryExecutionPosition
 import org.jetbrains.hexana.shared.BinaryAnchor
 import org.jetbrains.hexana.breakpoints.BinaryIdentityProvider
@@ -201,7 +201,7 @@ class FirmwareDebugProcess(
 
         val position = if (frameLocation != null && frameLocation.line > 0) {
             val vFile = LocalFileSystem.getInstance().findFileByPath(frameLocation.filePath)
-            if (vFile != null) XDebuggerUtilImpl.getInstance().createPosition(vFile, frameLocation.line - 1) else null
+            if (vFile != null) XDebuggerUtil.getInstance().createPosition(vFile, frameLocation.line - 1) else null
         } else null
 
         val frame = FirmwareStackFrame(position, functionName, lldb)
@@ -256,7 +256,7 @@ class FirmwareDebugProcess(
 
         val position = if (frameLocation != null && frameLocation.line > 0) {
             val vFile = LocalFileSystem.getInstance().findFileByPath(frameLocation.filePath)
-            if (vFile != null) XDebuggerUtilImpl.getInstance().createPosition(vFile, frameLocation.line - 1) else null
+            if (vFile != null) XDebuggerUtil.getInstance().createPosition(vFile, frameLocation.line - 1) else null
         } else null
 
         val frame = FirmwareStackFrame(position, functionName, lldb)

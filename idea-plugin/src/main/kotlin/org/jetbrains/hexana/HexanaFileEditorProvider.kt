@@ -20,7 +20,6 @@ import org.jetbrains.hexana.providers.MachOBinaryProvider
 import org.jetbrains.hexana.providers.NativeBinaryProvider
 import org.jetbrains.hexana.providers.PeBinaryProvider
 import org.jetbrains.hexana.providers.WasmBinaryProvider
-import org.jetbrains.hexana.statistics.HexanaCounterUsagesCollector
 
 class HexanaFileEditorProvider : FileEditorProvider, DumbAware {
     companion object {
@@ -65,13 +64,6 @@ class HexanaFileEditorProvider : FileEditorProvider, DumbAware {
         file: VirtualFile
     ): FileEditor {
         val service = HexanaService.getInstance()
-        if (file.fileType is WasmFileType) {
-            // Legacy JetBrains FUS counter — kept until the IDE-side FUS
-            // schema is broadened to cover non-WASM formats. PostHog
-            // analytics are emitted below via `buildBinaryOpenedEvent` and
-            // cover every binary format.
-            HexanaCounterUsagesCollector.logWasmFileOpened(project)
-        }
         val editor = HexanaFileEditor(project, file)
         if (!isJitFile(file)) {
             // JIT dumps get their own `jit_dump_opened` event (separate

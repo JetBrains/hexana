@@ -15,6 +15,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
+import com.intellij.xdebugger.XDebuggerUtil
 import com.intellij.xdebugger.ui.XDebugTabLayouter
 import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.breakpoints.XBreakpointHandler
@@ -23,7 +24,6 @@ import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XStackFrame
 import com.intellij.xdebugger.frame.XSuspendContext
-import com.intellij.xdebugger.impl.XDebuggerUtilImpl
 import kotlinx.serialization.json.*
 import org.jetbrains.hexana.breakpoints.BinaryExecutionPosition
 import org.jetbrains.hexana.shared.BinaryAnchor
@@ -325,7 +325,7 @@ class GdbDapDebugProcess(
 
             val position: XSourcePosition? = if (!filePath.isNullOrBlank() && line > 0) {
                 val vFile = LocalFileSystem.getInstance().findFileByPath(filePath)
-                if (vFile != null) XDebuggerUtilImpl.getInstance().createPosition(vFile, line - 1) else null
+                if (vFile != null) XDebuggerUtil.getInstance().createPosition(vFile, line - 1) else null
             } else null
 
             val frame = GdbStackFrame(position, functionName)

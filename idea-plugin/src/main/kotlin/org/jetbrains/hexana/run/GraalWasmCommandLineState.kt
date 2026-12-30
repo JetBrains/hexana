@@ -19,6 +19,7 @@ import org.jetbrains.hexana.shared.buildGraalWasmRunArgs
 import org.graalvm.polyglot.Context
 import org.graalvm.polyglot.Source
 import org.graalvm.polyglot.proxy.ProxyObject
+import org.jetbrains.hexana.graalwasm.disablePolyglotMultiReleaseCheck
 import org.jetbrains.hexana.io.CommonByteBuffer
 import org.jetbrains.hexana.providers.BinaryProviderType
 import org.jetbrains.hexana.providers.WasmBinaryProvider
@@ -377,6 +378,7 @@ class GraalWasmProcessHandler(
         val proposals = detectProposals(wasmBuffer)
         val proposalOptions = graalWasmContextOptions(proposals)
 
+        disablePolyglotMultiReleaseCheck()
         val contextBuilder = Context.newBuilder("wasm")
             .option("engine.WarnInterpreterOnly", "false")
             .out(stdoutPipe)

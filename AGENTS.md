@@ -132,7 +132,6 @@ Run the narrowest command that proves your change.
 - Regenerate the idea-plugin toolset: `./gradlew :idea-plugin:generateHexanaToolset`
 - Regenerate the standalone server generated files: `./gradlew :mcp:server:generateHexanaToolDispatcher`
 - Build the plugin ZIP: `./gradlew :idea-plugin:buildPlugin`
-- Build the FUS scheme artifact: `./gradlew :idea-plugin:buildEventsScheme`
 - Run JVM parser tests: `./gradlew :wasmParser:jvmTest`
 - Run native parser JVM tests: `./gradlew :parsing:common:jvmTest :parsing:elf:jvmTest :parsing:macho:jvmTest :parsing:pe:jvmTest`
 - Run debug-info decoder tests: `./gradlew :debugInfo:dwarf:allTests :debugInfo:pdb:allTests`
