@@ -497,7 +497,7 @@
     "markdown-it": "14.3.3",
     "secretlint": "13.0.7",
     "@azure/msal-node": "7.1.1",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "glob": "14.0.7",
     "css-what": "8.1.0",
     "parse5": "8.1.1",
