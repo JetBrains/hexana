@@ -112,7 +112,8 @@ internal class WasmExecutionStack(
 
         // Parse function name: after "module`" up to " at " or end
         val funcName = parseFunctionFromDescription(description)
-        val sourcePos = parseSourceFromDescription(description)
+        val modulePosition = debugProcess?.findPositionInModule(listOf(line), isCaller = frameIndex > 0)
+        val sourcePos = modulePosition ?: parseSourceFromDescription(description)
 
         return WasmStackFrame(
             sourcePosition = sourcePos,
@@ -123,6 +124,7 @@ internal class WasmExecutionStack(
             missing = debugProcess?.missingDebugInfo.orEmpty(),
             engine = debugProcess?.engine ?: WasmEngine.WASMTIME,
             guestOnly = debugProcess?.guestOnlyDebugging ?: false,
+            isFoundInModule = modulePosition != null,
         )
     }
 

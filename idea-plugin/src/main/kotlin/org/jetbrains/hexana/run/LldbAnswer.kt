@@ -20,6 +20,9 @@ class LldbQuestion internal constructor(
 
         /** Which breakpoints have a location on the source line of the selected frame? None if that line is not valid. */
         val stoppedAtLine: LldbQuestion = LldbQuestion("stopped-at-line", "")
+
+        /** Which breakpoints have at least one resolved location? */
+        val resolvedBreakpoints: LldbQuestion = LldbQuestion("resolved-breakpoints", "")
     }
 }
 
@@ -28,7 +31,7 @@ class LldbQuestion internal constructor(
  *
  * @property error LLDB's own text if the command failed, or the text of an exception in the question's code.
  * @property breakpointId the created breakpoint, with its [locations] and how many of them are resolved.
- * @property matchingBreakpointIds the answer to a first-stop check.
+ * @property matchingBreakpointIds the answer to a question that starts with "which breakpoints".
  */
 data class LldbAnswer(
     val error: String? = null,
@@ -88,10 +91,10 @@ private const val NOT_CONFIRMED = "LLDB did not confirm the breakpoint"
  * unique [name], so that [parsePlainAnswer] finds it among other output.
  */
 internal fun LldbQuestion.plainCommands(name: String): List<String> =
-    if (changesBreakpoints) {
-        listOf("$argument --breakpoint-name $name", "breakpoint list $name")
-    } else {
-        listOf("frame info", "source info", "breakpoint list -v")
+    when {
+        changesBreakpoints -> listOf("$argument --breakpoint-name $name", "breakpoint list $name")
+        kind == LldbQuestion.resolvedBreakpoints.kind -> listOf("breakpoint list")
+        else -> listOf("frame info", "source info", "breakpoint list -v")
     }
 
 /**
@@ -117,6 +120,10 @@ internal fun parsePlainAnswer(question: LldbQuestion, name: String, lines: List<
     question.kind == LldbQuestion.stoppedAtLine.kind -> {
         val line = parseLldbSourceInfo(lines)
         LldbAnswer(matchingBreakpointIds = listedLocations(lines).filter { line != null && it.line == line }.ids())
+    }
+    question.kind == LldbQuestion.resolvedBreakpoints.kind -> {
+        val listed = lines.mapNotNull { LISTED_BREAKPOINT.find(it)?.groupValues }
+        LldbAnswer(matchingBreakpointIds = listed.filter { (it[3].toIntOrNull() ?: 0) > 0 }.map { it[1].toInt() })
     }
     else -> LldbAnswer(error = "unknown question: ${question.kind}")
 }
@@ -216,7 +223,15 @@ def stopped_at_line(_):
         return {'ids': []}
     return matching(lambda location: line_of(location.GetAddress().GetLineEntry()) == line)
 
-kinds = {'breakpoint': set_breakpoint, 'stopped-at-pc': stopped_at_pc, 'stopped-at-line': stopped_at_line}
+def resolved_breakpoints(_):
+    return matching(lambda location: location.IsResolved())
+
+kinds = {
+    'breakpoint': set_breakpoint,
+    'stopped-at-pc': stopped_at_pc,
+    'stopped-at-line': stopped_at_line,
+    'resolved-breakpoints': resolved_breakpoints,
+}
 
 def hexana_ask(question_id, kind, argument):
     try:

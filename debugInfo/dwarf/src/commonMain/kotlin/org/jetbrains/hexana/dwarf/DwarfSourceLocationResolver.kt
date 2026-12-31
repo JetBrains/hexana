@@ -13,9 +13,28 @@ data class LineRow(
     val sequenceStart: ULong = offset,
 )
 
+/**
+ * One sequence of a line program: its [rows] without the end marker, the address [startOffset] it was given (its first row can
+ * have a higher one), and [endOffset], the address after its last instruction.
+ */
+data class LineSequence(val rows: List<LineRow>, val startOffset: ULong, val endOffset: ULong)
+
+/**
+ * Where a sequence of a line program starts: the [position] of its first opcode in the buffer, or null for the first one of the
+ * program, and the first [address] that it sets, or null if it has not set any yet. [hasIgnoredAdvance] is true once the sequence
+ * had a `DW_LNS_fixed_advance_pc`: the resolver ignores that opcode, so the addresses after it can be too low.
+ */
+class LineSequenceStart internal constructor(val position: Int?) {
+    var address: ULong? = null
+        internal set
+    var hasIgnoredAdvance: Boolean = false
+        internal set
+}
+
 class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
 
     private class LineProgramExecutionState(
+        header: DwarfLineUnitHeader<*>,
         var address: ULong = 0UL,
         var line: Int = 1,
         var column: Int = 0,
@@ -35,60 +54,103 @@ class DwarfSourceLocationResolver(val dwarfAccessor: DwarfAccessor) {
             val start = sequenceStart ?: address.also { sequenceStart = it }
             return LineRow(address, line, column, file, endSequence, start)
         }
+
+        private val opcodeBase = header.standardOpcodeLengths.size + 1
+        private val minInstLength = header.maximumInstructionsLength.toInt()
+        private val lineBase = header.lineBase.toInt()
+        private val lineRange = header.lineRange.toInt()
+
+        /** Executes [op] and returns the row that it adds to the table, if any. */
+        @OptIn(ExperimentalUnsignedTypes::class)
+        fun execute(op: LineProgramOpcode): LineRow? {
+            when(op) {
+                is LnsSpecialOpcode -> {
+                    val adjusted = op.value.toInt() - opcodeBase
+                    address += ((adjusted / lineRange) * minInstLength).toULong()
+                    line += lineBase + (adjusted % lineRange)
+                    return toLineRow()
+                }
+                is LnsOpcode.DW_LNS_copy -> {
+                    return toLineRow()
+                }
+                is LnsOpcode.DW_LNS_advance_pc -> {
+                    address += op.params[0] * minInstLength.toULong()
+                }
+                is LnsOpcode.DW_LNS_advance_line -> {
+                    line += op.params[0].toInt()
+                }
+                is LnsOpcode.DW_LNS_set_file -> {
+                    file = op.params[0].toInt()
+                }
+                is LnsOpcode.DW_LNS_set_column -> {
+                    column = op.params[0].toInt()
+                }
+                is LnsOpcode.DW_LNS_const_add_pc -> {
+                    val adjusted = 255 - opcodeBase
+                    address += ((adjusted / lineRange) * minInstLength).toULong()
+                }
+                is LneOpcode.DW_LNE_set_address -> {
+                    address = op.params[0]
+                }
+                is LneOpcode.DW_LNE_end_sequence -> {
+                    return toLineRow(endSequence = true).also { reset() }
+                }
+                else -> { /* ignore */ }
+            }
+            return null
+        }
     }
 
-    @OptIn(ExperimentalUnsignedTypes::class)
     private fun executeProgram(
         header: DwarfLineUnitHeader<*>,
         program: List<LineProgramOpcode>
     ): List<LineRow> {
-        val state = LineProgramExecutionState()
+        val state = LineProgramExecutionState(header)
+        return program.mapNotNull(state::execute)
+    }
 
-        val opcodeBase = header.standardOpcodeLengths.size + 1
-        val minInstLength = header.maximumInstructionsLength.toInt()
-        val lineBase = header.lineBase.toInt()
-        val lineRange = header.lineRange.toInt()
-
-        val range = mutableListOf<LineRow>()
-        program.forEach { op ->
-            when(op) {
-                is LnsSpecialOpcode -> {
-                    val adjusted = op.value.toInt() - opcodeBase
-                    state.address += ((adjusted / lineRange) * minInstLength).toULong()
-                    state.line += lineBase + (adjusted % lineRange)
-                    range.add(state.toLineRow())
-
-                }
-                is LnsOpcode.DW_LNS_copy -> {
-                    range.add(state.toLineRow())
-                }
-                is LnsOpcode.DW_LNS_advance_pc -> {
-                    state.address += op.params[0] * minInstLength.toULong()
-                }
-                is LnsOpcode.DW_LNS_advance_line -> {
-                    state.line += op.params[0].toInt()
-                }
-                is LnsOpcode.DW_LNS_set_file -> {
-                    state.file = op.params[0].toInt()
-                }
-                is LnsOpcode.DW_LNS_set_column -> {
-                    state.column = op.params[0].toInt()
-                }
-                is LnsOpcode.DW_LNS_const_add_pc -> {
-                    val adjusted = 255 - opcodeBase
-                    state.address += ((adjusted / lineRange) * minInstLength).toULong()
-                }
-                is LneOpcode.DW_LNE_set_address -> {
-                    state.address = op.params[0]
-                }
-                is LneOpcode.DW_LNE_end_sequence -> {
-                    range.add(state.toLineRow(endSequence = true))
-                    state.reset()
-                }
-                else -> { /* ignore */ }
+    /**
+     * Runs the line program of [header] and gives each row to [onRow], the end markers too, until [onRow] returns false. Keeps no row:
+     * a program can have millions of them. [start] is the [LineSequenceStart.position] of the first sequence to run, by default the
+     * first of the program. Throws if the program is malformed.
+     */
+    @OptIn(ExperimentalUnsignedTypes::class)
+    fun CommonByteBuffer.forEachLineRow(
+        header: DwarfLineUnitHeader<*>,
+        start: Int? = null,
+        onRow: (sequence: LineSequenceStart, row: LineRow) -> Boolean,
+    ) {
+        val state = LineProgramExecutionState(header)
+        var sequence = LineSequenceStart(start)
+        with(header) {
+            forEachLineOpcode(start) { op ->
+                if (op is LneOpcode.DW_LNE_set_address && sequence.address == null) sequence.address = op.params[0]
+                if (op is LnsOpcode.DW_LNS_fixed_advance_pc) sequence.hasIgnoredAdvance = true
+                val row = state.execute(op) ?: return@forEachLineOpcode true
+                val goesOn = onRow(sequence, row)
+                if (row.endSequence) sequence = LineSequenceStart(position())
+                goesOn
             }
         }
-        return range
+    }
+
+    /**
+     * The rows of the line program of [header], grouped by sequence. Rows after the last end marker belong to no sequence and
+     * are left out. Throws if the program is malformed. Large programs need much memory, see [forEachLineRow].
+     */
+    fun CommonByteBuffer.lineSequences(header: DwarfLineUnitHeader<*>): List<LineSequence> {
+        val sequences = mutableListOf<LineSequence>()
+        val rows = mutableListOf<LineRow>()
+        forEachLineRow(header) { sequence, row ->
+            if (row.endSequence) {
+                sequences.add(LineSequence(rows.toList(), sequence.address ?: 0UL, row.offset))
+                rows.clear()
+            } else {
+                rows.add(row)
+            }
+            true
+        }
+        return sequences
     }
 
     data class SourceLocation(val file: String, val line: Int, val column: Int)

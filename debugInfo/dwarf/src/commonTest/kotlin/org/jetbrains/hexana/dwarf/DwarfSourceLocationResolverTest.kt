@@ -103,7 +103,7 @@ class DwarfSourceLocationResolverTest {
     }
 }
 
-private fun dwarf32V4LineTableWithAddress(
+internal fun dwarf32V4LineTableWithAddress(
     address: ULong,
     directories: List<String> = emptyList(),
     fileName: String = "main.c",
@@ -169,7 +169,7 @@ internal fun MutableList<Int>.addStringZ(value: String) {
     add(0)
 }
 
-private class LineTableOnlyDwarfAccessor(private val lineSection: DwarfLineSection?) : DwarfAccessor {
+internal class LineTableOnlyDwarfAccessor(private val lineSection: DwarfLineSection?) : DwarfAccessor {
     override fun section(name: String): DwarfSection? = null
     override fun debugLineSection(): DwarfLineSection? = lineSection
     override fun debugInfoSection(): DwarfInfoSection? = null

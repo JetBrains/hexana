@@ -180,6 +180,13 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
         private set
 
     /**
+     * Gets the id of a breakpoint for which LLDB prints that it has found a location later. Runs on LLDB's output thread, so
+     * it must hand the work to another one.
+     */
+    @Volatile
+    internal var onLocationAdded: (breakpointId: Int) -> Unit = {}
+
+    /**
      * Installs a [ProcessAdapter] on the handler that parses every
      * output line for stop-event patterns. Call this before starting
      * the process handler.
@@ -208,6 +215,7 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
                         acceptPlainMarker(isStart = plainMarker.groupValues[1] == PLAIN_START, id = plainMarker.groupValues[2])
                         continue
                     }
+                    LOCATION_ADDED.find(line)?.let { onLocationAdded(it.groupValues[1].toInt()) }
                     var insideResponse = false
                     synchronized(responseLock) {
                         val endMarker = responseEndMarker
@@ -1233,6 +1241,9 @@ class LldbCommunicator(private val processHandler: OSProcessHandler) {
         private const val LLDB_PROMPT_PREFIX = "(lldb) "
 
         private const val SIGTRAP_STOP = "stop reason = signal SIGTRAP"
+
+        /** `1 location added to breakpoint 2`. LLDB prints it when a module that it has just read has code for the breakpoint. */
+        private val LOCATION_ADDED = Regex("""^\s*\d+ locations? added to breakpoint (\d{1,9})\b""")
 
         private const val CHANGE_TAG = "__HEXANA_CHANGED_"
 

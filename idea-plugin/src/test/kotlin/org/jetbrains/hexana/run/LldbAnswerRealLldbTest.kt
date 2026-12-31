@@ -112,6 +112,15 @@ class LldbAnswerRealLldbTest {
         }
     }
 
+    /** LLDB knows the breakpoint but found no code for it, and nothing runs in which it could be set. */
+    @Test
+    fun breakpointWithoutLocation_isNotResolved() {
+        assertNotNull(ask(LldbQuestion.setBreakpoint(SET_BREAKPOINT)).breakpointId)
+        val answer = ask(LldbQuestion.resolvedBreakpoints)
+        assertNull(answer.error)
+        assertEquals(emptyList<Int>(), answer.matchingBreakpointIds)
+    }
+
     @Test
     fun commandOutput_isComplete() {
         repeat(20) {

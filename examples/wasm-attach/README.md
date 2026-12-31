@@ -61,7 +61,7 @@ Open **this folder** (`examples/wasm-attach`) as the project, not the whole repo
 - **VS Code:** Run and Debug, then choose a configuration and press F5. **Attach: pick a process**
   opens a list of every attachable process.
 
-Set **Breakpoint A** first. Breakpoints set after attaching work too.
+Set **Breakpoint A** first. Breakpoints set after attaching work too, but with wasmtime only from the next stop on.
 
 ## Scenarios
 

@@ -30,7 +30,10 @@ class GdbstubBreakpointLedger {
         synchronized(lock) { entries[id] = Entry(address = null) }
     }
 
-    /** Marks [id] as removed. It stays removed until the session ends, unless [takeOverParkedDeletion] revives it. */
+    /**
+     * Marks [id] as removed. It stays removed until the session ends, unless [takeOverParkedDeletion] or
+     * [takeOverParkedDeletions] revives it.
+     */
     fun markRemoved(id: Int) {
         synchronized(lock) { entries.getOrPut(id) { Entry(address = null) }.isRemoved = true }
     }
@@ -50,6 +53,20 @@ class GdbstubBreakpointLedger {
         entries.getValue(id).isRemoved = false
         id
     }
+
+    /**
+     * Cancels the parked deletions of all [ids], which are live again. Returns `false` and changes nothing if [ids] is empty
+     * or the deletion of one of them is not parked.
+     */
+    fun takeOverParkedDeletions(ids: List<Int>): Boolean = synchronized(lock) {
+        if (!areDeletionsParked(ids)) return false
+        parkedDeletions.removeAll(ids.toSet())
+        ids.forEach { entries.getValue(it).isRemoved = false }
+        true
+    }
+
+    /** `true` if [takeOverParkedDeletions] would revive [ids]. */
+    fun areDeletionsParked(ids: List<Int>): Boolean = synchronized(lock) { ids.isNotEmpty() && parkedDeletions.containsAll(ids) }
 
     /** Passes each parked id to [delete] once. An id is parked again if [delete] returns `false` (not sent). */
     fun applyParkedDeletions(delete: (Int) -> Boolean) {

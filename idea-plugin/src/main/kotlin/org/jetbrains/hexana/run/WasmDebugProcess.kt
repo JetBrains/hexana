@@ -16,6 +16,7 @@ import com.intellij.openapi.ui.MessageType
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.util.concurrency.EdtExecutorService
@@ -32,6 +33,7 @@ import com.intellij.xdebugger.evaluation.EvaluationMode
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.frame.XSuspendContext
 import com.intellij.xdebugger.ui.XDebugTabLayouter
+import org.jetbrains.annotations.TestOnly
 import org.jetbrains.hexana.HexanaBundle
 import org.jetbrains.hexana.breakpoints.BinaryBreakpointRegistry
 import org.jetbrains.hexana.breakpoints.BinaryExecutionNavigator
@@ -49,6 +51,7 @@ import org.jetbrains.hexana.shared.BreakpointMaterializer
 import org.jetbrains.hexana.shared.JIT_REGISTER_FUNCTION_NAME
 import org.jetbrains.hexana.shared.WasmDebugInfoLoad
 import org.jetbrains.hexana.shared.WasmDebugInfoPart
+import org.jetbrains.hexana.shared.WasmLineLookup
 import org.jetbrains.hexana.shared.WasmStackShapeAnalyzer
 import org.jetbrains.hexana.shared.WasmStackShapeResult
 import org.jetbrains.hexana.shared.WasmSymbolicStackSlot
@@ -288,8 +291,40 @@ open class WasmDebugProcess(
     /** The LLDB breakpoint ids of a debug-server session ([deferBreakpointsToLldb]). */
     private val breakpointLedger = GdbstubBreakpointLedger()
 
+    /** Called on the using thread before each use of the module's line table. */
+    @TestOnly
+    @Volatile
+    internal var onLineTableUse: (LineTableUse) -> Unit = {}
+
+    /** The source lines of the executed module, for what LLDB cannot find in a debug-server session. */
+    private val sourceLineSearch = WasmSourceLineSearch(
+        session.project,
+        executedWasmPath,
+        module = { executedWasmBuffer },
+        isSessionStopped = { session.isStopped },
+        onUse = { onLineTableUse(it) },
+    )
+
+    private val lineBreakpointReporter = LineBreakpointReporter(session, console)
+
     private val lineBreakpoints = lldb?.let {
-        GdbstubLineBreakpoints<XLineBreakpoint<WasmBreakpointProperties>>(breakpointLedger, it, changeBreakpointsOnlyWhenStopped)
+        GdbstubLineBreakpoints<XLineBreakpoint<WasmBreakpointProperties>>(
+            breakpointLedger,
+            it,
+            changeBreakpointsOnlyWhenStopped,
+            findOffsets = ::findLineInModule,
+            onLatePending = { ApplicationManager.getApplication().executeOnPooledThread { setMissingLineBreakpoints() } },
+            onRemovedAnswered = { ApplicationManager.getApplication().executeOnPooledThread { deleteRemovedLineBreakpoints() } },
+        )
+    }
+
+    init {
+        // It is called on LLDB's output thread, which must not wait for LLDB.
+        lldb?.onLocationAdded = { id ->
+            if (lineBreakpoints?.isPending(id) == true) {
+                ApplicationManager.getApplication().executeOnPooledThread { resolvePendingLineBreakpoints(replyTimeLeftMs()) }
+            }
+        }
     }
 
     /** `true` once the line breakpoints of a debug-server session are being sent. Later ones have to follow on their own. */
@@ -424,6 +459,7 @@ open class WasmDebugProcess(
                             ledger = breakpointLedger,
                             changeOnlyWhenStopped = changeBreakpointsOnlyWhenStopped,
                             replyTimeoutMs = { startTimeLeftMs?.invoke() ?: BREAKPOINT_REPLY_TIMEOUT_MS },
+                            onAdditionParked = { lineBreakpointReporter.explainWait(isAttached = detachOnStop) },
                         )
                     } else {
                         LldbJitWasmMaterializer(communicator) { jitAddrmaps }
@@ -731,9 +767,11 @@ open class WasmDebugProcess(
     }
 
     fun registerBreakpointInLldb(breakpoint: XLineBreakpoint<WasmBreakpointProperties>) {
-        val position = breakpoint.sourcePosition ?: return
-        val filePath = position.file.path
-        val line = position.line + 1 // LLDB uses 1-based lines
+        val position = breakpoint.sourcePosition
+        // The platform can have a valid breakpoint without a position for a moment.
+        if (position == null && !deferBreakpointsToLldb) return
+        val filePath = position?.file?.path ?: VfsUtilCore.urlToPath(breakpoint.fileUrl)
+        val line = (position?.line ?: breakpoint.line) + 1 // LLDB uses 1-based lines
         registeredBreakpoints[breakpoint] = filePath to line
         // Use the file basename for the LLDB breakpoint command because
         // DWARF debug info inside composed/JIT-compiled Wasm binaries
@@ -751,11 +789,11 @@ open class WasmDebugProcess(
         if (deferBreakpointsToLldb) {
             // LLDB's answer decides how the breakpoint is shown. Waiting for it must not block the caller.
             if (acceptsLineBreakpoints) {
-                ApplicationManager.getApplication().executeOnPooledThread { sendNewLineBreakpoints { BREAKPOINT_REPLY_TIMEOUT_MS } }
+                ApplicationManager.getApplication().executeOnPooledThread { setNewLineBreakpoints() }
             }
             return
         }
-        val fileName = position.file.name
+        val fileName = filePath.substringAfterLast('/')
         lldb?.sendBreakpoint(fileName, line)
         session.setBreakpointVerified(breakpoint)
     }
@@ -782,11 +820,59 @@ open class WasmDebugProcess(
         when {
             outcome.error != null -> {
                 LOG.warn("LLDB rejected the breakpoint at $path:$line: ${outcome.error}")
-                session.setBreakpointInvalid(breakpoint, outcome.error)
+                lineBreakpointReporter.showRejected(breakpoint, location, outcome.error)
             }
-            outcome.resolved -> session.setBreakpointVerified(breakpoint)
+            outcome.resolved -> lineBreakpointReporter.showSet(breakpoint, location)
             else -> LOG.info("LLDB found no code for the breakpoint at $path:$line")
         }
+    }
+
+    /**
+     * Sets the line breakpoints of a started debug-server session that LLDB does not have yet, also those for which it finds
+     * no code. Waits for LLDB and may search the module.
+     */
+    private fun setNewLineBreakpoints() {
+        sendNewLineBreakpoints { BREAKPOINT_REPLY_TIMEOUT_MS }
+        setMissingLineBreakpoints()
+        // Another change can be half done: a breakpoint is then put back but not taken over yet, or already gone again.
+        val isWaiting = changeBreakpointsOnlyWhenStopped && lldb?.isRunning == true &&
+            registeredBreakpoints.any { (breakpoint, location) ->
+                lineBreakpoints?.isNew(breakpoint, location) == true && registeredBreakpoints[breakpoint] == location
+            }
+        if (isWaiting) lineBreakpointReporter.explainWait(isAttached = detachOnStop)
+    }
+
+    /** Sets the line breakpoints for which LLDB found no code at their addresses in the module, or shows why that is impossible. */
+    private fun setMissingLineBreakpoints() {
+        lineBreakpoints?.findPending()
+        resolvePendingLineBreakpoints(replyTimeLeftMs())
+    }
+
+    /** For breakpoints that were removed before LLDB told their ids. */
+    private fun deleteRemovedLineBreakpoints() {
+        lineBreakpoints?.deleteRemoved()
+    }
+
+    private fun resolvePendingLineBreakpoints(timeLeftMs: () -> Long) {
+        lineBreakpoints?.resolvePending(timeLeftMs) { breakpoint, location, result ->
+            if (registeredBreakpoints[breakpoint] != location) return@resolvePending
+            when (result) {
+                LineBreakpointResult.Set -> lineBreakpointReporter.showSet(breakpoint, location)
+                is LineBreakpointResult.NotSet ->
+                    lineBreakpointReporter.showNotSet(breakpoint, location, result.reason, sourceLineSearch.hasModule)
+                is LineBreakpointResult.Rejected -> lineBreakpointReporter.showRejected(breakpoint, location, result.text)
+            }
+        }
+    }
+
+    /** Returns null if the session was stopped. Without a module file the reason is never shown, see [LineBreakpointReporter]. */
+    private fun findLineInModule(path: String, line: Int): WasmLineLookup? =
+        if (sourceLineSearch.hasModule) sourceLineSearch.find(path, line) else WasmLineLookup.NotFound(WasmLineLookup.Reason.NO_DEBUG_INFO)
+
+    /** The rest of [BREAKPOINT_REPLY_TIMEOUT_MS], counted from now. */
+    private fun replyTimeLeftMs(): () -> Long {
+        val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BREAKPOINT_REPLY_TIMEOUT_MS)
+        return { TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()).coerceAtLeast(0) }
     }
 
     /**
@@ -986,6 +1072,12 @@ open class WasmDebugProcess(
                 sendNewLineBreakpoints(timeLeftMs)
             }
 
+            override fun findMissingLines() {
+                lineBreakpoints?.findPending()
+            }
+
+            override fun setMissingLines(timeLeftMs: () -> Long) = resolvePendingLineBreakpoints(timeLeftMs)
+
             override fun startBinarySession(timeLeftMs: () -> Long): CompletableFuture<GdbstubStartResult> {
                 startTimeLeftMs = timeLeftMs
                 return startBinaryBreakpointSession()
@@ -997,12 +1089,19 @@ open class WasmDebugProcess(
                 communicator.drainPendingStopEvents()
             }
 
-            override fun checkFirstStop(timeLeftMs: () -> Long): (() -> Unit)? =
-                when (val stop = lineBreakpoints?.checkFirstStop(timeLeftMs)) {
+            override fun checkFirstStop(timeLeftMs: () -> Long): (() -> Unit)? {
+                val offset by lazy {
+                    offsetInModule(communicator, communicator.sendCommandAndCollectOutput("frame info", timeoutMs = timeLeftMs()))
+                }
+                val stop = lineBreakpoints?.checkFirstStop(timeLeftMs) { path, line ->
+                    offset?.let { sourceLineSearch.isAtLine(it, path, line) } == true
+                }
+                return when (stop) {
                     is GdbstubLineBreakpoints.FirstStop.Line -> ({ presentFirstStop(communicator, stop.breakpoint) })
                     GdbstubLineBreakpoints.FirstStop.Address -> ({ presentFirstStop(communicator, lineBreakpoint = null) })
                     GdbstubLineBreakpoints.FirstStop.None, null -> null
                 }
+            }
 
             override fun endBinarySession() = endBinaryBreakpointSession()
 
@@ -1028,31 +1127,72 @@ open class WasmDebugProcess(
         LOG.info("The first stop is at a breakpoint (line breakpoint: $loc), presenting it instead of resuming")
 
         val frameLines = communicator.sendCommandAndCollectOutput("frame info", timeoutMs = 10_000)
-        val sourcePosition = parseSourcePosition(frameLines)
+        val modulePosition = findPositionInModule(frameLines)
+        val sourcePosition = modulePosition ?: parseSourcePosition(frameLines)
         val functionName = parseLldbFunctionName(frameLines)
 
         if (lineBreakpoint == null) {
-            presentStop(communicator, frameLines, sourcePosition, functionName, revealInWat = true)
+            presentStop(
+                communicator, frameLines, sourcePosition, functionName,
+                revealInWat = true, isFoundInModule = modulePosition != null,
+            )
             return
         }
 
-        updateWasmDisassemblyTab(communicator, frameLines)
-        // Fall back to the breakpoint's own position when `frame info` has no source.
-        val effectivePosition = sourcePosition ?: loc?.let { (path, line) ->
-            LocalFileSystem.getInstance().findFileByPath(path)
-                ?.let { XDebuggerUtil.getInstance().createPosition(it, line - 1) }
-        }
-        val frame = WasmStackFrame(
-            effectivePosition, functionName, lldb,
-            dwarfVariableResolver = dwarfVariableResolver,
-            missing = missingDebugInfo,
-            engine = engine,
-            guestOnly = guestOnlyDebugging,
+        // Fall back to the breakpoint's own position when there is no source.
+        val effectivePosition = sourcePosition ?: loc?.let(::positionOf)
+        presentLineBreakpoint(
+            communicator, frameLines, lineBreakpoint, effectivePosition, functionName,
+            isFoundInModule = modulePosition != null,
         )
-        val context = WasmSuspendContext(frame, lldb, this)
+    }
+
+    /** Pauses the IDE at the user's line [breakpoint]. [isFoundInModule]: LLDB gave no file for the stop. */
+    private fun presentLineBreakpoint(
+        communicator: LldbCommunicator,
+        frameInfoLines: List<String>,
+        breakpoint: XLineBreakpoint<WasmBreakpointProperties>,
+        position: XSourcePosition?,
+        functionName: String?,
+        isFoundInModule: Boolean,
+    ) {
+        updateWasmDisassemblyTab(communicator, frameInfoLines)
+        val context = WasmSuspendContext(topFrame(position, functionName, isFoundInModule), lldb, this)
         ApplicationManager.getApplication().invokeLater {
-            session.breakpointReached(lineBreakpoint, null, context)
+            session.breakpointReached(breakpoint, null, context)
         }
+    }
+
+    private fun topFrame(position: XSourcePosition?, functionName: String?, isFoundInModule: Boolean) = WasmStackFrame(
+        position, functionName, lldb,
+        dwarfVariableResolver = dwarfVariableResolver,
+        missing = missingDebugInfo,
+        engine = engine,
+        guestOnly = guestOnlyDebugging,
+        isFoundInModule = isFoundInModule,
+    )
+
+    /** The position of a file path and a line, 1-based. */
+    private fun positionOf(location: Pair<String, Int>): XSourcePosition? =
+        LocalFileSystem.getInstance().findFileByPath(location.first)
+            ?.let { XDebuggerUtil.getInstance().createPosition(it, location.second - 1) }
+
+    /**
+     * The source position that the module's own line table gives for a frame of a debug-server session, or null if LLDB names a
+     * file itself. [frameLines] describe the frame, as in `frame info` or `bt`. A frame that [isCaller] holds a return
+     * address, which can already belong to the next line.
+     */
+    internal fun findPositionInModule(frameLines: List<String>, isCaller: Boolean = false): XSourcePosition? {
+        val communicator = lldb ?: return null
+        if (!deferBreakpointsToLldb || !parseRawDwarfPath(frameLines).isNullOrBlank()) return null
+        val offset = offsetInModule(communicator, frameLines) ?: return null
+        return sourceLineSearch.sourcePositionAt(if (isCaller) offset - 1 else offset, ::resolveFileByDwarfPath)
+    }
+
+    /** Where the frame stands in the executed module, or null if it is not in it. */
+    private fun offsetInModule(communicator: LldbCommunicator, frameLines: List<String>): Int? {
+        val pc = parseLldbFramePc(frameLines) ?: return null
+        return wasmLocationForPc(communicator, pc)?.takeIf { it.moduleId == 0 }?.offset
     }
 
     /**
@@ -1066,7 +1206,7 @@ open class WasmDebugProcess(
         } else {
             breakpointLedger.applyParkedDeletions { communicator.removeBreakpointById(it, changeBreakpointsOnlyWhenStopped) }
         }
-        sendNewLineBreakpoints { BREAKPOINT_REPLY_TIMEOUT_MS }
+        setNewLineBreakpoints()
     }
 
     fun unregisterBreakpointInLldb(breakpoint: XLineBreakpoint<WasmBreakpointProperties>) {
@@ -1381,7 +1521,8 @@ open class WasmDebugProcess(
 
         val rawDwarfPath = parseRawDwarfPath(lines)
         val rawDwarfLine = parseRawDwarfLine(lines)
-        var sourcePosition = parseSourcePosition(lines)
+        val modulePosition = findPositionInModule(lines)
+        var sourcePosition = modulePosition ?: parseSourcePosition(lines)
         val functionName = parseLldbFunctionName(lines)
 
         LOG.debug("handleStopImpl: sourcePosition=$sourcePosition, rawDwarf=$rawDwarfPath, rawDwarfLine=$rawDwarfLine, function=$functionName, frameInfoLines=$lines")
@@ -1391,6 +1532,7 @@ open class WasmDebugProcess(
             val ids = (event as? LldbCommunicator.StopEvent.BreakpointHit)?.breakpointIds.orEmpty()
             val action = breakpointLedger.actionFor(ids, communicator.lastRunCommandWasStep)
             val isAddressBreakpointHit = breakpointLedger.isAddressBreakpointHit(ids, communicator.lastRunCommandWasStep)
+            val setByAddress = lineBreakpoints?.setByAddress(ids)
             applyParkedBreakpointChanges(communicator)
             if (event is LldbCommunicator.StopEvent.Stepped && communicator.resumeAfterBreakpointChange()) {
                 LOG.info("The stop only served a breakpoint change, resumed")
@@ -1398,7 +1540,10 @@ open class WasmDebugProcess(
             }
             when (action) {
                 GdbstubBreakpointLedger.StopAction.PRESENT -> {
-                    presentStop(communicator, lines, sourcePosition, functionName, revealInWat = isAddressBreakpointHit)
+                    presentStop(
+                        communicator, lines, sourcePosition, functionName,
+                        revealInWat = isAddressBreakpointHit, isFoundInModule = modulePosition != null,
+                    )
                     return
                 }
                 GdbstubBreakpointLedger.StopAction.RESUME -> {
@@ -1407,6 +1552,15 @@ open class WasmDebugProcess(
                     return
                 }
                 GdbstubBreakpointLedger.StopAction.CONTINUE_AS_BEFORE -> Unit
+            }
+            // Its file was decided before it was set, so the checks for a wrong file below are not needed.
+            val location = setByAddress?.let(registeredBreakpoints::get)
+            if (setByAddress != null && location != null) {
+                presentLineBreakpoint(
+                    communicator, lines, setByAddress, positionOf(location), functionName,
+                    isFoundInModule = rawDwarfPath.isNullOrBlank(),
+                )
+                return
             }
         }
 
@@ -1568,18 +1722,10 @@ open class WasmDebugProcess(
                 } else null
 
             if (effectiveBreakpoint != null) {
-                updateWasmDisassemblyTab(communicator, lines)
-                val frame = WasmStackFrame(
-                    resolvedPosition, functionName, lldb,
-                    dwarfVariableResolver = dwarfVariableResolver,
-                    missing = missingDebugInfo,
-                    engine = engine,
-                    guestOnly = guestOnlyDebugging,
+                presentLineBreakpoint(
+                    communicator, lines, effectiveBreakpoint, resolvedPosition, functionName,
+                    isFoundInModule = modulePosition != null,
                 )
-                val context = WasmSuspendContext(frame, lldb, this)
-                ApplicationManager.getApplication().invokeLater {
-                    session.breakpointReached(effectiveBreakpoint, null, context)
-                }
                 return
             }
 
@@ -1642,26 +1788,11 @@ open class WasmDebugProcess(
             val loc = bp?.let(registeredBreakpoints::get)
 
             if (bp != null && loc != null) {
-                val bpFile = LocalFileSystem.getInstance().findFileByPath(loc.first)
-                val bpPosition = if (bpFile != null) {
-                    XDebuggerUtil.getInstance()
-                        .createPosition(bpFile, loc.second - 1)
-                } else null
                 LOG.info(
                     "WAMR breakpoint hit (id='${event.breakpointId}') — " +
                         "resolved via breakpoint id to ${loc.first}:${loc.second}"
                 )
-                val frame = WasmStackFrame(
-                    bpPosition, functionName, lldb,
-                    dwarfVariableResolver = dwarfVariableResolver,
-                    missing = missingDebugInfo,
-                    engine = engine,
-                    guestOnly = guestOnlyDebugging,
-                )
-                val context = WasmSuspendContext(frame, lldb, this)
-                ApplicationManager.getApplication().invokeLater {
-                    session.breakpointReached(bp, null, context)
-                }
+                presentLineBreakpoint(communicator, lines, bp, positionOf(loc), functionName, isFoundInModule = false)
                 return
             }
 
@@ -1692,7 +1823,7 @@ open class WasmDebugProcess(
             return
         }
 
-        presentStop(communicator, lines, sourcePosition, functionName)
+        presentStop(communicator, lines, sourcePosition, functionName, isFoundInModule = modulePosition != null)
         } finally {
             handlingStop = false
         }
@@ -1700,7 +1831,7 @@ open class WasmDebugProcess(
 
     /**
      * Pauses the IDE at a stop that belongs to no line breakpoint. With [revealInWat], also shows the stopped
-     * instruction in the "WAT (virtualized)" tab of the module.
+     * instruction in the "WAT (virtualized)" tab of the module. [isFoundInModule]: LLDB gave no file for the stop.
      */
     private fun presentStop(
         communicator: LldbCommunicator,
@@ -1708,16 +1839,10 @@ open class WasmDebugProcess(
         sourcePosition: XSourcePosition?,
         functionName: String?,
         revealInWat: Boolean = false,
+        isFoundInModule: Boolean = false,
     ) {
         updateWasmDisassemblyTab(communicator, frameInfoLines)
-        val frame = WasmStackFrame(
-            sourcePosition, functionName, lldb,
-            dwarfVariableResolver = dwarfVariableResolver,
-            missing = missingDebugInfo,
-            engine = engine,
-            guestOnly = guestOnlyDebugging,
-        )
-        val context = WasmSuspendContext(frame, lldb, this)
+        val context = WasmSuspendContext(topFrame(sourcePosition, functionName, isFoundInModule), lldb, this)
         val reveal = if (revealInWat) revealInWat(sourcePosition) else null
         ApplicationManager.getApplication().invokeLater {
             session.positionReached(context)

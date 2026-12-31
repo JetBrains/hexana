@@ -286,6 +286,37 @@ class DwarfPathMatcherTest {
         )
     }
 
+    // ── cuPathMatchesIdePath as a table ─────────────────────────────
+
+    /** VS Code uses the same function, so sharing parts of it must not change any of these results. */
+    @Test
+    fun cuPathMatchTable() {
+        val genericDirectories =
+            listOf("src", "source", "sources", "lib", "include", "test", "tests", "examples", "benches", "bin")
+        val expected = buildMap {
+            put("/b/calc/src/lib.rs" to "/b/calc/src/lib.rs", true)
+            put("""C:\b\calc\src\lib.rs""" to "/x/calc/src/lib.rs", true)
+            put("calc/src/lib.rs" to "/x/calc/src/lib.rs", true)
+            put("/x/calc/src/lib.rs" to "calc/src/lib.rs", true)
+            // Up to two components are always accepted, also for another folder or file name.
+            put("lib.rs" to "/x/calc/src/lib.rs", true)
+            put("src/lib.rs" to "/x/calc/main.rs", true)
+            put("/x/calc/main.rs" to "src/lib.rs", true)
+            put("other/main.rs" to "/a/b/lib.rs", true)
+            // Three equal components at the end are enough, whatever their names are.
+            put("/b/calc/src/lib.rs" to "/x/y/calc/src/lib.rs", true)
+            put("/b/src/test/lib.rs" to "/x/src/test/lib.rs", true)
+            // Two are enough if the folder says something.
+            put("/b/calc/lib.rs" to "/x/calc/lib.rs", true)
+            for (directory in genericDirectories) put("/b/adder/$directory/lib.rs" to "/x/calc/$directory/lib.rs", false)
+            put("/b/adder/lib.rs" to "/x/calc/lib.rs", false)
+            put("/b/calc/src/main.rs" to "/x/calc/src/lib.rs", false)
+            put("/b/calc/src/xlib.rs" to "/x/calc/src/lib.rs", false)
+            put("/b/calc/Src/lib.rs" to "/x/calc/src/lib.rs", false)
+        }
+        assertEquals(expected, expected.mapValues { (paths, _) -> cuPathMatchesIdePath(paths.first, paths.second) })
+    }
+
     // ── extractProjectRelativePath ──────────────────────────────────
 
     @Test

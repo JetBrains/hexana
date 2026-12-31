@@ -92,6 +92,68 @@ class GdbstubStartSequenceTest : UsefulTestCase() {
         assertEquals("resume", steps.events.last())
     }
 
+    // ---- Lines that LLDB cannot find are searched in the module ----
+
+    /** The program is stopped and no question is open, so the search costs the questions nothing. */
+    fun testSlowSearch_takesNoTimeFromTheQuestions() {
+        fun leftMs(searchMs: Long): Map<String, Long> {
+            val steps = FakeSteps()
+            steps.lineBreakpoints = listOf(4_000)
+            steps.searchMs = searchMs
+            steps.missingLines = listOf(3_000)
+            steps.binaryBreakpoints = listOf(2_000)
+            steps.firstStopCheck = 900
+            assertEquals(GdbstubStartResult.DONE, runSequence(steps))
+            assertEquals(
+                listOf("line 0", "search", "missing line 0", "binary 0", "prepare", "first stop", "event loop", "resume"),
+                steps.events,
+            )
+            assertEmpty(steps.warnings)
+            return steps.leftMs
+        }
+        assertEquals(mapOf("line 0" to 10_000L, "missing line 0" to 6_000L, "binary 0" to 3_000L, "first stop" to 1_000L), leftMs(30_000))
+        assertEquals("as without a search", leftMs(1), leftMs(30_000))
+    }
+
+    fun testSilentLldbAfterASlowSearch_stillWarnsOnce() {
+        steps.lineBreakpoints = listOf(100)
+        steps.searchMs = 30_000
+        steps.missingLines = listOf(null)
+        steps.binaryBreakpoints = listOf(100)
+        assertEquals(GdbstubStartResult.TIMED_OUT, runSequence())
+        assertEquals(listOf(TIMED_OUT_MESSAGE), steps.warnings)
+        assertEquals(listOf("event loop", "resume"), steps.events.takeLast(2))
+        assertEquals("only the search is not counted", LIMIT_MS + 30_000, steps.nowMs)
+    }
+
+    fun testSearchThatFails_stillResumesWithoutAWarning() {
+        steps.searchMs = 30_000
+        steps.binaryBreakpoints = listOf(100)
+        steps.failAt = "search"
+        assertEquals(GdbstubStartResult.DONE, runSequence())
+        assertContainsElements(steps.events, "search")
+        assertEquals(LIMIT_MS, steps.leftMs["binary 0"])
+        assertEmpty(steps.warnings)
+        assertEquals("resume", steps.events.last())
+    }
+
+    fun testSessionStoppedDuringTheSearch_sendsNothingMore() {
+        for ((step, expected) in mapOf(
+            "search" to listOf("line 0", "search", "end session"),
+            "missing line 0" to listOf("line 0", "search", "missing line 0", "end session"),
+        )) {
+            val steps = FakeSteps()
+            steps.lineBreakpoints = listOf(100)
+            steps.searchMs = 30_000
+            steps.missingLines = listOf(100)
+            steps.binaryBreakpoints = listOf(100)
+            steps.stopSessionAt = step
+            runSequence(steps)
+            assertEquals(expected, steps.events)
+            assertEmpty(steps.warnings)
+        }
+    }
+
     // ---- No breakpoint session ----
 
     fun testUnreadableModule_warnsOnlyIfAWatBreakpointIsEnabled() {
@@ -174,6 +236,8 @@ class GdbstubStartSequenceTest : UsefulTestCase() {
     /** Each question costs its time on a fake clock, or the time that is left if it is `null` (no answer). */
     private class FakeSteps : GdbstubStartSteps {
         var lineBreakpoints = listOf<Long?>()
+        var searchMs = 0L
+        var missingLines = listOf<Long?>()
         var binaryBreakpoints = listOf<Long?>()
         var firstStopCheck: Long? = 0
         var firstStopIsOurs = false
@@ -186,6 +250,9 @@ class GdbstubStartSequenceTest : UsefulTestCase() {
         val events = CopyOnWriteArrayList<String>()
         val warnings = CopyOnWriteArrayList<String>()
 
+        /** How much time each question got. */
+        val leftMs = LinkedHashMap<String, Long>()
+
         override var hasTimedOutQuestion = false
         override var hasEnabledBinaryBreakpoint = false
         override var isSessionStopped = false
@@ -193,6 +260,15 @@ class GdbstubStartSequenceTest : UsefulTestCase() {
 
         override fun replayLineBreakpoints(timeLeftMs: () -> Long) =
             lineBreakpoints.forEachIndexed { index, costMs -> ask("line $index", costMs, timeLeftMs) }
+
+        override fun findMissingLines() {
+            if (searchMs == 0L) return
+            nowMs += searchMs
+            event("search")
+        }
+
+        override fun setMissingLines(timeLeftMs: () -> Long) =
+            missingLines.forEachIndexed { index, costMs -> ask("missing line $index", costMs, timeLeftMs) }
 
         override fun startBinarySession(timeLeftMs: () -> Long): CompletableFuture<GdbstubStartResult> {
             binaryBreakpoints.forEachIndexed { index, costMs -> ask("binary $index", costMs, timeLeftMs) }
@@ -219,6 +295,7 @@ class GdbstubStartSequenceTest : UsefulTestCase() {
         private fun ask(name: String, costMs: Long?, timeLeftMs: () -> Long) {
             val leftMs = timeLeftMs()
             assertTrue("$name got $leftMs ms", leftMs in 0..LIMIT_MS)
+            this.leftMs[name] = leftMs
             if (costMs == null || costMs > leftMs) {
                 nowMs += leftMs
                 hasTimedOutQuestion = true
