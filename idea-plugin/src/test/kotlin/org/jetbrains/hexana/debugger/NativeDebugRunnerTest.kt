@@ -17,6 +17,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.dap.DebugAdapterSupportProvider
 import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.xdebugger.breakpoints.XLineBreakpointType
 import org.jetbrains.hexana.debugger.api.NativeDebugProvider
 import org.jetbrains.hexana.debugger.api.NativeDebugTarget
 import org.jetbrains.hexana.debugger.api.NativeDebugTarget.LocalProgram
@@ -62,12 +63,12 @@ class NativeDebugRunnerTest : NativeDebugTestCase() {
     @Test
     fun breakpointOnlyWhereProviderAllows() {
         assumeSupportedSystem()
-        val blood = virtualFile(writeSource())
+        val source = virtualFile(writeSource())
         val other = virtualFile(writeSource("main.txt"))
-        assertFalse("without a provider", lineType().canPutAt(blood, 1, project))
+        assertFalse("without a provider", lineType().canPutAt(source, 1, project))
         registerProvider()
-        assertTrue(lineType().canPutAt(blood, 1, project))
-        assertFalse("another line", lineType().canPutAt(blood, 0, project))
+        assertTrue(lineType().canPutAt(source, 1, project))
+        assertFalse("another line", lineType().canPutAt(source, 0, project))
         assertFalse("another file", lineType().canPutAt(other, 1, project))
     }
 
@@ -76,10 +77,10 @@ class NativeDebugRunnerTest : NativeDebugTestCase() {
         assumeSupportedSystem()
         registerProvider(ThrowingProvider())
         registerProvider()
-        val blood = virtualFile(writeSource())
+        val source = virtualFile(writeSource())
         val messages = logged {
             assertEquals(NATIVE_RUNNER_ID, runnerId(debugId, FakeProfile()))
-            assertTrue(lineType().canPutAt(blood, 1, project))
+            assertTrue(lineType().canPutAt(source, 1, project))
         }
         assertTrue("the exception is not in the log: $messages", messages.any { "is broken" in it })
     }
@@ -134,24 +135,53 @@ class NativeDebugRunnerTest : NativeDebugTestCase() {
         assertEquals(0, provider.prepared.get())
     }
 
-    /** Without the default breakpoint of the crash type, a crash would hang the session. */
+    /** The session would hang without a breakpoint, or fail with an internal error. */
     @Test
-    fun providerInstalledWhileProjectIsOpen() {
-        assumeSupportedSystem()
-        val early = openProject(Files.createDirectory(folder.resolve("early")))
-        val laterFolder = Files.createDirectory(folder.resolve("later"))
-        registerProvider()
-        useAdapter(writeExecutable("adapter"))
-        provider.prepare = { throw ExecutionException("prepared") }
+    fun unregisteredBreakpointTypeIsRefused() {
+        val project = openReady()
+        provider.lineType = OwnLineType::class.java
+        val expected = "Cannot debug my program: its language plugin uses the breakpoint type ${OwnLineType::class.java.name}, " +
+            "which is not registered."
 
-        assertEquals(
-            "Open this project again to debug my program. Its language plugin was installed while the project was open.",
-            debugWithoutSession(early, FakeProfile("my program")).error,
-        )
-        assertEquals(0, provider.prepared.get())
+        val attempt = debugWithoutSession(project, FakeProfile("my program"))
+        assertEquals(expected, attempt.error)
+        assertTrue(attempt.notStarted.single().single() is ExecutionException)
 
-        assertEquals("prepared", debugWithoutSession(openProject(laterFolder)).error)
-        assertEquals(1, provider.prepared.get())
+        // The class that the provider names has to be registered itself.
+        registerLineType(OwnLineSubtype())
+        assertEquals(expected, debugWithoutSession(project, FakeProfile("my program")).error)
+        assertEquals("the program was built", 0, provider.prepared.get())
+
+        registerLineType(OwnLineType())
+        assertDebugWorks(project)
+    }
+
+    @Test
+    fun throwingBreakpointTypeIsLikeNoProvider() {
+        val project = openReady()
+        val throwing = object : FakeProvider() {
+            override fun lineBreakpointType(): Class<out XLineBreakpointType<*>> = error("lineBreakpointType is broken")
+        }
+        val working = provider
+        val mask = Disposer.newDisposable(testRootDisposable)
+        ExtensionTestUtil.maskExtensions(PROVIDERS, listOf(throwing), mask)
+
+        lateinit var attempt: Attempt
+        val messages = logged {
+            attempt = debug(project, FakeProfile("my program"))
+            waitUntil("the start does not end") { attempt.notStarted.isNotEmpty() || attempt.sessions.isNotEmpty() }
+        }
+        assertEquals("No language plugin offers to debug my program any more. The IDE log may say why.", attempt.error)
+        assertTrue("the exception is not in the log: $messages", messages.any { "lineBreakpointType is broken" in it })
+
+        // The next applicable provider takes over.
+        Disposer.dispose(mask)
+        ExtensionTestUtil.maskExtensions(PROVIDERS, listOf(throwing, working), testRootDisposable)
+        val session = ignoringErrors { debugWithSession(project) }
+        session.stop()
+        waitForEnd(session)
+        assertEquals(1, working.prepared.get())
+        assertEquals(0, throwing.prepared.get())
     }
 
     @Test
@@ -169,7 +199,7 @@ class NativeDebugRunnerTest : NativeDebugTestCase() {
     @Test
     fun failedBuild() {
         val project = openReady()
-        val failure = ExecutionException("main.blood:3: error: no such type <Foo> & {0}")
+        val failure = ExecutionException("main.lang:3: error: no such type <Foo> & {0}")
         provider.prepare = { throw failure }
         assertEquals(failure.message, debugWithoutSession(project).error)
         assertEquals(1, provider.prepared.get())

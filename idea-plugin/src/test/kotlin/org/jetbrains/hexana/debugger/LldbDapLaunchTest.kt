@@ -115,7 +115,7 @@ class LldbDapLaunchTest {
 
     @Test
     fun sourceMapWithoutLinksIsEmpty() {
-        assertEquals(emptyList<Any>(), sourceMap(listOf("/project"), listOf("/project/a.blood", "/other/b.blood")))
+        assertEquals(emptyList<Any>(), sourceMap(listOf("/project"), listOf("/project/a.lang", "/other/b.lang")))
     }
 
     @Test
@@ -127,25 +127,25 @@ class LldbDapLaunchTest {
     fun sourceMapOfBreakpointOutsideTheRoots() {
         assertEquals(
             listOf(listOf("/real/lib", "/own/linked")),
-            sourceMap(listOf("/project"), listOf("/own/linked/src/deep/a.blood"), "/own/linked" to "/real/lib"),
+            sourceMap(listOf("/project"), listOf("/own/linked/src/deep/a.lang"), "/own/linked" to "/real/lib"),
         )
     }
 
     @Test
     fun sourceMapSkipsFileLinkWithAnotherName() {
-        assertEquals(emptyList<Any>(), sourceMap(emptyList(), listOf("/own/a.blood"), "/own/a.blood" to "/real/b.blood"))
+        assertEquals(emptyList<Any>(), sourceMap(emptyList(), listOf("/own/a.lang"), "/own/a.lang" to "/real/b.lang"))
     }
 
     @Test
     fun sourceMapSkipsPathsThatDoNotExist() {
-        assertEquals(emptyList<Any>(), LldbDapLaunch.sourceMap(listOf("/gone"), listOf("/gone/a.blood")) { null })
+        assertEquals(emptyList<Any>(), LldbDapLaunch.sourceMap(listOf("/gone"), listOf("/gone/a.lang")) { null })
     }
 
     @Test
     fun sourceMapHasNoDuplicates() {
         assertEquals(
             listOf(listOf("/real", "/link")),
-            sourceMap(listOf("/link", "/link"), listOf("/link/a.blood", "/link/b.blood"), "/link" to "/real"),
+            sourceMap(listOf("/link", "/link"), listOf("/link/a.lang", "/link/b.lang"), "/link" to "/real"),
         )
     }
 

@@ -12,7 +12,7 @@ class NativeDebugTargetTest {
 
     @Test
     fun acceptsFunctionNames() {
-        val names = listOf("__blood_trap_overflow", "\$s4main4trapyyF", ".Lpanic", "rt::panic", "a1")
+        val names = listOf("__lang_trap_overflow", "\$s4main4trapyyF", ".Lpanic", "rt::panic", "a1")
         assertEquals(names, LocalProgram(line, names).stopAtFunctions)
     }
 

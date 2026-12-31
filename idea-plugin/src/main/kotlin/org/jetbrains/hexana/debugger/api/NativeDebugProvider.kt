@@ -7,6 +7,7 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
+import com.intellij.xdebugger.breakpoints.XLineBreakpointType
 import org.jetbrains.annotations.ApiStatus
 import java.util.Collections
 
@@ -44,6 +45,8 @@ import java.util.Collections
  * The `getState` of the run configuration must return a state for the Debug executor, not `null`: the platform asks for
  * it before it calls Hexana, and without one nothing starts and no error is shown. Hexana does not execute that state.
  *
+ * A plugin that has a line breakpoint type of its own can keep it, see [lineBreakpointType].
+ *
  * The methods are override-only: a language plugin implements them, and only Hexana calls them.
  */
 @ApiStatus.Experimental
@@ -64,6 +67,31 @@ interface NativeDebugProvider {
      */
     @ApiStatus.OverrideOnly
     fun canPutLineBreakpoint(file: VirtualFile, line: Int, project: Project): Boolean
+
+    /**
+     * The line breakpoint type that sessions of this provider use, or `null` (default) for Hexana's own type.
+     *
+     * Otherwise the class of a type that the plugin registers as `<xdebugger.breakpointType>`: exactly that class, not
+     * a superclass. If it is not registered, Debug shows an error, and Hexana still offers no breakpoint in the lines of
+     * this provider, so the user can set none there.
+     *
+     * Breakpoints of Hexana's type that the user already set in these lines stay visible, but are not used once the
+     * provider names its own type.
+     *
+     * Always return the same answer. Called often and on any thread, also on the EDT.
+     *
+     * [canPutLineBreakpoint] is still needed. It says which lines belong to this provider, and Hexana offers no
+     * breakpoint of its own there. It should give the same answer as `canPutAt` of the type.
+     *
+     * The session takes these settings from a breakpoint: position, enabled, condition, log expression, suspend policy
+     * and temporary. The debugger (LLDB) evaluates conditions and log expressions, not the plugin. A breakpoint with a log
+     * expression prints the value and does not stop, even if it is set to suspend. The properties and the handlers of the
+     * type are not used.
+     *
+     * The Breakpoints dialog has a field for the condition only if the type has an editors provider.
+     */
+    @ApiStatus.OverrideOnly
+    fun lineBreakpointType(): Class<out XLineBreakpointType<*>>? = null
 
     /**
      * Builds the program and says how to start it. Called once for each click on Debug, after all documents

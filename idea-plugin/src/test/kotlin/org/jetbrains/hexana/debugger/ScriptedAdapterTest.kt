@@ -48,7 +48,7 @@ class ScriptedAdapterTest : NativeDebugTestCase() {
         registerProvider()
         val real = Files.createDirectory(folder.resolve("real"))
         val link = Files.createSymbolicLink(folder.resolve("link"), real)
-        Files.writeString(real.resolve("main.blood"), "one\ntwo\nthree\n")
+        Files.writeString(real.resolve("main.lang"), "one\ntwo\nthree\n")
         val program = writeExecutable("program")
         provider.prepare = {
             val line = program(program, "one", "two words").withWorkingDirectory(real).withEnvironment("PROBE", "yes")
@@ -57,7 +57,7 @@ class ScriptedAdapterTest : NativeDebugTestCase() {
         val adapter = ScriptedAdapter.create(folder, ScriptedAdapter.Mode.LAUNCH_ANSWERED_FIRST)
         useAdapter(adapter.script)
         val project = openProject(link)
-        addBreakpoint(project, link.resolve("main.blood"), 1)
+        addBreakpoint(project, link.resolve("main.lang"), 1)
         waitForPause(debugWithSession(project))
 
         val arguments = adapter.request("launch")!!["arguments"].asJsonObject
@@ -73,6 +73,82 @@ class ScriptedAdapterTest : NativeDebugTestCase() {
     }
 
     private fun JsonObject.strings(key: String) = this[key].asJsonArray.map { it.asString }
+
+    // Two breakpoint types. Lines count from 0 here and from 1 in the requests.
+
+    /** The lines of all breakpoints that the adapter got. */
+    private fun ScriptedAdapter.breakpointLines(): Set<Int> = requests.filter { it["command"]?.asString == "setBreakpoints" }
+        .flatMap { request -> request["arguments"].asJsonObject["breakpoints"].asJsonArray.map { it.asJsonObject["line"].asInt } }
+        .toSet()
+
+    private fun sendsOnlyBreakpointsOf(withOwnType: Boolean) {
+        val (project, adapter) = openWithAdapter(ScriptedAdapter.Mode.LAUNCH_ANSWERED_FIRST)
+        val ownType = registerLineType(OwnLineType())
+        // An old breakpoint: the provider got its own type later. Now Hexana offers none in this line.
+        val hexana = addBreakpoint(project, source, 1)
+        val own = addBreakpoint(project, source, 2, ownType)
+        if (withOwnType) provider.lineType = OwnLineType::class.java
+
+        val session = debugWithSession(project)
+        waitForPause(session)
+        val line = if (withOwnType) 2 else 1
+        assertEquals(setOf(line + 1), adapter.breakpointLines())
+        assertEquals(listOf("$source:$line"), framesWithSource(session).map { it.place() })
+        assertEquals("the unused breakpoint stays too", setOf(hexana, own), lineBreakpoints(project).toSet())
+    }
+
+    @Test
+    fun sendsOnlyBreakpointsOfTheSessionsType() = sendsOnlyBreakpointsOf(withOwnType = true)
+
+    @Test
+    fun sendsOnlyHexanasBreakpointsWithoutOwnType() = sendsOnlyBreakpointsOf(withOwnType = false)
+
+    @Test
+    fun firstProviderDecidesTheType() {
+        val (project, adapter) = openWithAdapter(ScriptedAdapter.Mode.LAUNCH_ANSWERED_FIRST)
+        val second = object : FakeProvider() {}
+        registerProvider(second)
+        addBreakpoint(project, source, 1, registerLineType(OwnLineSubtype()))
+        addBreakpoint(project, source, 2, registerLineType(OwnLineType()))
+        provider.lineType = OwnLineType::class.java
+        second.lineType = OwnLineSubtype::class.java
+
+        val messages = logged { waitForPause(debugWithSession(project)) }
+        assertEquals(setOf(3), adapter.breakpointLines())
+        assertEquals(1, provider.prepared.get())
+        assertEquals(0, second.prepared.get())
+        val names = listOf(provider, second).map { it.javaClass.name }
+        assertTrue("no warning with $names: $messages", messages.any { message -> names.all { it in message } })
+    }
+
+    /** Only the enabled breakpoints of the session's type add their linked folders. */
+    @Test
+    fun sourceMapUsesOwnType() {
+        assumeSupportedSystem()
+        registerProvider()
+        val ownType = registerLineType(OwnLineType())
+        val program = writeExecutable("program")
+        provider.prepare = { LocalProgram(program(program)) }
+        val adapter = ScriptedAdapter.create(folder, ScriptedAdapter.Mode.LAUNCH_ANSWERED_FIRST)
+        useAdapter(adapter.script)
+        val project = openProject(Files.createDirectory(folder.resolve("project")))
+
+        fun linkedSource(name: String): Path {
+            val real = Files.createDirectory(folder.resolve("real-$name"))
+            Files.writeString(real.resolve("main.lang"), "one\ntwo\nthree\n")
+            return Files.createSymbolicLink(folder.resolve("link-$name"), real).resolve("main.lang")
+        }
+        addBreakpoint(project, linkedSource("hexana"), 1)
+        addBreakpoint(project, linkedSource("own"), 1, ownType)
+        addBreakpoint(project, linkedSource("disabled"), 1, ownType) { it.isEnabled = false }
+        provider.lineType = OwnLineType::class.java
+
+        waitForPause(debugWithSession(project))
+        assertEquals(
+            listOf("settings set target.source-map \"${folder.resolve("real-own")}\" \"${folder.resolve("link-own")}\""),
+            adapter.request("launch")!!["arguments"].asJsonObject.strings("preRunCommands"),
+        )
+    }
 
     @Test
     fun adapterEndsAtOnce() {
