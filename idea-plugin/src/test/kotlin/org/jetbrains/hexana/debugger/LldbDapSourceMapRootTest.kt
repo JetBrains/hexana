@@ -13,7 +13,7 @@ class LldbDapSourceMapRootTest {
     fun linkInTheRootFolder() {
         assertEquals(
             listOf(listOf("/private/tmp", "/tmp")),
-            sourceMap("/tmp/demo/main.blood", "/private/tmp/demo/main.blood"),
+            sourceMap("/tmp/demo/main.lang", "/private/tmp/demo/main.lang"),
         )
     }
 
@@ -21,7 +21,7 @@ class LldbDapSourceMapRootTest {
     fun linkToTheRootFolder() {
         assertEquals(
             listOf(listOf("/demo", "/link/demo")),
-            sourceMap("/link/demo/main.blood", "/demo/main.blood"),
+            sourceMap("/link/demo/main.lang", "/demo/main.lang"),
         )
     }
 }

@@ -25,6 +25,8 @@ import com.intellij.platform.dap.DapProcessStarter
 import com.intellij.platform.dap.DapStartRequest
 import com.intellij.xdebugger.XDebuggerManager
 import com.intellij.xdebugger.breakpoints.XBreakpointType
+import com.intellij.xdebugger.breakpoints.XLineBreakpoint
+import com.intellij.xdebugger.breakpoints.XLineBreakpointType
 import org.jetbrains.concurrency.AsyncPromise
 import org.jetbrains.concurrency.Promise
 import org.jetbrains.concurrency.rejectedPromise
@@ -32,12 +34,15 @@ import org.jetbrains.hexana.HexanaBundle
 import org.jetbrains.hexana.debugger.api.NativeDebugProvider
 import org.jetbrains.hexana.debugger.api.NativeDebugTarget
 import org.jetbrains.hexana.debugger.askIsApplicable
+import org.jetbrains.hexana.debugger.askLineBreakpointType
 import org.jetbrains.hexana.debugger.askPrepareTarget
 import org.jetbrains.hexana.run.startDebugSessionForRunner
 import java.io.IOException
 import java.nio.file.Path
 
 private val LOG = logger<NativeDebugRunner>()
+
+private typealias LineType = Class<out XLineBreakpointType<*>>
 
 /** Debugs the run configurations of language plugins that have a [NativeDebugProvider], with lldb-dap. */
 internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
@@ -53,11 +58,11 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
         val profile = environment.runProfile
         if (!TrustedProjects.isProjectTrusted(project)) return refuse(HexanaBundle.message("native.debug.error.untrusted"))
         // It answered in canRun, but it can have stopped since then.
-        val provider = provider(profile) ?: return refuse(HexanaBundle.message("native.debug.error.provider", profile.name))
-        // The type decides when a project opens. Without the breakpoint a crash of the program would hang the session.
-        val crashType = XBreakpointType.EXTENSION_POINT_NAME.findExtensionOrFail(NativeCrashBreakpointType::class.java)
-        if (XDebuggerManager.getInstance(project).breakpointManager.getDefaultBreakpoints(crashType).isEmpty()) {
-            return refuse(HexanaBundle.message("native.debug.error.reopen", profile.name))
+        val (provider, lineType) = provider(profile)
+            ?: return refuse(HexanaBundle.message("native.debug.error.provider", profile.name))
+        // With a type that is not registered the session would hang or fail with an internal error.
+        if (XBreakpointType.EXTENSION_POINT_NAME.extensionList.none { it.javaClass == lineType }) {
+            return refuse(HexanaBundle.message("native.debug.error.breakpointType", profile.name, lineType.name))
         }
         FileDocumentManager.getInstance().saveAllDocuments()
 
@@ -74,7 +79,7 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
                 arguments = when (val target = provider.askPrepareTarget(environment)) {
                     is NativeDebugTarget.LocalProgram -> {
                         LldbDapLaunch.checkProgram(target.commandLine)
-                        LldbDapLaunch.arguments(target, sourceMap(project), SystemInfo.isLinux)
+                        LldbDapLaunch.arguments(target, sourceMap(project, lineType), SystemInfo.isLinux)
                     }
                 }
             }
@@ -82,7 +87,7 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
             override fun onSuccess() {
                 // Everything, also a LinkageError: an open promise would leave the configuration "starting".
                 try {
-                    promise.setResult(if (project.isDisposed) null else start(environment, adapter, arguments))
+                    promise.setResult(if (project.isDisposed) null else start(environment, adapter, lineType, arguments))
                 } catch (e: Throwable) {
                     promise.setError(e)
                 }
@@ -101,23 +106,28 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
 
     private fun refuse(message: String): Promise<RunContentDescriptor?> = rejectedPromise(ExecutionException(message))
 
-    private fun provider(profile: RunProfile): NativeDebugProvider? {
-        val applicable = mutableListOf<NativeDebugProvider>()
-        NativeDebugSupport.PROVIDERS.forEachExtensionSafe { if (it.askIsApplicable(profile)) applicable += it }
+    /** The provider that builds the program, and the line breakpoint type of its session. */
+    private fun provider(profile: RunProfile): Pair<NativeDebugProvider, LineType>? {
+        val applicable = mutableListOf<Pair<NativeDebugProvider, LineType>>()
+        NativeDebugSupport.PROVIDERS.forEachExtensionSafe {
+            if (it.askIsApplicable(profile)) applicable += it to (it.askLineBreakpointType() ?: NativeLineBreakpointType::class.java)
+        }
         if (applicable.size > 1) {
-            LOG.warn("Several plugins debug ${profile.javaClass.name}, the first one is used: ${applicable.map { it.javaClass.name }}")
+            val names = applicable.map { (provider, _) -> provider.javaClass.name }
+            LOG.warn("Several plugins debug ${profile.javaClass.name}, the first one is used: $names")
         }
         return applicable.firstOrNull()
     }
 
-    private fun sourceMap(project: Project): List<List<String>> {
+    private fun sourceMap(project: Project, lineType: LineType): List<List<String>> {
         val (roots, breakpointFiles) = ReadAction.nonBlocking<Pair<List<String>, List<String>>> {
             val contentRoots = ModuleManager.getInstance(project).modules
                 .flatMap { ModuleRootManager.getInstance(it).contentRoots.toList() }
                 .filter { it.isInLocalFileSystem }
                 .map { it.path }
-            val breakpoints = XDebuggerManager.getInstance(project).breakpointManager.getBreakpoints(NativeLineBreakpointType::class.java)
-                .filter { it.isEnabled }
+            val breakpoints = XDebuggerManager.getInstance(project).breakpointManager.allBreakpoints
+                .filterIsInstance<XLineBreakpoint<*>>()
+                .filter { it.type.javaClass == lineType && it.isEnabled }
                 .map { VfsUtilCore.urlToPath(it.fileUrl) }
             contentRoots + listOfNotNull(project.basePath) to breakpoints
         }.executeSynchronously()
@@ -130,8 +140,14 @@ internal class NativeDebugRunner : AsyncProgramRunner<RunnerSettings>() {
         }
     }
 
-    private fun start(environment: ExecutionEnvironment, adapter: Path, arguments: Map<String, Any>): RunContentDescriptor? {
+    private fun start(
+        environment: ExecutionEnvironment,
+        adapter: Path,
+        lineType: LineType,
+        arguments: Map<String, Any>,
+    ): RunContentDescriptor? {
         environment.putUserData(ADAPTER_PATH, adapter)
+        environment.putUserData(LINE_TYPE, lineType)
         // DapProcessStarter executes the state it gets. The one of the language plugin would start the program a second
         // time, without the debugger.
         val nothing = RunProfileState { _, _ -> null }

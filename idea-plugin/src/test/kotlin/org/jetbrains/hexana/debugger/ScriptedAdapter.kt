@@ -24,6 +24,9 @@ class ScriptedAdapter private constructor(val script: Path, private val log: Pat
 
         /** Answers `launch` after `configurationDone`, as the protocol says. */
         LAUNCH_ANSWERED_LAST,
+
+        /** The program crashes in line 2, counted from 1, of the file `main.lang` beside it. Breakpoints are ignored. */
+        CRASH,
         END_AT_ONCE,
     }
 
@@ -59,7 +62,9 @@ class ScriptedAdapter private constructor(val script: Path, private val log: Pat
 
 object ScriptedAdapterMain {
     private lateinit var log: Path
-    private var breakpoint: Pair<String, Int>? = null
+
+    /** Path and line, counted from 1, where the program stops. */
+    private var stop: Pair<String, Int>? = null
     private var launch: JsonObject? = null
 
     @JvmStatic
@@ -82,13 +87,16 @@ object ScriptedAdapterMain {
         when (command) {
             "initialize" -> respond(request, json("supportsConfigurationDoneRequest" to true))
             "launch" -> {
-                if (mode == ScriptedAdapter.Mode.LAUNCH_ANSWERED_FIRST) respond(request) else launch = request
+                if (mode == ScriptedAdapter.Mode.LAUNCH_ANSWERED_LAST) launch = request else respond(request)
+                if (mode == ScriptedAdapter.Mode.CRASH) {
+                    stop = Path.of(arguments["program"].asString).resolveSibling("main.lang").toString() to 2
+                }
                 event("initialized")
             }
             "setBreakpoints" -> {
                 val path = arguments["source"].asJsonObject["path"].asString
                 val lines = arguments["breakpoints"].asJsonArray.map { it.asJsonObject["line"].asInt }
-                lines.firstOrNull()?.let { breakpoint = path to it }
+                if (mode != ScriptedAdapter.Mode.CRASH) lines.firstOrNull()?.let { stop = path to it }
                 respond(request, json("breakpoints" to lines.mapIndexed { index, line ->
                     json("id" to index + 1, "verified" to true, "line" to line)
                 }))
@@ -96,7 +104,13 @@ object ScriptedAdapterMain {
             "configurationDone" -> {
                 respond(request)
                 launch?.let { respond(it) }
-                if (breakpoint != null) {
+                if (mode == ScriptedAdapter.Mode.CRASH) {
+                    // The fields that lldb-dap sends for a signal.
+                    event(
+                        "stopped",
+                        json("reason" to "exception", "description" to "signal SIGABRT", "threadId" to 1, "allThreadsStopped" to true),
+                    )
+                } else if (stop != null) {
                     val ids = listOf(1)
                     event(
                         "stopped",
@@ -106,7 +120,7 @@ object ScriptedAdapterMain {
             }
             "threads" -> respond(request, json("threads" to listOf(json("id" to 1, "name" to "main"))))
             "stackTrace" -> {
-                val (path, line) = breakpoint!!
+                val (path, line) = stop!!
                 val source = json("name" to path.substringAfterLast('/'), "path" to path)
                 val frame = json("id" to 1, "name" to "main", "line" to line, "column" to 1, "source" to source)
                 // The platform may ask for the frames in parts.

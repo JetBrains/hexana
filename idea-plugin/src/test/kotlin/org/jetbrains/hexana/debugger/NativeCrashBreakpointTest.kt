@@ -1,34 +1,26 @@
 package org.jetbrains.hexana.debugger
 
-import com.intellij.openapi.project.Project
 import com.intellij.xdebugger.XDebuggerManager
 import org.junit.Test
 
-/** A default breakpoint is an entry in the Breakpoints dialog. It must be there only where native debugging is offered. */
+/** A crash always stops the session, so the Breakpoints dialog has no entry for it. */
 class NativeCrashBreakpointTest : NativeDebugTestCase() {
-    private fun ofType(project: Project, id: String) =
-        XDebuggerManager.getInstance(project).breakpointManager.allBreakpoints.filter { it.type.id == id }
-
-    @Test
-    fun noneWithoutProvider() {
-        assertNotNull(breakpointType(LINE_TYPE_ID))
-        val crash = breakpointType(CRASH_TYPE_ID) ?: error("no breakpoint type $CRASH_TYPE_ID")
-        val project = openProject()
-        assertEquals(0, XDebuggerManager.getInstance(project).breakpointManager.getDefaultBreakpoints(crash).size)
-        assertEquals(emptyList<Any>(), ofType(project, CRASH_TYPE_ID) + ofType(project, LINE_TYPE_ID))
+    private fun assertNoBreakpointsInNewProject() {
+        assertNull(breakpointType(CRASH_TYPE_ID))
+        val ids = XDebuggerManager.getInstance(openProject()).breakpointManager.allBreakpoints.map { it.type.id }
+        assertEquals(emptyList<String>(), ids.filter { it == CRASH_TYPE_ID || it == LINE_TYPE_ID })
     }
 
     @Test
-    fun oneWithProvider() {
+    fun noneWithoutProvider() {
+        assertEquals("Native Line Breakpoints", lineType().title)
+        assertNoBreakpointsInNewProject()
+    }
+
+    @Test
+    fun noneWithProvider() {
         assumeSupportedSystem()
         registerProvider()
-        val project = openProject()
-        val crash = breakpointType(CRASH_TYPE_ID) ?: error("no breakpoint type $CRASH_TYPE_ID")
-        val breakpoint = XDebuggerManager.getInstance(project).breakpointManager.getDefaultBreakpoints(crash).single()
-        assertTrue(breakpoint.isEnabled)
-        assertEquals(listOf(breakpoint), ofType(project, CRASH_TYPE_ID))
-        assertEquals(emptyList<Any>(), ofType(project, LINE_TYPE_ID))
-        assertEquals("Native Crashes", crash.title)
-        assertEquals("Native Line Breakpoints", lineType().title)
+        assertNoBreakpointsInNewProject()
     }
 }

@@ -96,6 +96,6 @@ class NativeDebugDescriptorTest : NativeDebugTestCase() {
     fun moduleIsLoaded() {
         assertTrue(ProgramRunner.PROGRAM_RUNNER_EP.extensionList.any { it.runnerId == NATIVE_RUNNER_ID })
         assertNotNull(breakpointType(LINE_TYPE_ID))
-        assertNotNull(breakpointType(CRASH_TYPE_ID))
+        assertNull(breakpointType(CRASH_TYPE_ID))
     }
 }

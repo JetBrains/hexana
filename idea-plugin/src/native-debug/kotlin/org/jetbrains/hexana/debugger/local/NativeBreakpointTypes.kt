@@ -8,42 +8,36 @@ import com.intellij.xdebugger.breakpoints.XBreakpointType
 import com.intellij.xdebugger.breakpoints.XLineBreakpointType
 import org.jetbrains.hexana.HexanaBundle
 import org.jetbrains.hexana.debugger.askCanPutLineBreakpoint
+import org.jetbrains.hexana.debugger.askLineBreakpointType
 
-// The ids of both types are saved in workspaces and must not change.
-
-/** Breakpoints in the lines that a language plugin allows. */
+/**
+ * Breakpoints in the lines of language plugins that have no breakpoint type of their own.
+ *
+ * The id is saved in workspaces and must not change.
+ */
 internal class NativeLineBreakpointType : XLineBreakpointType<XBreakpointProperties<*>>(
     "HexanaNativeLineBreakpoint",
     HexanaBundle.message("native.debug.breakpoint.line"),
 ) {
-    override fun canPutAt(file: VirtualFile, line: Int, project: Project): Boolean =
-        NativeDebugSupport.isSupported() &&
-            NativeDebugSupport.PROVIDERS.findFirstSafe { it.askCanPutLineBreakpoint(file, line, project) } != null
+    override fun canPutAt(file: VirtualFile, line: Int, project: Project): Boolean {
+        if (!NativeDebugSupport.isSupported()) return false
+        var needed = false
+        var ownType = false
+        NativeDebugSupport.PROVIDERS.forEachExtensionSafe {
+            if (it.askCanPutLineBreakpoint(file, line, project)) {
+                if (it.askLineBreakpointType() == null) needed = true else ownType = true
+            }
+        }
+        // One dot in each line: the type of a language plugin wins.
+        return needed && !ownType
+    }
 
     override fun createBreakpointProperties(file: VirtualFile, line: Int): XBreakpointProperties<*>? = null
 }
 
 /**
- * The platform's DAP client needs the default breakpoint of this type for every stop on a signal: without it a crash of
- * the program hangs the session. Disabling the breakpoint has no effect, because LLDB stops on fatal signals by itself.
+ * Only a class to name: the platform's DAP client requires an exception breakpoint type. It is registered nowhere, so
+ * there is no such breakpoint. No session needs one, because [CrashStopFilter] changes the stops that would.
  */
-internal class NativeCrashBreakpointType : XBreakpointType<XBreakpoint<XBreakpointProperties<*>>, XBreakpointProperties<*>>(
-    "HexanaNativeCrash",
-    HexanaBundle.message("native.debug.breakpoint.crash"),
-) {
-    override fun getDisplayText(breakpoint: XBreakpoint<XBreakpointProperties<*>>): String =
-        HexanaBundle.message("native.debug.breakpoint.crash.any")
-
-    /**
-     * The platform asks when a project opens, in every project, and shows the result in the Breakpoints dialog. So there
-     * is none where debugging is not offered or no language plugin uses it.
-     */
-    override fun createDefaultBreakpoint(
-        creator: XBreakpointCreator<XBreakpointProperties<*>>,
-    ): XBreakpoint<XBreakpointProperties<*>>? =
-        if (NativeDebugSupport.isSupported() && NativeDebugSupport.hasProvider()) {
-            creator.createBreakpoint(null).apply { isEnabled = true }
-        } else {
-            null
-        }
-}
+internal abstract class NoCrashBreakpointType :
+    XBreakpointType<XBreakpoint<XBreakpointProperties<*>>, XBreakpointProperties<*>>("HexanaNoCrashBreakpoint", "")

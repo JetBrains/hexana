@@ -21,13 +21,12 @@ class NativeDebugOldIdeTest : NativeDebugTestCase() {
         registerProvider()
 
         assertNull(runnerId(DefaultDebugExecutor.EXECUTOR_ID, FakeProfile()))
-        // The types are there. If they are not, the module was skipped, and this test no longer checks the version check.
+        // The type is there. If it is not, the module was skipped, and this test no longer checks the version check.
         assertFalse(lineType().canPutAt(virtualFile(writeSource()), 1, project))
-        val crash = breakpointType(CRASH_TYPE_ID) ?: error("no breakpoint type $CRASH_TYPE_ID")
+        assertNull(breakpointType(CRASH_TYPE_ID))
 
         val project = openProject()
         val manager = XDebuggerManager.getInstance(project).breakpointManager
-        assertEquals(0, manager.getDefaultBreakpoints(crash).size)
         assertEquals(emptyList<Any>(), manager.allBreakpoints.filter { it.type.id == CRASH_TYPE_ID || it.type.id == LINE_TYPE_ID })
 
         val log = PathManager.getLogDir().resolve("idea.log")

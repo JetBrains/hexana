@@ -5,7 +5,7 @@ import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.util.SystemInfo
 import org.jetbrains.hexana.debugger.api.NativeDebugProvider
 
-/** Where native debugging is offered. The runner and both breakpoint types ask here. */
+/** Where native debugging is offered. The runner and the line breakpoint type ask here. */
 internal object NativeDebugSupport {
     val PROVIDERS: ExtensionPointName<NativeDebugProvider> =
         ExtensionPointName("org.jetbrains.hexana.nativeDebugProvider")
@@ -15,6 +15,4 @@ internal object NativeDebugSupport {
         baseline: Int = ApplicationInfo.getInstance().build.baselineVersion,
         isWindows: Boolean = SystemInfo.isWindows,
     ): Boolean = baseline >= 262 && !isWindows
-
-    fun hasProvider(): Boolean = PROVIDERS.hasAnyExtensions()
 }

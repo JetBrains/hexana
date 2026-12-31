@@ -117,7 +117,7 @@ Start a session by selecting the Node.js or Browser runtime in the run configura
 
 ## Debugging native programs of other language plugins
 
-A plugin for a language that compiles to native code can leave debugging to Hexana. It implements the extension point `org.jetbrains.hexana.nativeDebugProvider` (experimental), and the **Debug** button and line breakpoints then work for its run configurations. No language plugin uses this yet.
+A plugin for a language that compiles to native code can leave debugging to Hexana. It implements the extension point `org.jetbrains.hexana.nativeDebugProvider` (experimental), and the **Debug** button and line breakpoints then work for its run configurations. A language plugin can also use its own breakpoint type, and its breakpoints then work with Hexana. No language plugin uses this yet.
 
 ### Requirements
 
@@ -127,10 +127,9 @@ A plugin for a language that compiles to native code can leave debugging to Hexa
 
 ### Limitations
 
-- After installing a language plugin while a project is open, open the project again. Until then **Debug** asks for it.
 - The program gets no input.
-- The debugger always stops at crashes. Disabling **Any crash** in the Breakpoints dialog has no effect.
-- If you changed **Any crash** and then removed the language plugin, the entry can still appear once, the next time you open the project.
+- The debugger always stops at crashes. This cannot be switched off. The console shows the reason, such as `Stopped: signal SIGABRT`; the Variables view has no entry for it.
+- A breakpoint with a log expression prints the value and does not stop the program.
 - On 2026.2, if `lldb-dap` refuses to start the program, for example because it is built for another architecture, the session stays empty. Press **Stop**.
 - In a project opened through a symlink, a breakpoint is not hit if you add it during the session in another symlinked folder outside the content roots.
 - If a project has both a folder and a symlink to it as content roots, the debugger shows files under one of the two paths only.

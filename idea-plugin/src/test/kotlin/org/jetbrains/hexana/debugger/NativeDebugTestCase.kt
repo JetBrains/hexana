@@ -54,6 +54,7 @@ const val CRASH_TYPE_ID: String = "HexanaNativeCrash"
 const val ADAPTER_KEY: String = "hexana.native.debugger.lldbDap"
 
 private const val PROVIDER_POINT = "org.jetbrains.hexana.nativeDebugProvider"
+val PROVIDERS: ExtensionPointName<NativeDebugProvider> = ExtensionPointName(PROVIDER_POINT)
 
 /** The run configuration of the language plugin. Counts how often its own state is executed. */
 class FakeProfile(private val name: String = "demo", private val hasState: Boolean = true) : RunProfile {
@@ -79,20 +80,38 @@ class OtherProfile : RunProfile {
     override fun getIcon(): Icon? = null
 }
 
-/** The language plugin: `.blood` files, breakpoints everywhere but in line 0. */
+/** The language plugin: `.lang` files, breakpoints everywhere but in line 0. */
 open class FakeProvider : NativeDebugProvider {
     val prepared = AtomicInteger()
 
     @Volatile
     var prepare: (ExecutionEnvironment) -> NativeDebugTarget = { error("nothing to debug was set") }
 
+    /** The own breakpoint type of the plugin. Without one it uses Hexana's. */
+    @Volatile
+    var lineType: Class<out XLineBreakpointType<*>>? = null
+
     override fun isApplicable(profile: RunProfile): Boolean = profile is FakeProfile
-    override fun canPutLineBreakpoint(file: VirtualFile, line: Int, project: Project): Boolean = file.extension == "blood" && line != 0
+    override fun canPutLineBreakpoint(file: VirtualFile, line: Int, project: Project): Boolean = file.extension == "lang" && line != 0
+    override fun lineBreakpointType(): Class<out XLineBreakpointType<*>>? = lineType
     override fun prepareTarget(environment: ExecutionEnvironment): NativeDebugTarget {
         prepared.incrementAndGet()
         return prepare(environment)
     }
 }
+
+class OwnLineProperties : XBreakpointProperties<OwnLineProperties>() {
+    override fun getState(): OwnLineProperties = this
+    override fun loadState(state: OwnLineProperties) = Unit
+}
+
+/** A breakpoint type of the language plugin, in the same lines as [FakeProvider]. */
+open class OwnLineType(id: String = "TestLangLine") : XLineBreakpointType<OwnLineProperties>(id, "Lang Line Breakpoints") {
+    override fun canPutAt(file: VirtualFile, line: Int, project: Project): Boolean = file.extension == "lang" && line != 0
+    override fun createBreakpointProperties(file: VirtualFile, line: Int): OwnLineProperties = OwnLineProperties()
+}
+
+class OwnLineSubtype : OwnLineType("TestLangLineSubtype")
 
 /** What the platform said about one click on Debug. */
 class Attempt(val environment: ExecutionEnvironment) {
@@ -105,8 +124,8 @@ class Attempt(val environment: ExecutionEnvironment) {
 }
 
 /**
- * Starts sessions as the Debug button does. The crash breakpoint type decides when a project opens whether it is there.
- * So a test registers its provider first and then opens its own project, and does not use the light [project].
+ * Starts sessions as the Debug button does. A test with a session opens a project of its own and does not use the light
+ * [project], so breakpoints and sessions do not reach other tests.
  */
 @RunWith(JUnit4::class)
 abstract class NativeDebugTestCase : BasePlatformTestCase() {
@@ -169,9 +188,8 @@ abstract class NativeDebugTestCase : BasePlatformTestCase() {
     protected fun assumeSupportedSystem() = assumeFalse("Native debugging is not offered on Windows", SystemInfo.isWindows)
 
     protected fun registerProvider(provider: NativeDebugProvider = this.provider) {
-        val point = ExtensionPointName<NativeDebugProvider>(PROVIDER_POINT)
-        assertTrue("Hexana has no extension point $PROVIDER_POINT", point.getPointIfRegistered() != null)
-        point.point.registerExtension(provider, testRootDisposable)
+        assertTrue("Hexana has no extension point $PROVIDER_POINT", PROVIDERS.getPointIfRegistered() != null)
+        PROVIDERS.point.registerExtension(provider, testRootDisposable)
     }
 
     private fun ExtensionPointName<NativeDebugProvider>.getPointIfRegistered(): Any? =
@@ -199,7 +217,7 @@ abstract class NativeDebugTestCase : BasePlatformTestCase() {
         return file
     }
 
-    protected fun writeSource(name: String = "main.blood", text: String = "one\ntwo\nthree\nfour\n"): Path =
+    protected fun writeSource(name: String = "main.lang", text: String = "one\ntwo\nthree\nfour\n"): Path =
         Files.writeString(folder.resolve(name), text)
 
     protected fun virtualFile(path: Path): VirtualFile =
@@ -284,13 +302,33 @@ abstract class NativeDebugTestCase : BasePlatformTestCase() {
     protected fun lineType(): XLineBreakpointType<XBreakpointProperties<*>> =
         (breakpointType(LINE_TYPE_ID) ?: error("no breakpoint type $LINE_TYPE_ID")) as XLineBreakpointType<XBreakpointProperties<*>>
 
-    protected fun addBreakpoint(project: Project, file: Path, line: Int): XLineBreakpoint<*> {
+    protected fun <T : XLineBreakpointType<*>> registerLineType(type: T): T {
+        XBreakpointType.EXTENSION_POINT_NAME.point.registerExtension(type, testRootDisposable)
+        return type
+    }
+
+    protected fun addBreakpoint(
+        project: Project,
+        file: Path,
+        line: Int,
+        type: XLineBreakpointType<*> = lineType(),
+        temporary: Boolean = false,
+        configure: (XLineBreakpoint<*>) -> Unit = {},
+    ): XLineBreakpoint<*> {
         val virtualFile = virtualFile(file)
-        assertTrue("no breakpoint possible at ${file.fileName}:$line", lineType().canPutAt(virtualFile, line, project))
+        assertTrue("no breakpoint possible at ${file.fileName}:$line", type.canPutAt(virtualFile, line, project))
+        // The properties come from the type itself, so they fit.
+        @Suppress("UNCHECKED_CAST")
+        val typed = type as XLineBreakpointType<XBreakpointProperties<*>>
         return WriteAction.compute<XLineBreakpoint<*>, Throwable> {
-            XDebuggerManager.getInstance(project).breakpointManager.addLineBreakpoint(lineType(), virtualFile.url, line, null)
+            XDebuggerManager.getInstance(project).breakpointManager
+                .addLineBreakpoint(typed, virtualFile.url, line, typed.createBreakpointProperties(virtualFile, line), temporary)
+                .also(configure)
         }
     }
+
+    protected fun lineBreakpoints(project: Project): List<XLineBreakpoint<*>> =
+        XDebuggerManager.getInstance(project).breakpointManager.allBreakpoints.filterIsInstance<XLineBreakpoint<*>>()
 
     // Session
 
@@ -310,6 +348,13 @@ abstract class NativeDebugTestCase : BasePlatformTestCase() {
     /** The real exit status and the output are only here: the process handler of a DAP session reports 0 and no text. */
     protected fun consoleText(session: XDebugSession): String =
         (session.consoleView as? com.intellij.terminal.TerminalExecutionConsole)?.terminalWidget?.text.orEmpty()
+
+    /** The console says once what crashed, in a line that starts with [reason]. */
+    protected fun waitForReason(session: XDebugSession, reason: String) {
+        fun count() = consoleText(session).lines().count { it.trim().startsWith(reason) }
+        waitUntil("the console does not say $reason") { count() > 0 }
+        assertEquals(consoleText(session), 1, count())
+    }
 
     /** `file name:line` of each frame with source, from the top. Lines count from 0. */
     protected fun framesWithSource(session: XDebugSession): List<XStackFrame> {
