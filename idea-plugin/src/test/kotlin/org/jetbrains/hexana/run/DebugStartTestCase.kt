@@ -15,6 +15,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.impl.CoreProgressManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.xdebugger.XDebugProcess
@@ -58,6 +59,8 @@ abstract class DebugStartTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        // A start looks the module up in the VFS. The repository may lie outside the folders that tests are allowed to read.
+        VfsRootAccess.allowRootAccess(testRootDisposable, WasmDebugFixtures.directory.path)
         folder = FileUtil.createTempDirectory("debug-start-", null)
         val connection = project.messageBus.connect(testRootDisposable)
         connection.subscribe(Notifications.TOPIC, object : Notifications {
