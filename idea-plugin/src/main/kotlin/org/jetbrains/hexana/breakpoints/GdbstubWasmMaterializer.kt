@@ -60,6 +60,8 @@ private class LldbBreakpointPort(private val communicator: LldbCommunicator) : G
  * With `changeOnlyWhenStopped`, a change made while the program runs waits for
  * [applyParkedChanges]. The ledger gets every LLDB id, also from an answer that
  * comes after the reply limit; such an answer is reported when it arrives.
+ *
+ * `onAdditionParked` is called without a lock when a new breakpoint has to wait for the next stop.
  */
 class GdbstubWasmMaterializer internal constructor(
     override val runtimeName: String,
@@ -68,7 +70,17 @@ class GdbstubWasmMaterializer internal constructor(
     private val changeOnlyWhenStopped: Boolean,
     private val replyTimeoutMs: () -> Long,
     private val moduleIdProvider: () -> Int,
+    private val onAdditionParked: () -> Unit,
 ) : BreakpointMaterializer {
+
+    internal constructor(
+        runtimeName: String,
+        port: GdbstubBreakpointPort,
+        ledger: GdbstubBreakpointLedger,
+        changeOnlyWhenStopped: Boolean,
+        replyTimeoutMs: () -> Long,
+        moduleIdProvider: () -> Int,
+    ) : this(runtimeName, port, ledger, changeOnlyWhenStopped, replyTimeoutMs, moduleIdProvider, onAdditionParked = {})
 
     constructor(
         runtimeName: String,
@@ -77,6 +89,7 @@ class GdbstubWasmMaterializer internal constructor(
         changeOnlyWhenStopped: Boolean = false,
         replyTimeoutMs: () -> Long = { 5_000 },
         moduleIdProvider: () -> Int = { 0 },
+        onAdditionParked: () -> Unit = {},
     ) : this(
         runtimeName,
         LldbBreakpointPort(communicator),
@@ -84,6 +97,7 @@ class GdbstubWasmMaterializer internal constructor(
         changeOnlyWhenStopped,
         replyTimeoutMs,
         moduleIdProvider,
+        onAdditionParked,
     )
 
     /** One breakpoint of the IDE in this session. The variables are guarded by [lock]. */
@@ -170,6 +184,7 @@ class GdbstubWasmMaterializer internal constructor(
                 addition.report(MaterializationResult.Degraded(runtimeName, "will be set when the program stops next"))
             }
             applyParkedChangesIfStopped()
+            if (synchronized(lock) { addition in parkedAdditions }) onAdditionParked()
             return
         }
         val needsDeletion = synchronized(lock) {

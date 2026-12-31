@@ -62,9 +62,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.hexana.ui.panel.GutterMark
@@ -775,15 +779,29 @@ internal fun BinaryEditorView(
         // a WasmFunctionNavTarget, the inner `LaunchedEffect(navTarget)` inside
         // WasmPanelWatVirtualized only fires while that panel is currently
         // composed. Force the tab to "WAT (virtualized)" here so the panel
-        // mounts and its nav effect runs.
+        // mounts and its nav effect runs. The tab is selected by index, and the
+        // index moves while placeholders are replaced or dropped, so follow it
+        // until the tabs are resolved, unless the user picks another tab.
         LaunchedEffect(wasmNavFlow, panels) {
-            wasmNavFlow.collect { target ->
-                if (target == null) return@collect
-                val idx = panels.indexOfFirst { it.description == "WAT (virtualized)" }
-                org.jetbrains.hexana.HexanaLog.LOG.warn(
-                    "[chicory-debug] BinaryEditorView: wasmNavFlow target=$target panelsCount=${panels.size} watVirtualizedIdx=$idx currentTab=${state.currentState.value.tabIndex}",
-                )
-                if (idx >= 0) state.setSelectedTab(idx)
+            wasmNavFlow.filterNotNull().collectLatest { target ->
+                var selectedIdx = -1
+                snapshotFlow { panels.indexOfFirst { it.description == "WAT (virtualized)" } to panelsResolved.value }
+                    .transformWhile { (idx, isResolved) ->
+                        emit(idx)
+                        !isResolved
+                    }
+                    .distinctUntilChanged()
+                    .collect { idx ->
+                        val currentTab = state.currentState.value.tabIndex
+                        org.jetbrains.hexana.HexanaLog.LOG.warn(
+                            "[chicory-debug] BinaryEditorView: wasmNavFlow target=$target panelsCount=${panels.size} " +
+                                "watVirtualizedIdx=$idx currentTab=$currentTab",
+                        )
+                        if (idx >= 0 && (selectedIdx < 0 || currentTab == selectedIdx)) {
+                            state.setSelectedTab(idx)
+                            selectedIdx = idx
+                        }
+                    }
             }
         }
 

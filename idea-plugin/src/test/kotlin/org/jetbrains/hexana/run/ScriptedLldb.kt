@@ -136,7 +136,9 @@ internal class ScriptedLldb(private val hasPython: Boolean = true) : AutoCloseab
         const val NO_PYTHON =
             "error: Embedded script interpreter unavailable. LLDB was built without scripting language support."
         const val STOP_AT_1 = "* thread #1, stop reason = breakpoint 1.1"
-        const val WAIT_MS = 10_000L
+
+        /** For what has to happen. Long, because it only passes in full when a test fails, and a CI machine can be very busy. */
+        const val WAIT_MS = 30_000L
 
         const val OUTPUT_THREAD = "scripted LLDB output"
         private val QUESTION = Regex("""^script lldb\.hexana_ask\('([^']+)', *'([^']+)', *'([^']*)'\)$""")
@@ -144,7 +146,7 @@ internal class ScriptedLldb(private val hasPython: Boolean = true) : AutoCloseab
         private val PYTHON_PROBE = Regex("""^script import base64; print\("(\w+)"\)$""")
         private val APROPOS = Regex("""^apropos (\S+)$""")
         private val PLAIN_NAME = Regex(""" --breakpoint-name hexana_\w+$""")
-        private val PLAIN_LIST = Regex("""^breakpoint list (hexana_\w+|-v)$""")
+        private val PLAIN_LIST = Regex("""^breakpoint list( hexana_\w+| -v)?$""")
 
         fun tagged(questionId: String, json: String) = "__HEXANA_ANSWER_${questionId}__${json}__HEXANA_ANSWER_END__"
 
@@ -171,33 +173,82 @@ internal class ScriptedLldb(private val hasPython: Boolean = true) : AutoCloseab
  * The breakpoints of an LLDB without Python, in the words of LLDB 22.1.0 from the wasi-sdk. Pass each command to [run].
  *
  * A new breakpoint gets one resolved location at its address, or the [lineAddress] for a line breakpoint.
+ *
+ * An LLDB with Python can use it to keep its breakpoints: [add] creates one without printing anything.
  */
 internal class PlainLldbBreakpoints(private val lldb: ScriptedLldb) {
     var locations = 1
     var resolved = 1
     var lineAddress = 0x400000000000005EuL
 
+    /** What an address breakpoint gets, if it is not the same as [locations] and [resolved]. */
+    var addressLocations: Int? = null
+    var addressResolved: Int? = null
+
+    /** LLDB finds the code of a breakpoint without locations right after it answered that there is none. */
+    var isLocationAddedAfterAnswer = false
+
     /** What the program prints before each line of LLDB. */
     var programOutput: () -> Unit = {}
 
-    private class Breakpoint(val id: Int, val name: String, val spec: String, val address: ULong, val locations: Int, val resolved: Int)
+    class Breakpoint(
+        val id: Int,
+        val name: String,
+        val spec: String,
+        val address: ULong,
+        @Volatile var locations: Int,
+        @Volatile var resolved: Int,
+    )
 
-    private val breakpoints = ArrayList<Breakpoint>()
+    private val breakpoints = CopyOnWriteArrayList<Breakpoint>()
+    private var lastId = 0
+
+    val resolvedIds: List<Int>
+        get() = breakpoints.filter { it.resolved > 0 }.map { it.id }
 
     fun run(command: String) {
         val set = SET.find(command)
         when {
             set != null -> set(set.groupValues[1], set.groupValues[2])
             command == "breakpoint list -v" -> list()
+            command == "breakpoint list" -> {
+                print("Current breakpoints:")
+                breakpoints.forEach(::printSummary)
+            }
             command.startsWith("breakpoint list ") -> list(command.substringAfter("breakpoint list "))
+            command.startsWith("breakpoint delete ") -> {
+                val id = command.substringAfter("breakpoint delete ").toInt()
+                breakpoints.removeIf { it.id == id }
+            }
         }
     }
 
-    private fun set(spec: String, name: String) {
-        val address = ADDRESS.find(spec)?.groupValues?.get(1)?.toULong(16) ?: lineAddress
-        val new = Breakpoint(breakpoints.size + 1, name, spec, address, locations, resolved)
+    /** LLDB found the code of [id] later. */
+    fun addLocation(id: Int) {
+        val breakpoint = breakpoints.first { it.id == id }
+        breakpoint.locations = 1
+        breakpoint.resolved = 1
+        print("1 location added to breakpoint $id")
+    }
+
+    fun add(spec: String, name: String = ""): Breakpoint {
+        val address = ADDRESS.find(spec)?.groupValues?.get(1)?.toULong(16)
+        val new = Breakpoint(
+            ++lastId,
+            name,
+            spec,
+            address ?: lineAddress,
+            addressLocations?.takeIf { address != null } ?: locations,
+            addressResolved?.takeIf { address != null } ?: resolved,
+        )
         breakpoints += new
-        if (locations == 0) {
+        return new
+    }
+
+    private fun set(spec: String, name: String) {
+        val new = add(spec, name)
+        val address = new.address
+        if (new.locations == 0) {
             print("Breakpoint ${new.id}: no locations (pending).", "WARNING:  Unable to resolve breakpoint to any actual locations.")
         } else {
             print("Breakpoint ${new.id}: where = wasm-0`tick + 1, address = 0x${address.toString(16)}")
@@ -206,12 +257,22 @@ internal class PlainLldbBreakpoints(private val lldb: ScriptedLldb) {
 
     private fun list(name: String) {
         val breakpoint = breakpoints.firstOrNull { it.name == name } ?: return
+        printSummary(breakpoint)
+        answered(breakpoint)
+    }
+
+    /** To be called after the answer about a new [breakpoint] was printed. */
+    fun answered(breakpoint: Breakpoint) {
+        if (isLocationAddedAfterAnswer && breakpoint.locations == 0) addLocation(breakpoint.id)
+    }
+
+    private fun printSummary(breakpoint: Breakpoint) {
         val resolved = if (breakpoint.resolved > 0) ", resolved = ${breakpoint.resolved}, hit count = 0" else ""
         val pending = if (breakpoint.locations == 0) " (pending)" else ""
         print(
             "${breakpoint.id}: ${breakpoint.spec}, locations = ${breakpoint.locations}$pending$resolved",
             "  Names:",
-            "    $name",
+            "    ${breakpoint.name}",
             "",
         )
         if (breakpoint.locations > 0) {
@@ -245,7 +306,7 @@ internal class PlainLldbBreakpoints(private val lldb: ScriptedLldb) {
 }
 
 /** Waits up to [timeoutMs] for [condition]. */
-internal fun eventually(what: String, timeoutMs: Long = 3_000, condition: () -> Boolean) {
+internal fun eventually(what: String, timeoutMs: Long = ScriptedLldb.WAIT_MS, condition: () -> Boolean) {
     val end = System.nanoTime() + timeoutMs * 1_000_000
     while (!condition()) {
         if (System.nanoTime() > end) throw AssertionError("not within $timeoutMs ms: $what")

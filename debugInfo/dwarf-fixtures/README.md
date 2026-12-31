@@ -35,6 +35,15 @@ The executable `.debug_line` section is dumped separately so `debugInfo:dwarf` t
 wasm-tools parse --generate-dwarf lines src/operand-stack.wat -o operand-stack.wasm
 ```
 
+`repro-loop.wasm` and `many-functions.wasm` are built the same way from the `.wat` files next to them:
+
+```bash
+wasm-tools parse --generate-dwarf lines src/repro-loop.wat -o repro-loop.wasm
+wasm-tools parse --generate-dwarf lines src/many-functions.wat -o many-functions.wasm
+```
+
+`repro-loop` has one instruction per line and a loop that calls `$tick`. `many-functions` has 130 functions, so the function count of its code section takes two bytes.
+
 ## Wasm Modules of clang and rustc
 
 The other modules in `test-data/wasm32` come from the C, C++ and Rust sources in `src/` that start with `wasm_`:
@@ -116,6 +125,8 @@ Recorded with `bash debugInfo/dwarf-fixtures/record-lldb.sh` and two versions, w
 | `broken/scan-stopped` | resolves, `add + 36` at line 20 | `left`, `right`, `sum` |
 
 For the two modules with an unsupported form LLDB warns: `unsupported DW_FORM value: 0x7e`. With `one-unit-unsupported` it loses the readable unit as well, so this module cannot be used for a check that needs a stop in LLDB. Use `one-line-table` for those checks.
+
+Hexana reads the line table itself, and both modules have an intact one. In IntelliJ IDEA their pending source breakpoints are therefore set by address when a session runs through the debug server of Wasmtime or WAMR.
 
 ### A Runtime That Never Starts Its Debug Server
 

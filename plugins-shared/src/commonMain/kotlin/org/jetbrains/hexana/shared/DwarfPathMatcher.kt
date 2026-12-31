@@ -86,22 +86,22 @@ fun cuPathMatchesIdePath(
     // optimistic.
     if (cuComponents.size <= 2 || ideComponents.size <= 2) return true
 
-    // Count how many trailing path components match between
-    // the CU and IDE paths (walking from the filename toward
-    // the root).
-    val minLen = minOf(cuComponents.size, ideComponents.size)
-    var matchingFromEnd = 0
-    for (i in 1..minLen) {
-        if (cuComponents[cuComponents.size - i] == ideComponents[ideComponents.size - i]) {
-            matchingFromEnd++
-        } else {
-            break
-        }
-    }
+    return pathTailIdentifiesFile(normCu, normIde)
+}
 
-    // If the shorter path is fully consumed without a
-    // mismatch, one is a path-suffix of the other.
-    if (matchingFromEnd >= minLen) return true
+/**
+ * Do [path] and [otherPath] end with enough equal components to name the same file on two machines?
+ *
+ * This is the case for 3 equal components, or for 2 if the folder has no generic name such as `src`. Unlike
+ * [cuPathMatchesIdePath], it makes no exception for short paths.
+ */
+fun pathTailIdentifiesFile(path: String, otherPath: String): Boolean {
+    val components = path.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+    val otherComponents = otherPath.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+
+    // Count how many trailing path components match (walking
+    // from the filename toward the root).
+    val matchingFromEnd = components.asReversed().zip(otherComponents.asReversed()).takeWhile { (a, b) -> a == b }.size
 
     // The matching tail covers the filename and possibly some
     // shared intermediate directories. For the paths to refer
@@ -120,7 +120,7 @@ fun cuPathMatchesIdePath(
     // `src/lib.rs` matches both `adder/src/lib.rs` and
     // `calculator/src/lib.rs` and proves nothing).
     return matchingFromEnd == 2 &&
-        cuComponents[cuComponents.size - 2] !in GENERIC_SOURCE_DIRS
+        components[components.size - 2] !in GENERIC_SOURCE_DIRS
 }
 
 /**

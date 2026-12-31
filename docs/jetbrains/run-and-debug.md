@@ -80,7 +80,17 @@ Hexana 0.9 introduces an experimental WASM debugger registered via `WasmDebugRun
 
 ### Setting breakpoints
 
-Open the WAT view for your `.wasm` and click in the gutter on the line you want to break on. The breakpoint is stored as a `WasmBreakpointProperties` and back-mapped to a source line via DWARF when the debug session starts.
+There are two places to set a breakpoint. Both work in the same session:
+
+- **In a source file** (WAT, C, Rust and others): click in the gutter next to the line. The module needs debug information for that line. If LLDB finds no code for it, Hexana looks the line up in the module's debug information itself.
+- **In WAT (virtualized)**, the view of the `.wasm` file: click in the gutter next to the instruction. This works without debug information.
+
+What to expect with Wasmtime and WAMR:
+
+- An invalid icon in the source file means that the breakpoint is not set. The reason is in the **Console** tab of the debug session, not in **Debugger Console**.
+- A breakpoint on a line without code is not moved to the next line. It is shown as not set.
+- WAMR applies changes at once. Wasmtime applies them when the program stops next. To apply them immediately, restart the debug session. This does not help in a session started with **Attach to Process**, because the program goes on without the debugger. There, set the breakpoint before attaching, or restart Wasmtime and attach again.
+- Before attaching to Wasmtime, set at least one breakpoint that the program will reach. Without one there may be no next stop, and breakpoints that you add later never take effect.
 
 ### Running a debug session
 
@@ -105,6 +115,8 @@ Click **Debug** in the information bar, or use the existing **Debug** button on 
 - GraalWasm does not support the DWARF/`lldb` debug runner.
 - Source-line mapping requires DWARF; modules built without debug info cannot be source-stepped.
 - Conditional breakpoints and watchpoints are not yet wired.
+- In a component, a source line breakpoint works only if LLDB finds its line. Hexana looks lines up in core modules only.
+- If the module names a source file that cannot be told apart from another file with the same name, the breakpoint is not set.
 
 ## Debugging under Node.js and the browser (0.11)
 

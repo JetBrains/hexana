@@ -469,6 +469,16 @@ sealed class DwarfLineUnitHeader<T>(
 
     fun CommonByteBuffer.lineProgram(): List<LineProgramOpcode> {
         val result = mutableListOf<LineProgramOpcode>()
+        forEachLineOpcode { result.add(it) }
+        return result
+    }
+
+    /**
+     * Reads the line program opcode by opcode and keeps none of them, until [onOpcode] returns false. A program can have millions of
+     * opcodes. During the call of [onOpcode] the buffer is at the next opcode. [start] is the position of the first opcode to read,
+     * by default the start of the program.
+     */
+    fun CommonByteBuffer.forEachLineOpcode(start: Int? = null, onOpcode: (LineProgramOpcode) -> Boolean) {
         crossSectionOperation {
             val programOffset = when (programOffset) {
                 is UInt -> programOffset.toInt()
@@ -480,7 +490,7 @@ sealed class DwarfLineUnitHeader<T>(
                 is ULong -> unitSize.toInt()
                 else -> throw IllegalArgumentException("Unsupported unit size type: unitSize")
             }
-            position(contentOffset + programOffset)
+            position(start ?: (contentOffset + programOffset))
             while (position() < contentOffset + unitSize) {
                 val standardOpcodeOffset = position()
                 val opEncoding = get().toUByte()
@@ -628,10 +638,9 @@ sealed class DwarfLineUnitHeader<T>(
 
                     else -> LnsSpecialOpcode(opEncoding, standardOpcodeOffset)
                 }
-                result.add(op)
+                if (!onOpcode(op)) return
             }
         }
-        return result
     }
 
     private fun CommonByteBuffer.readSetAddressOperand(byteSize: Int): ULong {

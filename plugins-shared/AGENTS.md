@@ -39,6 +39,7 @@ The module provides:
   the contract — both the IntelliJ Jewel tree and the VS Code virtualized tree render exactly these, and
   `DwarfOutlineTest` pins them. Children providers are pure and un-memoized; hosts cache.
 - **CDP source location resolver** (`CdpSourceLocationResolver.kt`) — platform-agnostic DWARF-based source file + line ↔ Wasm byte offset resolver for CDP debug adapters; used by both `idea-plugin` and `vscode-plugin` to translate breakpoint positions and stack frame locations.
+- **Wasm source lines** (`WasmSourceLines.kt`): source file + line ↔ Wasm byte offset for `idea-plugin`'s Wasmtime and WAMR sessions. Unlike the CDP resolver it corrects the address shift of `wasm-tools`, and gives a reason instead of an uncertain address.
 - **Runtime compatibility** (`features/`) — the WebAssembly feature catalog and the runtime
   compatibility model. `WasmFeatureCatalog.kt` parses WebAssembly's `features.json` (the
   four-way `status` union from its schema, plus the `[status, note]` wrapper) leniently, so

@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.jetbrains.hexana.ui.panel.WatStopScenario.Companion.ROW
 import org.jetbrains.hexana.ui.panel.WatStopScenario.Companion.VIEWPORT
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.AssumptionViolatedException
 import org.junit.Test
 
@@ -48,11 +50,57 @@ class WasmWatStopRowDrawnTest {
     private fun newScene(scenario: WatStopScenario): ImageComposeScene = try {
         ImageComposeScene(100, VIEWPORT, Density(1f), scenario.uiThread)
     } catch (e: LinkageError) {
-        // The first attempt fails with the cause. Later ones only say that the class could not be initialized.
-        val causes = generateSequence<Throwable>(e) { it.cause }.toList()
-        if (causes.none { "skiko" in it.toString() || "org.jetbrains.skia" in it.toString() }) throw e
-        val reason = "skiko cannot load its native library, so nothing can be drawn: ${causes.last()}"
+        val missing = nativeLibrary.missingBecauseOf(e) ?: throw e
+        val reason = "skiko cannot load its native library, so nothing can be drawn: $missing"
         println("[WasmWatStopRowDrawnTest] SKIPPED: $reason")
         throw AssumptionViolatedException(reason, e)
+    }
+
+    private companion object {
+        /** Shared by the tests of one JVM, because only the first attempt to draw fails with the cause. */
+        val nativeLibrary = NativeLibraryFailure()
+    }
+}
+
+/** Tells a native library that cannot be loaded here from a real failure. */
+internal class NativeLibraryFailure {
+    private var first: UnsatisfiedLinkError? = null
+
+    /**
+     * The [UnsatisfiedLinkError] behind [e], or `null` if there is none. After the first one, a [NoClassDefFoundError]
+     * without a cause belongs to it too: the class that loads the library could not be initialized before.
+     */
+    @Synchronized
+    fun missingBecauseOf(e: Throwable): UnsatisfiedLinkError? {
+        val found = generateSequence(e) { it.cause }.filterIsInstance<UnsatisfiedLinkError>().firstOrNull()
+        if (found != null && first == null) first = found
+        return found ?: first.takeIf { e is NoClassDefFoundError }
+    }
+}
+
+class NativeLibraryFailureTest {
+    private val failure = NativeLibraryFailure()
+    private val libraryMissing = UnsatisfiedLinkError("libGL.so.1: cannot open shared object file")
+
+    @Test
+    fun missingLibrary_isFoundInTheCauses() {
+        assertSame(libraryMissing, failure.missingBecauseOf(libraryMissing))
+        assertSame(libraryMissing, NativeLibraryFailure().missingBecauseOf(ExceptionInInitializerError(libraryMissing)))
+    }
+
+    @Test
+    fun laterAttempt_belongsToTheFirstOne() {
+        failure.missingBecauseOf(ExceptionInInitializerError(libraryMissing))
+        assertSame(libraryMissing, failure.missingBecauseOf(NoClassDefFoundError("Could not initialize class org.jetbrains.skia.Surface")))
+    }
+
+    /** For example a class that is missing on the test classpath. */
+    @Test
+    fun otherLinkageErrors_areFailures() {
+        assertNull(failure.missingBecauseOf(NoClassDefFoundError("org/jetbrains/skia/Surface")))
+        assertNull(failure.missingBecauseOf(ExceptionInInitializerError(IllegalStateException("org.jetbrains.skiko is broken"))))
+
+        failure.missingBecauseOf(libraryMissing)
+        assertNull(failure.missingBecauseOf(NoSuchMethodError("org.jetbrains.skiko.SkiaLayer.draw()")))
     }
 }

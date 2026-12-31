@@ -24,6 +24,8 @@ import org.jetbrains.hexana.shared.parseLldbExpressionResult
  * @param frameIndex the LLDB frame index (e.g. 0 for the top frame).
  *                   Used when selecting a non-top frame before
  *                   querying variables.
+ * @param isFoundInModule [sourcePosition] comes from the module's own line
+ *                   table, not from LLDB. The label then names the file.
  */
 internal class WasmStackFrame(
     private val sourcePosition: XSourcePosition?,
@@ -35,6 +37,7 @@ internal class WasmStackFrame(
     private val guestOnly: Boolean = false,
     /** Debug info of the module that Hexana could not read. */
     private val missing: Set<WasmDebugInfoPart> = emptySet(),
+    private val isFoundInModule: Boolean = false,
 ) : XStackFrame() {
 
     override fun getSourcePosition(): XSourcePosition? = sourcePosition
@@ -46,6 +49,9 @@ internal class WasmStackFrame(
         val name = functionName ?: sourcePosition?.file?.name ?: "unknown"
         val line = sourcePosition?.let { ":${it.line + 1}" } ?: ""
         component.append("$name$line", SimpleTextAttributes.REGULAR_ATTRIBUTES)
+        if (isFoundInModule && functionName != null && sourcePosition != null) {
+            component.append(", ${sourcePosition.file.name}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        }
     }
 
     override fun computeChildren(node: XCompositeNode) {

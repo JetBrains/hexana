@@ -27,6 +27,12 @@ interface GdbstubStartSteps {
     /** Sends the line breakpoints and waits for each answer. */
     fun replayLineBreakpoints(timeLeftMs: () -> Long)
 
+    /** Searches the module for the lines that LLDB found no code for. Its time does not count towards the common limit. */
+    fun findMissingLines() {}
+
+    /** Sets what [findMissingLines] found. */
+    fun setMissingLines(timeLeftMs: () -> Long) {}
+
     /** Starts the binary breakpoint session in its own pooled task. */
     fun startBinarySession(timeLeftMs: () -> Long): CompletableFuture<GdbstubStartResult>
 
@@ -47,8 +53,9 @@ interface GdbstubStartSteps {
 }
 
 /**
- * Sets all breakpoints of a debug-server session, then resumes the program. All waits together take at most [limitMs];
- * [clockMs] is a monotonic clock. Call [run] on a pooled thread after connecting.
+ * Sets all breakpoints of a debug-server session, then resumes the program. All waits together take at most [limitMs], not
+ * counting the search in the module, which waits for nobody; [clockMs] is a monotonic clock. Call [run] on a pooled thread
+ * after connecting.
  */
 class GdbstubStartSequence(
     private val steps: GdbstubStartSteps,
@@ -57,10 +64,18 @@ class GdbstubStartSequence(
 ) {
     /** An exception in a step is logged and does not keep the program from starting. */
     fun run(): GdbstubStartResult {
-        val startedAtMs = clockMs()
-        val timeLeftMs = { (startedAtMs + limitMs - clockMs()).coerceIn(0, limitMs) }
+        var endMs = clockMs() + limitMs
+        val timeLeftMs = { (endMs - clockMs()).coerceIn(0, limitMs) }
 
         attempt("line breakpoints", Unit) { steps.replayLineBreakpoints(timeLeftMs) }
+        if (steps.isSessionStopped) return endSession(GdbstubStartResult.DONE)
+
+        val searchStartedAtMs = clockMs()
+        attempt("searching source lines", Unit) { steps.findMissingLines() }
+        endMs += clockMs() - searchStartedAtMs
+        if (steps.isSessionStopped) return endSession(GdbstubStartResult.DONE)
+
+        attempt("missing lines", Unit) { steps.setMissingLines(timeLeftMs) }
         if (steps.isSessionStopped) return endSession(GdbstubStartResult.DONE)
 
         val binaryResult = attempt("binary breakpoints", GdbstubStartResult.UNAVAILABLE) {
