@@ -4,11 +4,12 @@ import java.io.File
 
 /** The modules of `debugInfo/dwarf-fixtures/test-data/wasm32` and the facts written down for them, see the README there. */
 internal object WasmDebugFixtures {
-    private val wasmDir: File = generateSequence(File("").absoluteFile) { it.parentFile }
+    val directory: File = generateSequence(File("").absoluteFile) { it.parentFile }
         .map { File(it, "debugInfo/dwarf-fixtures/test-data/wasm32") }
         .first { it.isDirectory }
+        .canonicalFile
 
-    fun file(module: String): File = File(wasmDir, "$module.wasm")
+    fun file(module: String): File = File(directory, "$module.wasm")
 
     fun bytes(module: String): ByteArray = file(module).readBytes()
 
@@ -43,7 +44,7 @@ internal object WasmDebugFixtures {
         }
     }
 
-    private fun rows(name: String): List<List<String>> = File(wasmDir, name).readLines()
+    private fun rows(name: String): List<List<String>> = File(directory, name).readLines()
         .filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('\t') }
 
     /** One row of `expected.tsv`. */

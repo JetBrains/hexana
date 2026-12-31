@@ -61,7 +61,9 @@ class AttachWithIncompleteDebugInfoTest : DebugStartTestCase() {
             }
         }.use {
             val node = target("node")
-            attach(node, "node", "--inspect=127.0.0.1:${it.port}", "app.js")
+            // On Linux, Attach reads the arguments from `/proc/<pid>`. For a script they start with its path, where Node.js
+            // options end. With a pid that nobody has, the arguments come from the process list, as on macOS.
+            attach(node, "node", "--inspect=127.0.0.1:${it.port}", "app.js", pid = NO_PID)
             assertOneNotice("Debug info of the attached module is incomplete: ")
             sessions.single().stop()
             assertStaysAlive(node)
@@ -100,14 +102,14 @@ class AttachWithIncompleteDebugInfoTest : DebugStartTestCase() {
         assertStaysAlive(runtime)
     }
 
-    /** A running process. It keeps its command line, which Attach to Process reads on Linux. */
+    /** A running process. On Linux, its command line in `/proc` starts with the shell and the path of the script. */
     private fun target(name: String): FakeProgram = fakeProgram(name, then = "while :; do sleep 1; done")
 
-    private fun attach(program: FakeProgram, name: String, vararg arguments: String) {
+    private fun attach(program: FakeProgram, name: String, vararg arguments: String, pid: Int? = null) {
         processes += ProcessBuilder(program.path, *arguments).redirectErrorStream(true).start()
         waitFor("$name runs") { program.isAlive }
         val line = arguments.joinToString(" ") { if (' ' in it) "\"$it\"" else it }
-        val process = ProcessInfo(program.pid!!.toInt(), "$name $line", name, line)
+        val process = ProcessInfo(pid ?: program.pid!!.toInt(), "$name $line", name, line)
         val debugger = WasmAttachDebuggerProvider()
             .getAvailableDebuggers(project, LocalAttachHost.INSTANCE, process, UserDataHolderBase()).single()
         debugger.attachDebugSession(project, LocalAttachHost.INSTANCE, process)
@@ -126,6 +128,9 @@ class AttachWithIncompleteDebugInfoTest : DebugStartTestCase() {
     }
 
     private companion object {
+        /** No process has this id. */
+        const val NO_PID = Int.MAX_VALUE
+
         val MODULE: String = WasmDebugFixtures.file("broken/unsupported-form").canonicalPath
     }
 }
