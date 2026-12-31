@@ -280,7 +280,7 @@ class WasmSourceLinesTest {
             assertEquals(setOf("src/$name.wat"), paths)
             val text = module.toString(Charsets.ISO_8859_1)
             assertEquals(1, text.split("src\u0000$name.wat\u0000").size - 1, "the names in .debug_str of $name")
-            assertFalse(listOf("/Users/", "/home/", "/private/", "/tmp/").any { it in text }, name)
+            assertFalse(Regex("/(Users|home|private|tmp)/").containsMatchIn(text), name)
         }
     }
 
