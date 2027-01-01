@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -47,6 +48,8 @@ import org.jetbrains.hexana.breakpoints.BinaryBreakpointRegistry
 import org.jetbrains.hexana.breakpoints.BinaryExecutionNavigator
 import org.jetbrains.hexana.breakpoints.BinaryIdentityProvider
 import org.jetbrains.hexana.breakpoints.BreakpointMaterializationCoordinator
+import org.jetbrains.hexana.breakpoints.BreakpointMenuHandler
+import org.jetbrains.hexana.breakpoints.ProvideBreakpointMenu
 import org.jetbrains.hexana.features.FileAssociationsConfigurable
 import org.jetbrains.hexana.features.FileAssociationsService
 import org.jetbrains.hexana.features.ProviderScriptsService
@@ -307,6 +310,12 @@ class HexanaFileEditor(
     /** Gutter model; null until identity is resolved (async, off-EDT). */
     val gutterMarksModelFlow: MutableStateFlow<GutterMarksModel?> = MutableStateFlow(null)
 
+    /** The Swing component that shows the breakpoint marks; null until [initPanel] has built it. */
+    private var breakpointMenuHost: JComponent? = null
+
+    /** The context menu of the breakpoint marks. */
+    internal val breakpointMenu = BreakpointMenuHandler(myProject) { breakpointMenuHost }
+
     /** Execution position in terms of byte offset (WASM) or VA (native). Driven by [BinaryExecutionNavigator]. */
     val executionOffsetFlow: MutableStateFlow<Long?> = MutableStateFlow(null)
 
@@ -536,7 +545,7 @@ class HexanaFileEditor(
             }
         }
 
-        val hexView = createComposePanel {
+        val content: @Composable () -> Unit = {
             val hexFocusRequester = remember { FocusRequester() }
             // Not keyed on the provider: tearing the whole tree down made a parser switch
             // blink, hex view and all. BinaryEditorView remembers everything that depends on
@@ -610,6 +619,8 @@ class HexanaFileEditor(
                 )
             }
         }
+        val hexView = createComposePanel { ProvideBreakpointMenu(breakpointMenu, content) }
+        breakpointMenuHost = hexView
         panel.add(hexView)
 
         setupSearchActions(hexView, stateHolder)

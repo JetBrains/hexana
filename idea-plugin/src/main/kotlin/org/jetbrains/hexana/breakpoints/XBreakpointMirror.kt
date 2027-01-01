@@ -25,80 +25,156 @@ import org.jetbrains.hexana.shared.BinaryBreakpoint
  *
  * [onCreate] is called when a registry entry needs an XBreakpoint created.
  * [onRemove] is called when an XBreakpoint should be removed.
- * [onSetEnabled] is called when the enabled state of an existing XBreakpoint should change.
+ * [onSetEnabled] is called when the registry should take over the enabled state of an XBreakpoint.
+ * [onMirrorEnabled] is called when an existing XBreakpoint should take over the enabled state of the registry.
+ * [onSyncNeeded] is called after a user's change of an XBreakpoint. It must lead to an [onRegistryUpdate] with the registry's
+ * value of that later time, even if the value is the same as before.
+ *
+ * Platform events can come on any thread. No lock is held while a callback runs. All calls of [onRegistryUpdate] are on one
+ * thread.
  */
 class MirrorSyncLogic(
     private val onCreate: (registryId: String) -> Unit,
     private val onRemove: (registryId: String) -> Unit,
     private val onSetEnabled: (registryId: String, enabled: Boolean) -> Unit,
+    private val onMirrorEnabled: (registryId: String, enabled: Boolean) -> Unit = { _, _ -> },
+    private val onSyncNeeded: () -> Unit = {},
 ) {
-    private var syncing = false
-    private val mirroredIds = mutableSetOf<String>()
+    /** Only events on this thread are echoes of the sync. An event on another thread is a user's change. */
+    @Volatile
+    private var syncingThread: Thread? = null
+
+    /** The thread of the last sync, also after it has ended. */
+    @Volatile
+    private var syncThread: Thread? = null
+
+    /** The mirrored ids with their last known enabled state, null if it is not known. Guarded by itself. */
+    private val mirrored = mutableMapOf<String, Boolean?>()
+
+    /**
+     * Ids that changed on another thread than that of the sync. The sync or a user may have set the XBreakpoint to another
+     * value meanwhile, so the next sync sends the state of the registry in any case. Guarded by [mirrored].
+     */
+    private val changedElsewhere = mutableSetOf<String>()
 
     /**
      * Called when the registry flow emits a new breakpoints list.
      *
-     * Creates XBreakpoints for new registry entries and removes mirrors for
-     * entries that no longer exist in the registry.
+     * Creates XBreakpoints for new registry entries, removes mirrors for
+     * entries that no longer exist in the registry, and passes on enabled
+     * states that differ from the last known ones.
      */
     fun onRegistryUpdate(bps: List<BinaryBreakpoint>) {
         val currentIds = bps.map { it.id }.toSet()
-        val toCreate = bps.filter { it.id !in mirroredIds }
-        val toRemove = mirroredIds.filter { it !in currentIds }
-        syncing = true
+        val toCreate: List<BinaryBreakpoint>
+        val toRemove: List<String>
+        val toUpdate: List<BinaryBreakpoint>
+        syncThread = Thread.currentThread()
+        synchronized(mirrored) {
+            toCreate = bps.filter { it.id !in mirrored }
+            toRemove = mirrored.keys.filter { it !in currentIds }
+            toUpdate = bps.filter { it.id in mirrored && (mirrored[it.id] != it.enabled || it.id in changedElsewhere) }
+            bps.forEach { mirrored[it.id] = it.enabled }
+            toRemove.forEach { mirrored.remove(it) }
+            changedElsewhere.clear()
+        }
+        syncingThread = Thread.currentThread()
         try {
-            for (bp in toCreate) {
-                onCreate(bp.id)
-                mirroredIds.add(bp.id)
-            }
-            for (id in toRemove) {
-                onRemove(id)
-                mirroredIds.remove(id)
-            }
+            toCreate.forEach { onCreate(it.id) }
+            toRemove.forEach { onRemove(it) }
+            toUpdate.forEach { onMirrorEnabled(it.id, it.enabled) }
         } finally {
-            syncing = false
+            syncingThread = null
         }
     }
 
     /**
      * Called when the platform fires [XBreakpointListener.breakpointChanged].
      *
-     * Only propagates to the registry if NOT inside a [syncing] block
-     * (avoiding feedback loops).
+     * Only propagates to the registry if it is not an echo of [onRegistryUpdate]
+     * (avoiding feedback loops). The registry changes first: a sync that runs in
+     * between would otherwise write the old value back.
+     *
+     * If two threads change the same breakpoint at once, the registry decides which
+     * change wins, and the sync asked for here gives its state to the XBreakpoint.
      */
     fun onXbpEnabledChanged(registryId: String, enabled: Boolean) {
-        if (syncing) return
+        if (syncingThread === Thread.currentThread()) return
         onSetEnabled(registryId, enabled)
+        synchronized(mirrored) {
+            if (registryId in mirrored) {
+                mirrored[registryId] = enabled
+                if (syncThread !== Thread.currentThread()) changedElsewhere += registryId
+            }
+        }
+        onSyncNeeded()
     }
 
     /**
      * Called when the platform fires [XBreakpointListener.breakpointRemoved].
      *
-     * Only propagates to the registry if NOT inside a [syncing] block.
+     * Only propagates if it is not an echo of [onRegistryUpdate].
      */
     fun onXbpRemoved(registryId: String) {
-        if (syncing) return
-        mirroredIds.remove(registryId)
+        if (syncingThread === Thread.currentThread()) return
+        synchronized(mirrored) { mirrored.remove(registryId) }
         onRemove(registryId)
     }
 
     /** Whether the given registry id is currently tracked as mirrored. */
-    fun isMirrored(registryId: String): Boolean = registryId in mirroredIds
+    fun isMirrored(registryId: String): Boolean = synchronized(mirrored) { registryId in mirrored }
 
-    /** Seed an existing set of registry IDs that are already mirrored (used on init). */
+    /** Marks [ids] as mirrored with an unknown enabled state, so the next update passes on the state of the registry. */
     fun seedMirrored(ids: Collection<String>) {
-        mirroredIds.addAll(ids)
+        synchronized(mirrored) { ids.forEach { mirrored[it] = null } }
     }
+}
+
+/**
+ * Makes the enabled state equal in both stores when the project is opened. The registry wins: its file can have changed while
+ * the project was closed, and the platform writes the XBreakpoints to disk less often than the registry.
+ *
+ * The exception is a disabled XBreakpoint without [HexanaBinaryBreakpointProperties.enabledInSync] whose entry is not stale.
+ * An older version wrote it, and only the user can have disabled it.
+ */
+internal fun reconcileEnabled(
+    registry: BinaryBreakpointRegistry,
+    xbps: Collection<XBreakpoint<HexanaBinaryBreakpointProperties>>,
+) {
+    val entries = registry.breakpoints.value.associateBy { it.id }
+    for (xbp in xbps) {
+        val properties = xbp.properties ?: continue
+        val entry = entries[properties.registryId] ?: continue
+        when {
+            entry.enabled == xbp.isEnabled -> Unit
+            !xbp.isEnabled && !properties.enabledInSync && !entry.stale -> registry.setEnabled(entry.id, false)
+            else -> xbp.isEnabled = entry.enabled
+        }
+        properties.enabledInSync = true
+    }
+}
+
+/** The [xbps] without a registry entry, also those without an id, which older versions left behind on every restart. */
+internal fun findOrphans(
+    registry: BinaryBreakpointRegistry,
+    xbps: Collection<XBreakpoint<HexanaBinaryBreakpointProperties>>,
+): List<XBreakpoint<HexanaBinaryBreakpointProperties>> {
+    val knownIds = registry.breakpoints.value.map { it.id }.toSet()
+    return xbps.filter { it.properties?.registryId !in knownIds }
 }
 
 /**
  * Project service that keeps the [BinaryBreakpointRegistry] and the platform
  * [XBreakpointManager] in sync.
  *
- * Registry flow changes drive XBreakpoint creation/removal (within a [syncing]
- * guard). Platform-side changes (user toggles enable/disable or removes a
- * breakpoint in the dialog) propagate back to the registry only when
- * [syncing] is false, preventing oscillation.
+ * Registry flow changes drive the creation, removal and enabled state of
+ * XBreakpoints. Platform-side changes (user toggles enable/disable or removes a
+ * breakpoint in the dialog) propagate back to the registry, except for the
+ * echoes that [MirrorSyncLogic] ignores, preventing oscillation.
+ *
+ * The platform calls the listener on the thread that made the change, and for a
+ * removal under the lock of its breakpoint manager. The listener therefore takes
+ * no read or write action and never waits for the EDT.
  *
  * Must be started eagerly; register as a [com.intellij.openapi.startup.ProjectActivity]
  * or via the `<projectService>` eager-init mechanism.
@@ -117,6 +193,9 @@ final class XBreakpointMirror(private val project: Project) {
         onCreate = { id -> createXbp(id) },
         onRemove = { id -> removeXbp(id) },
         onSetEnabled = { id, enabled -> registry.setEnabled(id, enabled) },
+        onMirrorEnabled = { id, enabled -> findXbp(id)?.isEnabled = enabled },
+        // The registry flow drops equal values, so a quick change there and back would start no sync.
+        onSyncNeeded = { syncLater() },
     )
 
     companion object {
@@ -133,27 +212,6 @@ final class XBreakpointMirror(private val project: Project) {
                 xbp.properties?.registryId?.takeIf { it.isNotBlank() }
             }
             logic.seedMirrored(existing)
-            // Remove orphaned XBreakpoints whose registry entry is gone.
-            val knownIds = registry.breakpoints.value.map { it.id }.toSet()
-            for (xbp in xbpManager.getBreakpoints(type)) {
-                val id = xbp.properties?.registryId ?: continue
-                if (id !in knownIds) {
-                    ApplicationManager.getApplication().invokeLater {
-                        com.intellij.openapi.application.runWriteAction {
-                            xbpManager.removeBreakpoint(xbp)
-                        }
-                    }
-                }
-            }
-
-            // Observe registry and sync to platform.
-            registry.breakpoints
-                .onEach { bps ->
-                    ApplicationManager.getApplication().invokeLater {
-                        logic.onRegistryUpdate(bps)
-                    }
-                }
-                .launchIn(scope)
 
             // Observe platform breakpoint changes.
             project.messageBus.connect().subscribe(
@@ -168,23 +226,79 @@ final class XBreakpointMirror(private val project: Project) {
                     override fun breakpointRemoved(xbp: XBreakpoint<*>) {
                         val props = (xbp.properties as? HexanaBinaryBreakpointProperties) ?: return
                         val id = props.registryId.takeIf { it.isNotBlank() } ?: return
-                        logic.onXbpRemoved(id)
-                        // Also remove from the registry.
+                        // The registry first: a sync that runs in between would otherwise create the breakpoint again.
                         registry.remove(id)
+                        logic.onXbpRemoved(id)
                     }
                 },
             )
+
+            reconcileEnabled(registry, xbpManager.getBreakpoints(type))
+
+            for (xbp in findOrphans(registry, xbpManager.getBreakpoints(type))) {
+                ApplicationManager.getApplication().invokeLater {
+                    com.intellij.openapi.application.runWriteAction {
+                        xbpManager.removeBreakpoint(xbp)
+                    }
+                }
+            }
+
+            // Observe registry and sync to platform.
+            registry.breakpoints
+                .onEach { syncLater() }
+                .launchIn(scope)
         }
+    }
+
+    /** The sync reads the value of the registry when it runs, because an earlier one can be older than a change made since. */
+    private fun syncLater() {
+        ApplicationManager.getApplication().invokeLater({ logic.onRegistryUpdate(registry.breakpoints.value) }, project.disposed)
+    }
+
+    /**
+     * Enables or disables the breakpoint in the registry and in the Breakpoints dialog, within this call. An unknown id
+     * does nothing. Call on the EDT.
+     */
+    fun setEnabled(registryId: String, enabled: Boolean) {
+        findXbp(registryId)?.isEnabled = enabled
+        // The listener has already done this if the XBreakpoint changed. It has not if there is no XBreakpoint yet, or
+        // if the XBreakpoint had this value because an earlier change of the registry has not reached it.
+        registry.setEnabled(registryId, enabled)
+    }
+
+    /**
+     * Removes the breakpoint from the registry and from the Breakpoints dialog, within this call. An unknown id does
+     * nothing. Call on the EDT.
+     */
+    fun remove(registryId: String) {
+        findXbp(registryId)?.let { xbp ->
+            com.intellij.openapi.application.runWriteAction {
+                XDebuggerManager.getInstance(project).breakpointManager.removeBreakpoint(xbp)
+            }
+        }
+        registry.remove(registryId)
+    }
+
+    private fun findXbp(registryId: String): XBreakpoint<HexanaBinaryBreakpointProperties>? {
+        val t = type ?: return null
+        return XDebuggerManager.getInstance(project).breakpointManager.getBreakpoints(t)
+            .firstOrNull { it.properties?.registryId == registryId }
     }
 
     private fun createXbp(registryId: String) {
         val t = type ?: return
         ApplicationManager.getApplication().invokeLater {
+            // The entry can be gone or changed since the sync that asked for the XBreakpoint.
+            val entry = registry.breakpoints.value.firstOrNull { it.id == registryId } ?: return@invokeLater
             com.intellij.openapi.application.runWriteAction {
                 try {
                     val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
-                    val props = HexanaBinaryBreakpointProperties().also { it.registryId = registryId }
-                    xbpManager.addBreakpoint(t, props)
+                    val props = HexanaBinaryBreakpointProperties().also {
+                        it.registryId = registryId
+                        it.enabledInSync = true
+                    }
+                    xbpManager.addBreakpoint(t, props).isEnabled = entry.enabled
+                    logic.seedMirrored(listOf(registryId))
                 } catch (e: Exception) {
                     HexanaLog.LOG.warn("XBreakpointMirror: failed to create XBreakpoint for $registryId", e)
                 }
@@ -193,14 +307,11 @@ final class XBreakpointMirror(private val project: Project) {
     }
 
     private fun removeXbp(registryId: String) {
-        val t = type ?: return
         ApplicationManager.getApplication().invokeLater {
             com.intellij.openapi.application.runWriteAction {
                 try {
-                    val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
-                    val xbp = xbpManager.getBreakpoints(t)
-                        .firstOrNull { it.properties?.registryId == registryId } ?: return@runWriteAction
-                    xbpManager.removeBreakpoint(xbp)
+                    val xbp = findXbp(registryId) ?: return@runWriteAction
+                    XDebuggerManager.getInstance(project).breakpointManager.removeBreakpoint(xbp)
                 } catch (e: Exception) {
                     HexanaLog.LOG.warn("XBreakpointMirror: failed to remove XBreakpoint for $registryId", e)
                 }

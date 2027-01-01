@@ -1354,7 +1354,7 @@ private fun AsyncFunctionBody(
             for ((line, va) in current) {
                 if (showGutter && va != null) {
                     val mark = gutterMarks[va]
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.breakpointMenuRow(mark), verticalAlignment = Alignment.CenterVertically) {
                         BreakpointGutterCell(
                             mark = mark,
                             onToggle = { onToggleBreakpoint?.invoke(va) },

@@ -4,6 +4,8 @@ import com.intellij.testFramework.UsefulTestCase
 import org.jetbrains.hexana.shared.BinaryAnchor
 import org.jetbrains.hexana.shared.BinaryBreakpoint
 import org.jetbrains.hexana.shared.BinaryIdentity
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 
 /**
  * Unit tests for [MirrorSyncLogic].
@@ -137,5 +139,93 @@ class MirrorSyncLogicTest : UsefulTestCase() {
         assertEquals("1 remove", 1, removes.size)
         assertEquals("bp-1", removes[0])
         assertFalse("bp-1 no longer mirrored", logic.isMirrored("bp-1"))
+    }
+
+    // ---- Registry enabled change -> exactly 1 mirror op, and only for a new value ----
+
+    fun testRegistryEnabledChangeReachesMirror() {
+        val mirrored = mutableListOf<Pair<String, Boolean>>()
+        val enables = mutableListOf<Pair<String, Boolean>>()
+        lateinit var logic: MirrorSyncLogic
+        logic = MirrorSyncLogic(
+            onCreate = {},
+            onRemove = {},
+            onSetEnabled = { id, en -> enables.add(id to en) },
+            onMirrorEnabled = { id, en ->
+                mirrored.add(id to en)
+                // The platform answers with an event on the same thread. It is an echo.
+                logic.onXbpEnabledChanged(id, en)
+            },
+        )
+        val on = makeBp("bp-1")
+        val off = on.copy(enabled = false)
+
+        logic.onRegistryUpdate(listOf(on))
+        logic.onRegistryUpdate(listOf(on))
+        assertEquals("a new entry is created with its state", emptyList<Pair<String, Boolean>>(), mirrored)
+
+        logic.onRegistryUpdate(listOf(off))
+        logic.onRegistryUpdate(listOf(off))
+        assertEquals("one call for one change", listOf("bp-1" to false), mirrored)
+
+        logic.onRegistryUpdate(listOf(on))
+        assertEquals("and one for the way back", listOf("bp-1" to false, "bp-1" to true), mirrored)
+        assertEquals("an echo does not reach the registry", emptyList<Pair<String, Boolean>>(), enables)
+    }
+
+    /** The registry changes first and its flow follows, so the logic sees a value that the XBreakpoint already has. */
+    fun testChangeFromTheMirror_isNotSentBack() {
+        val mirrored = mutableListOf<Pair<String, Boolean>>()
+        val logic = MirrorSyncLogic({}, {}, { _, _ -> }, { id, en -> mirrored.add(id to en) })
+        logic.onRegistryUpdate(listOf(makeBp("bp-1")))
+
+        logic.onXbpEnabledChanged("bp-1", enabled = false)
+        logic.onRegistryUpdate(listOf(makeBp("bp-1").copy(enabled = false)))
+
+        assertEquals(emptyList<Pair<String, Boolean>>(), mirrored)
+    }
+
+    fun testSeededEntry_getsItsStateOnce() {
+        val mirrored = mutableListOf<Pair<String, Boolean>>()
+        val logic = MirrorSyncLogic({}, {}, { _, _ -> }, { id, en -> mirrored.add(id to en) })
+        logic.seedMirrored(listOf("bp-1"))
+        val off = makeBp("bp-1").copy(enabled = false)
+
+        logic.onRegistryUpdate(listOf(off))
+        logic.onRegistryUpdate(listOf(off))
+
+        assertEquals("the state of a seeded entry is not known, so it is sent once", listOf("bp-1" to false), mirrored)
+    }
+
+    // ---- An event from another thread is a user's change, not an echo ----
+
+    fun testChangeFromOtherThreadDuringSync() {
+        val enables = CopyOnWriteArrayList<Pair<String, Boolean>>()
+        val removes = CopyOnWriteArrayList<String>()
+        val unfinished = CopyOnWriteArrayList<String>()
+        lateinit var logic: MirrorSyncLogic
+        logic = MirrorSyncLogic(
+            onCreate = {},
+            onRemove = { removes.add(it) },
+            onSetEnabled = { id, en -> enables.add(id to en) },
+            onMirrorEnabled = { id, _ ->
+                if (id == "bp-1") {
+                    val user = thread(name = "user change", isDaemon = true) {
+                        logic.onXbpEnabledChanged("bp-2", enabled = false)
+                        logic.onXbpRemoved("bp-3")
+                    }
+                    user.join(5_000)
+                    if (user.isAlive) unfinished.add("a lock is held while the callback runs")
+                }
+            },
+        )
+        val all = listOf(makeBp("bp-1"), makeBp("bp-2"), makeBp("bp-3"))
+        logic.onRegistryUpdate(all)
+
+        logic.onRegistryUpdate(all.map { if (it.id == "bp-1") it.copy(enabled = false) else it })
+
+        assertEquals(emptyList<String>(), unfinished.toList())
+        assertEquals(listOf("bp-2" to false), enables.toList())
+        assertEquals(listOf("bp-3"), removes.toList())
     }
 }

@@ -9,20 +9,28 @@ import org.jetbrains.hexana.shared.BinaryAnchor
 /**
  * Persisted properties for a Hexana binary breakpoint.
  *
- * The only durable field is [registryId], which links this platform
- * breakpoint object to the corresponding [BinaryBreakpoint] in
- * [BinaryBreakpointRegistry]. The rich anchor data lives there; we
- * look it up on demand rather than duplicating it.
+ * [registryId] links this platform breakpoint object to the corresponding
+ * [BinaryBreakpoint] in [BinaryBreakpointRegistry]. The rich anchor data
+ * lives there; we look it up on demand rather than duplicating it.
  */
 class HexanaBinaryBreakpointProperties : XBreakpointProperties<HexanaBinaryBreakpointProperties>() {
 
     @com.intellij.util.xmlb.annotations.Attribute
     var registryId: String = ""
 
+    /**
+     * Whether a version that keeps the enabled state equal to the registry has written this breakpoint. Then the registry wins when
+     * the project is opened. Without it, a disabled breakpoint stays disabled, see [reconcileEnabled]. Older versions never write
+     * this, and drop it when they load a breakpoint, so it is right after a downgrade too.
+     */
+    @com.intellij.util.xmlb.annotations.Attribute
+    var enabledInSync: Boolean = false
+
     override fun getState(): HexanaBinaryBreakpointProperties = this
 
     override fun loadState(state: HexanaBinaryBreakpointProperties) {
         registryId = state.registryId
+        enabledInSync = state.enabledInSync
     }
 }
 
@@ -57,6 +65,9 @@ class HexanaBinaryBreakpointType :
             }
         }
     }
+
+    /** The platform loads the stored properties into this object. Without it, a breakpoint loses its registry id on a restart. */
+    override fun createProperties(): HexanaBinaryBreakpointProperties = HexanaBinaryBreakpointProperties()
 
     override fun addBreakpoint(
         project: Project,

@@ -97,6 +97,10 @@ internal class HexanaIdeConfiguration internal constructor() {
         patchContext { context -> HexanaUiDriverTestSupport.configureShowWhatsNewOnNewVersion(context, enabled) }
     }
 
+    fun theme(isDark: Boolean) {
+        patchContext { context -> HexanaUiDriverTestSupport.configureTheme(context, isDark) }
+    }
+
     fun isolatedUserHomeForCapture(path: Path) {
         patchContext { context ->
             context.applyVMOptionsPatch {
@@ -297,6 +301,10 @@ internal class HexanaEditor internal constructor(
 
     fun binaryGutterMarks(): List<String> =
         probe.binaryGutterMarks(fileIdentifier)
+
+    /** Opens the context menu on the first gutter mark. */
+    fun showBreakpointMenu(): List<String> =
+        probe.showBreakpointMenu(fileIdentifier)
 
     fun nativeDisassemblyInstructions(query: String, maxLines: Int): List<String> =
         probe.nativeDisassemblyInstructions(fileIdentifier, query, maxLines)
@@ -646,4 +654,6 @@ internal interface HexanaEditorUiTestProbeRef {
     fun clearNotifications(): List<String>
 
     fun binaryGutterMarks(fileName: String): List<String>
+
+    fun showBreakpointMenu(fileName: String): List<String>
 }

@@ -221,6 +221,59 @@ class BreakpointCaptureTest {
         logOutput("[bp-capture] done: $elfTarget, $watTarget")
     }
 
+    @Test
+    fun captureBreakpointMenuLight() = captureBreakpointMenu("light", isDark = false)
+
+    @Test
+    fun captureBreakpointMenuDark() = captureBreakpointMenu("dark", isDark = true)
+
+    /** The menu of an enabled mark, and after "Disable Breakpoint" the menu of a disabled one. */
+    private fun captureBreakpointMenu(themeName: String, isDark: Boolean) {
+        val screenshotDir = resolveScreenshotDir()
+        val targets = listOf("enabled", "disabled").map { screenshotDir.resolve("breakpoint-menu-$it-$themeName.png") }
+        targets.forEach(Files::deleteIfExists)
+
+        quitSystemSettingsQuietly()
+        hexanaIde(
+            testName = "breakpoint-menu-capture-$themeName",
+            configure = {
+                showWhatsNewOnNewVersion(false)
+                theme(isDark)
+            },
+        ) {
+            maximizeWindow()
+            closeProjectToolWindow()
+            runCatching { driver.closeAndDisableAllBalloonNotifications() }
+            closeAllEditors()
+
+            val editor = openAbsoluteFile(wasmPath)
+            val panels = waitForPanelsResolved(editor, 90.seconds).panelNames
+            val watTab = panels.firstOrNull { it == WAT_TAB } ?: error("no $WAT_TAB tab: $panels")
+            editor.selectTab(watTab)
+            waitForSelectedTab(editor, watTab)
+            waitForGutterCondition(editor, 30.seconds, "modelReady") { "modelReady=true" in it }
+
+            val offset = editor.toggleBinaryBreakpointOnFirstInstruction("")
+                .firstOrNull { it.startsWith("byteOffset=") }
+                ?.removePrefix("byteOffset=")?.removePrefix("0x")?.toInt(16)
+                ?: error("no breakpoint was set")
+            editor.navigateWatToByteOffset(offset)
+
+            for ((state, target) in listOf("enabled", "disabled").zip(targets)) {
+                val mark = "markState=0x${offset.toString(16)}:$state"
+                waitForGutterCondition(editor, 15.seconds, mark) { mark in it }
+                check(mark in editor.binaryGutterMarks()) { "the mark is not $state" }
+
+                val item = if (state == "enabled") "Disable Breakpoint" else "Enable Breakpoint"
+                editor.showBreakpointMenu()
+                driver.ui.x { byText(item) }.waitFound(15.seconds)
+                copyScreenshot(driver, "breakpoint-menu-$state-$themeName", target)
+                driver.ui.x { byText(item) }.click()
+            }
+        }
+        targets.forEach { check(it.exists()) { "screenshot not produced: $it" } }
+    }
+
     // ---- helpers ---------------------------------------------------------------
 
     private fun resolveScreenshotDir(): Path {
