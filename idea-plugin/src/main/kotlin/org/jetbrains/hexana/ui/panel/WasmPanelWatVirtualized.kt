@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
@@ -41,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -1477,11 +1477,12 @@ private fun WatRowItem(
         return
     }
 
-    // Editable rows own their FocusRequester and register it into the
+    // Rows own their FocusRequester. Editable rows register it into the
     // panel-level focusMap while composed (so cross-chunk nav + scroll-focus
     // find it). In the virtualized big-func path each row registers as it
     // scrolls in and unregisters as it scrolls out.
-    val focusRequester = if (row.editable != null) remember(chunk.id, rowIndex) { FocusRequester() } else null
+    val rowFocus = remember(chunk.id, rowIndex) { FocusRequester() }
+    val focusRequester = rowFocus.takeIf { row.editable != null }
     if (focusMap != null && focusRequester != null) {
         DisposableEffect(chunk.id, rowIndex, focusRequester) {
             focusMap[chunk.id to rowIndex] = focusRequester
@@ -1522,7 +1523,7 @@ private fun WatRowItem(
             } else {
                 null
             },
-            focusRequester = focusRequester,
+            focusRequester = rowFocus,
             onArrowUp = onArrowUp,
             onArrowDown = onArrowDown,
             isAppendedFunc = isAppendedFunc,
@@ -1611,8 +1612,9 @@ private fun WatRowItem(
     val rowSourceOffset2 = rowSourceOffset
     val showGutter = chunk.kind == WasmSectionKinds.CODE && rowSourceOffset2 != null &&
         (gutterMark != null || onToggleBreakpoint != null)
+    val isDark = JewelTheme.isDark
     val execBg = if (isExecutionRow && showGutter) {
-        androidx.compose.ui.graphics.Color(0xFF2D5A27).copy(alpha = 0.35f)
+        executionRowBackground(isDark)
     } else {
         androidx.compose.ui.graphics.Color.Unspecified
     }
@@ -1623,7 +1625,13 @@ private fun WatRowItem(
     }
     // The "Java" / "Kotlin/Wasm" badge sits inline on the function's header row.
     if (showGutter) {
-        Row(modifier = bgMod, verticalAlignment = Alignment.CenterVertically) {
+        val tokenColors: (RenderTokenKind) -> Color =
+            if (isExecutionRow && !isDark) ::lightExecutionRowColorFor else ::defaultColorFor
+        // Provided for every row: a provider that comes and goes with a stop would drop an unfinished edit.
+        val codeRowView: @Composable () -> Unit = {
+            CompositionLocalProvider(LocalTokenColors provides tokenColors) { rowView() }
+        }
+        Row(modifier = bgMod.breakpointMenuRow(gutterMark, rowFocus), verticalAlignment = Alignment.CenterVertically) {
             BreakpointGutterCell(
                 mark = gutterMark,
                 onToggle = onToggleBreakpoint ?: {},
@@ -1631,14 +1639,14 @@ private fun WatRowItem(
             )
             if (graalSymbol != null && project != null && rowIndex == 0) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    rowView(); GraalJavaBadge(symbol = graalSymbol, project = project)
+                    codeRowView(); GraalJavaBadge(symbol = graalSymbol, project = project)
                 }
             } else if (kotlinSymbol != null && project != null && rowIndex == 0) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    rowView(); KotlinWasmBadge(symbol = kotlinSymbol, project = project)
+                    codeRowView(); KotlinWasmBadge(symbol = kotlinSymbol, project = project)
                 }
             } else {
-                rowView()
+                codeRowView()
             }
         }
     } else if (graalSymbol != null && project != null && rowIndex == 0) {
@@ -1815,8 +1823,9 @@ private fun RenderedRowView(
      */
     onEnterRequestInsert: (() -> Unit)? = null,
     /**
-     * Owned by [ChunkRow]; attached to the inner [BasicTextField] so the
-     * row above / below can request focus on arrow-key nav.
+     * Owned by [ChunkRow]; attached to the instruction, or to the inner
+     * [BasicTextField] while the row is edited, so the row above / below can
+     * request focus on arrow-key nav and the breakpoint menu can return it.
      */
     focusRequester: FocusRequester? = null,
     /** Move focus to the previous editable row in the chunk. */
@@ -1899,7 +1908,7 @@ private fun RenderedRowView(
                 codeIdx = chunk?.takeIf { it.kind == WasmSectionKinds.CODE }?.indexInSection,
                 siteOffset = row.tokens.firstOrNull { it.kind == RenderTokenKind.OFFSET_ANNOTATION }?.sourceOffset,
             )
-            val rowFocus = remember(chunkId, rowIndex) { FocusRequester() }
+            val rowFocus = focusRequester ?: remember(chunkId, rowIndex) { FocusRequester() }
             // Clickability affordance is the hand cursor only. A Jewel Tooltip
             // wrapper was tried here but it hosts its anchor in a separate
             // popup layer, so the row's selectable Text lands in a different
@@ -1967,7 +1976,7 @@ private fun RenderedRowView(
             // ref.cast, call_ref, …). Clicking opens the type-info popup.
             // Same hand-cursor, no-Tooltip pattern as indirect candidates.
             val request = TypeInfoRequest(gcTypeIdx)
-            val rowFocus = remember(chunkId, rowIndex) { FocusRequester() }
+            val rowFocus = focusRequester ?: remember(chunkId, rowIndex) { FocusRequester() }
             SelectableTokenRow(
                 tokens = row.tokens,
                 color = color,
@@ -2000,7 +2009,7 @@ private fun RenderedRowView(
             // function. Hand cursor signals it, no Tooltip wrapper (see the
             // selection-hierarchy crash lesson in the dispatch popup).
             val request = ThrowSiteRequest(codeIdx = chunk.indexInSection, siteOffset = throwOffset)
-            val rowFocus = remember(chunkId, rowIndex) { FocusRequester() }
+            val rowFocus = focusRequester ?: remember(chunkId, rowIndex) { FocusRequester() }
             SelectableTokenRow(
                 tokens = row.tokens,
                 color = color,
@@ -2126,17 +2135,13 @@ private fun RenderedRowView(
     // already strips of structural decoration).
     val prefixEnd = row.tokens.indexOfFirst { it.kind !in STRUCTURAL_PREFIX_KINDS }
     val prefixTokens = if (prefixEnd > 0) row.tokens.subList(0, prefixEnd) else row.tokens
-    val prefix = prefixTokens.toHighlightedAnnotatedString()
+    val tokenColors = LocalTokenColors.current
+    val prefix = prefixTokens.toHighlightedAnnotatedString(tokenColors)
 
     var fieldText by remember(chunkId, rowIndex, info.watText) { mutableStateOf(info.watText) }
     var lastError by remember(chunkId, rowIndex) { mutableStateOf<String?>(null) }
-    val errorColor = defaultColorFor(RenderTokenKind.ERROR)
-    // Pull focus into the field as soon as this row becomes the active edit
-    // row. `hadFocus` guards the leave-edit-on-blur logic against the initial
-    // isFocused=false callback that races this LaunchedEffect — without it the
-    // row would exit edit mode before focus ever lands (same pattern as
-    // InsertedInstructionRow).
-    var hadFocus by remember(chunkId, rowIndex) { mutableStateOf(false) }
+    val errorColor = tokenColors(RenderTokenKind.ERROR)
+    // Pull focus into the field as soon as this row becomes the active edit row.
     androidx.compose.runtime.LaunchedEffect(Unit) {
         runCatching { focusRequester?.requestFocus() }
     }
@@ -2162,7 +2167,7 @@ private fun RenderedRowView(
             onValueChange = { fieldText = it; lastError = null },
             singleLine = true,
             cursorBrush = SolidColor(color),
-            textStyle = CHUNK_PANEL_ROW_TEXT_STYLE.copy(color = defaultColorFor(RenderTokenKind.KEYWORD)),
+            textStyle = CHUNK_PANEL_ROW_TEXT_STYLE.copy(color = tokenColors(RenderTokenKind.KEYWORD)),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(
                 onDone = {
@@ -2230,19 +2235,14 @@ private fun RenderedRowView(
                         else -> false
                     }
                 }
-                .onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        hadFocus = true
-                    } else if (hadFocus) {
-                        // Real focus loss (the field had been focused): commit a
-                        // dirty edit, then leave edit mode — unless the commit
-                        // errored, in which case stay so the red border / message
-                        // remains visible.
-                        if (fieldText != info.watText) {
-                            lastError = commitRowEdit(editableDoc, info, fieldText, provider, chunk, isAppendedFunc)
-                        }
-                        if (lastError == null) onClearEdit()
+                .onFieldLeft(focusRequester, chunkId, rowIndex) {
+                    // Commit a dirty edit, then leave edit mode, unless the
+                    // commit errored, in which case stay so the red border /
+                    // message remains visible.
+                    if (fieldText != info.watText) {
+                        lastError = commitRowEdit(editableDoc, info, fieldText, provider, chunk, isAppendedFunc)
                     }
+                    if (lastError == null) onClearEdit()
                 },
         )
         if (lastError != null) {
@@ -2481,12 +2481,6 @@ private fun InsertedInstructionRow(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         runCatching { requester.requestFocus() }
     }
-    // Tracks whether the field has ever been focused. The empty-and-
-    // unfocused close-on-blur logic below races the auto-focus
-    // LaunchedEffect — without this guard the field gets closed on its
-    // very first onFocusChanged callback (initial isFocused = false),
-    // before the LaunchedEffect even runs, and the row vanishes.
-    var hadFocus by remember { mutableStateOf(false) }
     val accentColor = defaultColorFor(RenderTokenKind.KEYWORD)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2536,13 +2530,7 @@ private fun InsertedInstructionRow(
                         else -> false
                     }
                 }
-                .onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        hadFocus = true
-                    } else if (hadFocus && fieldText.isBlank()) {
-                        onClose()
-                    }
-                },
+                .onFieldLeft(requester) { if (fieldText.isBlank()) onClose() },
         )
         if (lastError != null) {
             Spacer(modifier = Modifier.width(8.dp))

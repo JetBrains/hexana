@@ -1,5 +1,7 @@
 package org.jetbrains.hexana.uitestframework
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Density
 import com.intellij.execution.configurations.ConfigurationTypeUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.ScrollType
@@ -755,8 +757,25 @@ object HexanaEditorUiTestProbe {
                 }
                 add("markCount=${marks.size}")
                 marks.keys.sorted().take(16).forEach { add("markKey=0x${it.toString(16)}") }
+                marks.toSortedMap().entries.take(16).forEach { (key, mark) ->
+                    val state = if (mark.stale) "stale" else if (!mark.enabled) "disabled" else mark.state?.name ?: "enabled"
+                    add("markState=0x${key.toString(16)}:$state")
+                }
             },
         )
+    }
+
+    /**
+     * Opens the context menu of the first gutter mark. The menu appears in the upper left part of the view and not at the
+     * mark, because the probe does not know where the mark is drawn.
+     */
+    @JvmStatic
+    fun showBreakpointMenu(fileIdentifier: String): List<String> {
+        val editor = requireHexanaEditor(fileIdentifier)
+        val (key, mark) = editor.gutterMarksModelFlow.value?.marks?.value.orEmpty().minByOrNull { it.key }
+            ?: throw IllegalStateException("No gutter mark in '$fileIdentifier'")
+        runOnEdt { editor.breakpointMenu.show(mark, Offset(200f, 200f), Density(1f)) }
+        return payload("hexana-breakpoint-menu", listOf("markKey=0x${key.toString(16)}"))
     }
 
     @JvmStatic

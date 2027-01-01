@@ -552,7 +552,11 @@ In versions after 0.22, Wasm debugging uses the first LLDB of this list: the pat
 
 ![Disassembly tab of zephyr.elf showing a breakpoint set in the gutter during a firmware debug session](../images/idea/54-binary-view-breakpoints-elf.png)
 
-Click the gutter in the **WAT (virtualized)** or native **Disassembly** view to set a breakpoint without a running debug session. The breakpoint is anchored to the binary's content hash (not its path) and survives IDE restarts. The gutter icon reports what the runtime did with it: registered, instruction-precise, degraded, or stale after a rebuild.
+Click the gutter in the **WAT (virtualized)** or native **Disassembly** view to set a breakpoint without a running debug session. The breakpoint is anchored to the binary's content hash (not its path) and survives IDE restarts.
+
+In versions after 0.22, the gutter uses the IDE's breakpoint icons, which show the state of the breakpoint: enabled (filled circle), disabled (hollow ring), confirmed by the debugger (check mark), could not be set (ring with a line), or stale (exclamation mark), when its instruction was not found after a rebuild. To use a stale breakpoint again, remove it and set it again. During a session, a filled circle without a check mark means that the debugger has not confirmed the breakpoint, or that the runtime moved it to a nearby instruction.
+
+In those versions, you can also right-click a breakpoint to disable, enable or remove it, or to open the Breakpoints dialog. From the keyboard, use the shortcut of **Edit Breakpoint** while the focus is on the instruction or its gutter. With Wasmtime, a change made while the program runs takes effect at the next stop.
 
 Supported for GraalWasm, Node.js, browser, wasmtime, WAMR, and firmware ELF (QEMU/Renode) sessions. Listed under **Hexana Binary Breakpoints** in the Breakpoints dialog. Conditions and hit counts are not supported yet.
 

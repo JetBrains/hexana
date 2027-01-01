@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -1058,6 +1060,19 @@ internal fun defaultColorFor(kind: RenderTokenKind): Color = when (kind) {
     else -> Color.Unspecified
 }
 
+/** Background of the row where the debugger stopped. The text on it has the colours of [LocalTokenColors]. */
+internal fun executionRowBackground(isDark: Boolean): Color =
+    if (isDark) Color(0xFF2D5A27).copy(alpha = 0.35f) else Color(0xFFD2EFCE)
+
+/** [defaultColorFor], dark enough to be read on the light [executionRowBackground]. */
+internal fun lightExecutionRowColorFor(kind: RenderTokenKind): Color {
+    val color = defaultColorFor(kind)
+    return if (color.isSpecified) lerp(color, Color.Black, 0.45f) else color
+}
+
+/** Token colours of the rows below, for a row with a background of its own. */
+internal val LocalTokenColors = compositionLocalOf<(RenderTokenKind) -> Color> { ::defaultColorFor }
+
 /**
  * Composition-local callback for offset-annotation clicks. Provided by
  * [VirtualizedChunkPanel] from [VirtualizedChunkPanelConfig.onOffsetClicked]
@@ -1084,7 +1099,7 @@ internal fun SelectableTokenRow(
     tokens: List<RenderToken>,
     style: TextStyle = CHUNK_PANEL_ROW_TEXT_STYLE,
     color: Color = Color.Unspecified,
-    colorForToken: (RenderTokenKind) -> Color = ::defaultColorFor,
+    colorForToken: (RenderTokenKind) -> Color = LocalTokenColors.current,
     modifier: Modifier = Modifier,
     onOffsetClicked: ((Long) -> Unit)? = null,
 ) {

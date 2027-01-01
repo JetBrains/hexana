@@ -110,6 +110,20 @@ internal object HexanaUiDriverTestSupport {
         return context
     }
 
+    fun configureTheme(context: IDETestContext, isDark: Boolean): IDETestContext {
+        val optionsDir = context.paths.configDir.resolve("options").createDirectories()
+        optionsDir.resolve("laf.xml").writeText(
+            """
+      <application>
+        <component name="LafManager" autodetect="false">
+          <laf themeId="${if (isDark) "ExperimentalDark" else "ExperimentalLight"}" />
+        </component>
+      </application>
+      """.trimIndent()
+        )
+        return context
+    }
+
     fun configureShowWhatsNewOnNewVersion(context: IDETestContext, enabled: Boolean): IDETestContext {
         val optionsDir = context.paths.configDir.resolve("options").createDirectories()
         optionsDir.resolve("hexana.xml").writeText(
