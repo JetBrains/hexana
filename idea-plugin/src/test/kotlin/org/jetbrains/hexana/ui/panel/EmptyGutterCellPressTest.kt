@@ -10,14 +10,12 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.intellij.openapi.project.Project
 import org.jetbrains.hexana.breakpoints.BreakpointMenuHandler
 import org.jetbrains.hexana.breakpoints.LocalBreakpointMenu
 import org.jetbrains.hexana.run.fake
 import org.junit.Assert.assertEquals
-import org.junit.AssumptionViolatedException
 import org.junit.Test
 
 /** The text selection around the rows opens a "Copy" menu on a right press that nobody consumed. */
@@ -29,7 +27,7 @@ class EmptyGutterCellPressTest {
 
     @Test
     fun aRightPressOnAnEmptyCell_isConsumed() {
-        val scene = newScene()
+        val scene = newDrawnScene(this, 100, 100, uiThread)
         try {
             scene.setContent {
                 CompositionLocalProvider(LocalBreakpointMenu provides BreakpointMenuHandler(fake<Project> { _, _ -> null }, { null })) {
@@ -62,12 +60,5 @@ class EmptyGutterCellPressTest {
     private fun draw(scene: ImageComposeScene) = repeat(3) {
         uiThread.runTasks()
         scene.render(it * 16_000_000L).close()
-    }
-
-    private fun newScene(): ImageComposeScene = try {
-        ImageComposeScene(100, 100, Density(1f), uiThread)
-    } catch (e: LinkageError) {
-        val missing = NativeLibraryFailure().missingBecauseOf(e) ?: throw e
-        throw AssumptionViolatedException("skiko cannot load its native library, so nothing can be drawn: $missing", e)
     }
 }
