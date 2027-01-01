@@ -6,20 +6,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.jetbrains.hexana.ui.panel.WatStopScenario.Companion.ROW
 import org.jetbrains.hexana.ui.panel.WatStopScenario.Companion.VIEWPORT
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.AssumptionViolatedException
 import org.junit.Test
 
 /**
- * The scenario of [WasmWatStopRowTest] with the real `LazyColumn`. Drawing needs the native library of skiko, which on
- * Linux needs OpenGL. The test is skipped where that library cannot be loaded.
+ * The scenario of [WasmWatStopRowTest] with the real `LazyColumn`. See [newDrawnScene] for where it is skipped.
  */
 class WasmWatStopRowDrawnTest {
 
@@ -32,7 +28,7 @@ class WasmWatStopRowDrawnTest {
     private fun assertRowIsShown(nops: Int, hasItemPerRow: Boolean) {
         val scenario = WatStopScenario(nops, hasItemPerRow)
         val listState = LazyListState()
-        val scene = newScene(scenario)
+        val scene = newDrawnScene(this, 100, VIEWPORT, scenario.uiThread)
         try {
             scene.setContent {
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -46,20 +42,6 @@ class WasmWatStopRowDrawnTest {
             scene.close()
         }
     }
-
-    private fun newScene(scenario: WatStopScenario): ImageComposeScene = try {
-        ImageComposeScene(100, VIEWPORT, Density(1f), scenario.uiThread)
-    } catch (e: LinkageError) {
-        val missing = nativeLibrary.missingBecauseOf(e) ?: throw e
-        val reason = "skiko cannot load its native library, so nothing can be drawn: $missing"
-        println("[WasmWatStopRowDrawnTest] SKIPPED: $reason")
-        throw AssumptionViolatedException(reason, e)
-    }
-
-    private companion object {
-        /** Shared by the tests of one JVM, because only the first attempt to draw fails with the cause. */
-        val nativeLibrary = NativeLibraryFailure()
-    }
 }
 
 /** Tells a native library that cannot be loaded here from a real failure. */
@@ -68,13 +50,13 @@ internal class NativeLibraryFailure {
 
     /**
      * The [UnsatisfiedLinkError] behind [e], or `null` if there is none. After the first one, a [NoClassDefFoundError]
-     * without a cause belongs to it too: the class that loads the library could not be initialized before.
+     * for a class that could not be initialized belongs to it too. One for a class that does not exist is a real failure.
      */
     @Synchronized
     fun missingBecauseOf(e: Throwable): UnsatisfiedLinkError? {
         val found = generateSequence(e) { it.cause }.filterIsInstance<UnsatisfiedLinkError>().firstOrNull()
         if (found != null && first == null) first = found
-        return found ?: first.takeIf { e is NoClassDefFoundError }
+        return found ?: first.takeIf { e is NoClassDefFoundError && e.message.orEmpty().startsWith("Could not initialize class") }
     }
 }
 
@@ -102,5 +84,6 @@ class NativeLibraryFailureTest {
 
         failure.missingBecauseOf(libraryMissing)
         assertNull(failure.missingBecauseOf(NoSuchMethodError("org.jetbrains.skiko.SkiaLayer.draw()")))
+        assertNull(failure.missingBecauseOf(NoClassDefFoundError("org/jetbrains/skia/Surface")))
     }
 }

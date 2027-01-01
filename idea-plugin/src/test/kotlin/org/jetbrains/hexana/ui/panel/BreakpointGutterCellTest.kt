@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -34,12 +33,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.AssumptionViolatedException
 import org.junit.Test
 
 /**
  * Clicks and focus of the gutter cell in a real Compose scene: two rows, each with a cell and an instruction, and an open
- * text field below. Skipped where skiko cannot load its native library, as [WasmWatStopRowDrawnTest].
+ * text field below. See [newDrawnScene] for where it is skipped.
  */
 class BreakpointGutterCellTest {
     private val uiThread = QueueDispatcher()
@@ -51,7 +49,7 @@ class BreakpointGutterCellTest {
     private var isFieldFocused = false
     private var fieldLeft = 0
     private var frame = 0L
-    private val scene = newScene()
+    private val scene = newDrawnScene(this, 200, 200, uiThread)
 
     @After
     fun close() = scene.close()
@@ -260,20 +258,10 @@ class BreakpointGutterCellTest {
 
     private var time = 0L
 
-    private fun newScene(): ImageComposeScene = try {
-        ImageComposeScene(200, 200, Density(1f), uiThread)
-    } catch (e: LinkageError) {
-        val missing = nativeLibrary.missingBecauseOf(e) ?: throw e
-        val reason = "skiko cannot load its native library, so nothing can be drawn: $missing"
-        println("[BreakpointGutterCellTest] SKIPPED: $reason")
-        throw AssumptionViolatedException(reason, e)
-    }
-
     private companion object {
         const val LEFT = 20f
         const val TOP = 30f
         const val ROW = 16f
-        val nativeLibrary = NativeLibraryFailure()
 
         fun mark(id: String) = GutterMark(id, enabled = true, rehomed = false, stale = false, state = null, detail = null)
     }
