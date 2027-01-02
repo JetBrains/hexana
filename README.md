@@ -138,10 +138,10 @@ Code, and any other MCP-aware client.
 ### JetBrains IDEs
 
 Open **Settings → Plugins → Marketplace**, search for `Hexana`,
-click **Install**, and restart the IDE.
+and click **Install**. Restart the IDE if it asks you to.
 
 Compatible with IntelliJ IDEA, WebStorm, PhpStorm, PyCharm,
-RustRover, GoLand, CLion, and Rider on the 2024.1 release line and
+RustRover, GoLand, CLion, and Rider on the 2025.2 release line and
 newer.
 
 ### Visual Studio Code

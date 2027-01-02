@@ -1,4 +1,4 @@
-<idea-plugin require-restart="true">
+<idea-plugin>
     <!-- Unique identifier of the plugin. It should be FQN. It cannot be changed between the plugin versions. -->
     <id>org.jetbrains.hexana</id>
 
@@ -293,6 +293,7 @@
                   fieldName="INSTANCE"
                   extensions="pb"/>
 
+        <ide.dynamicPluginVetoer implementation="org.jetbrains.hexana.HexanaUnloadVetoer"/>
         <fileEditorProvider implementation="org.jetbrains.hexana.HexanaFileEditorProvider"/>
         <!-- Viewers for the platform diff window; offered in its viewer switcher, hex diff by default. -->
         <diff.DiffTool implementation="org.jetbrains.hexana.diff.HexDiffTool"/>
