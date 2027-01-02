@@ -31,6 +31,7 @@
 
 ### Fixed
 - **Tables in script tabs.** The rows of a table's first page were listed twice. Each row is now listed once. Coming back to a table inside a script tab no longer loads its next page; click **Load more** for that.
+- **Failed scripts in script tabs.** A script that failed after declaring a table, or that was stopped for running too long, could stop the file's Hexana editor from updating. The tab now shows what went wrong and the rest of the editor keeps working.
 - **Wasm debugger with a runtime built without a debug server.** Debugging with such an `iwasm` (the Homebrew one, for example) now stops before the launch and says to use one built with `WAMR_BUILD_DEBUG_INTERP=1`, instead of showing the raw usage text. For such a wasmtime, the message now says to use an official release binary instead of only asking for a newer version.
 - **Tags tab for modules that import a tag.** A Wasm module that only imports an exception tag now gets a "Tags" tab, and an "Exceptions" tab when there is something to list. Before, both appeared only for modules with their own tag section.
 - **Wasm in web pages loaded with `WebAssembly.instantiateStreaming`.** The browser debugger ignored modules Chrome compiled while streaming (it reports them under their `.wasm` URL rather than a `wasm://` name), so breakpoints in them never resolved. Browser sessions also ended when an iframe or worker went away, and forgot their breakpoints' module after the page navigated.

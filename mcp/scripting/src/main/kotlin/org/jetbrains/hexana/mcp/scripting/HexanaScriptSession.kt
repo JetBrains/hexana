@@ -27,6 +27,8 @@ import org.jetbrains.hexana.shared.scripting.toInfo
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,6 +71,12 @@ sealed interface SlicePageResult {
     data class Ok(val page: SlicePage) : SlicePageResult
     data class Err(val error: SlicePageError) : SlicePageResult
 }
+
+/**
+ * A page or the checks were asked of a session that is closed: by its owner, by a failed eval or by a timeout.
+ * An [IllegalStateException] of its own, so that it can be caught without catching a coroutine's cancellation.
+ */
+class HexanaScriptSessionClosedException : IllegalStateException("Session is closed")
 
 /** Result of [HexanaScriptSession.runParse]. */
 sealed interface ProviderParseOutcome {
@@ -191,15 +199,15 @@ class HexanaScriptSession private constructor(
      * A guest JS error is returned as [SlicePageResult.Err] without killing the
      * session. A timeout or cancellation marks the session dead.
      *
-     * @throws IllegalStateException when the session is already closed
+     * @throws HexanaScriptSessionClosedException when the session is closed before the call starts
      * @throws IllegalArgumentException when [sliceName] is not registered
      */
     fun fetchPage(sliceName: String, offset: Int, limit: Int): SlicePageResult {
-        check(isAlive) { "Session is closed" }
+        if (!isAlive) throw HexanaScriptSessionClosedException()
         val registration = registrations.find { it.name == sliceName }
             ?: throw IllegalArgumentException("No slice registered with name \"$sliceName\"")
 
-        val future = executor!!.submit(Callable {
+        val future = submitUnlessClosed(Callable {
             invokeRowsOnExecutor(registration, offset, limit)
         })
 
@@ -254,14 +262,14 @@ class HexanaScriptSession private constructor(
      * Mirrors the per-call timeout regime of [fetchPage]: a timeout kills the session.
      * A check that throws yields one error-severity finding; the other checks still run.
      *
-     * @throws IllegalStateException when the session is already closed
+     * @throws HexanaScriptSessionClosedException when the session is closed before the call starts
      */
     fun runChecks(): List<CheckFinding> {
         val c = contributions ?: return emptyList()
         if (c.checks.isEmpty()) return emptyList()
-        check(isAlive) { "Session is closed" }
+        if (!isAlive) throw HexanaScriptSessionClosedException()
 
-        val future = executor!!.submit(Callable {
+        val future = submitUnlessClosed(Callable {
             val primaryGraalBinary = contextRef.get()
                 ?.getBindings("js")
                 ?.getMember(SCRIPT_BINARY_GLOBAL)
@@ -320,6 +328,13 @@ class HexanaScriptSession private constructor(
     // -------------------------------------------------------------------------
     // Private
     // -------------------------------------------------------------------------
+
+    /** Submits [task]. The session may have closed on another thread since [isAlive] was read, and then takes no task. */
+    private fun <T> submitUnlessClosed(task: Callable<T>): Future<T> = try {
+        executor!!.submit(task)
+    } catch (_: RejectedExecutionException) {
+        throw HexanaScriptSessionClosedException()
+    }
 
     private fun killSession() {
         _closed.set(true)

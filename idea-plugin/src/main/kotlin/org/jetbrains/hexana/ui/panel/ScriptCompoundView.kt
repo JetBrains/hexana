@@ -32,6 +32,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.jetbrains.hexana.HexViewStateHolder
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptSession
+import org.jetbrains.hexana.mcp.scripting.HexanaScriptSessionClosedException
 import org.jetbrains.hexana.mcp.scripting.SlicePageResult
 import org.jetbrains.hexana.shared.scripting.CheckFinding
 import org.jetbrains.hexana.shared.scripting.ConsoleSeverity
@@ -111,7 +112,7 @@ internal fun ScriptCompoundView(
     // Run checks on Dispatchers.IO right after the session opens.
     LaunchedEffect(session) {
         if (!hasChecks) return@LaunchedEffect
-        val findings = withContext(Dispatchers.IO) { runInterruptible { session.runChecks() } }
+        val findings = withContext(Dispatchers.IO) { runInterruptible { checkFindingsOf(session::runChecks) } }
         checkFindings = findings
         // Keep the plain model in sync for test-only use.
         checksModel?.findings = findings
@@ -327,7 +328,11 @@ private suspend fun fetchAndApply(
 ) {
     val offset = model.nextOffset ?: return
     withContext(Dispatchers.IO) {
-        val result = fetchPage(sliceInfo.name, offset, SLICE_FETCH_LIMIT)
+        val result = try {
+            fetchPage(sliceInfo.name, offset, SLICE_FETCH_LIMIT)
+        } catch (_: HexanaScriptSessionClosedException) {
+            sessionClosedPage
+        }
         val entries = consoleSnapshot()
         withContext(Dispatchers.Main) {
             when (result) {

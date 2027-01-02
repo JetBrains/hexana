@@ -1,11 +1,17 @@
 package org.jetbrains.hexana.ui.panel
 
+import org.jetbrains.hexana.mcp.scripting.HexanaScriptDiagnostic
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptDiagnosticSeverity
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptLimits
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptRunner
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptSession
+import org.jetbrains.hexana.mcp.scripting.HexanaScriptSessionClosedException
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptSource
+import org.jetbrains.hexana.mcp.scripting.SlicePageError
+import org.jetbrains.hexana.mcp.scripting.SlicePageResult
 import org.jetbrains.hexana.providers.BinaryProvider
+import org.jetbrains.hexana.shared.scripting.CheckFinding
+import org.jetbrains.hexana.shared.scripting.CheckSeverity
 
 /**
  * Result of a session-based script run.
@@ -27,7 +33,7 @@ internal class ScriptSessionRunResult(
  * Opens a session, streams eval output exactly like [ScriptExecutor.execute] did,
  * and decides the render mode.
  *
- * If the script registered no slices the session is closed immediately and the
+ * If the script registered no slices, or its eval failed, the session is closed immediately and the
  * result carries the legacy line list so that [ScriptTabContent] can pass it to
  * the existing block-parsing path. The timing and the line content are
  * byte-for-byte identical to the old path: diagnostics are formatted the same
@@ -65,10 +71,10 @@ internal fun openScriptSession(
         onLine("$prefix ${diagnostic.location()}${diagnostic.message}")
     }
 
-    val mode = renderModeFor(result.slices, result.checks)
+    val mode = renderModeFor(result.slices, result.checks, session.isAlive)
 
     return if (mode == ScriptRenderMode.Legacy) {
-        // Legacy path: no slice or check API used. Close the session immediately.
+        // Legacy path: nothing to page, or a failed eval. Close the session immediately.
         session.close()
         ScriptSessionRunResult(
             mode = ScriptRenderMode.Legacy,
@@ -89,3 +95,17 @@ private fun org.jetbrains.hexana.mcp.scripting.HexanaScriptDiagnostic.location()
     val column = column
     return if (column != null) "$sourceName:$line:$column: " else "$sourceName:$line: "
 }
+
+/** The findings of [runChecks], or the one that says why there are none when the session is closed. */
+internal fun checkFindingsOf(runChecks: () -> List<CheckFinding>): List<CheckFinding> = try {
+    runChecks()
+} catch (_: HexanaScriptSessionClosedException) {
+    listOf(CheckFinding(checkId = "<session>", severity = CheckSeverity.ERROR, message = SESSION_CLOSED_MESSAGE))
+}
+
+private const val SESSION_CLOSED_MESSAGE =
+    "The script was stopped, for example because it ran too long. Refresh the tab or reopen the file to run it again."
+
+/** What a table shows when its page is asked of a closed session. */
+internal val sessionClosedPage: SlicePageResult
+    get() = SlicePageResult.Err(SlicePageError(HexanaScriptDiagnostic(code = "SESSION_CLOSED", message = SESSION_CLOSED_MESSAGE)))
