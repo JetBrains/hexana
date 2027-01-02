@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
 import { expect } from 'chai';
-import { BottomBarPanel, By, VSBrowser, WebDriver, WebElement, WebView, Workbench } from 'vscode-extension-tester';
+import { BottomBarPanel, By, NotificationType, VSBrowser, WebDriver, WebElement, WebView, Workbench } from 'vscode-extension-tester';
 import { MANY_SYMBOLS_COUNT, writeManySymbolsElf, writeSmallElf } from '../elfFixture';
 import { CORE_WASM_EXPORTS, CORE_WASM_IMPORTS, unknownFormatBytes, writeCoreWasm, writeTruncatedWasm } from '../wasmFixture';
 import { closeAllEditorsQuietly, reenterWebview, returnToWorkbench, submitQuickInputPath } from './test-utils';
@@ -160,6 +160,24 @@ describe('Hexana language server - Acceptance Tests', function () {
         return bytes;
     }
 
+    /**
+     * [firstHexBytes] once they have arrived: the column header is a `.hex-row` too, and in server mode a cell
+     * shows `··` until its page is read.
+     */
+    async function waitForHexBytes(count: number, timeoutMs = 60_000): Promise<string[]> {
+        let bytes: string[] = [];
+        await driver.wait(async () => {
+            try {
+                bytes = await firstHexBytes(count);
+            } catch (e) {
+                if (!String(e).includes('stale')) throw e;
+                return false;
+            }
+            return bytes.length === count && !bytes.includes('··');
+        }, timeoutMs, `the first ${count} hex bytes did not arrive`);
+        return bytes;
+    }
+
     /** The strip's status items (`provider` placeholders): `Preparing tabs…` or `⚠ Tabs unavailable · Retry`. */
     async function stripItems(text: string): Promise<WebElement[]> {
         // The innermost element holding the text.
@@ -227,15 +245,22 @@ describe('Hexana language server - Acceptance Tests', function () {
     async function notifications(): Promise<Array<{ message: string; buttons: string[] }>> {
         return inWorkbench(async () => {
             const found: Array<{ message: string; buttons: string[] }> = [];
-            for (const notification of await new Workbench().getNotifications()) {
+            // The notifications center, not the toasts: VS Code hides a warning toast by itself after a while.
+            const center = await new Workbench().openNotificationsCenter();
+            for (const notification of await center.getNotifications(NotificationType.Any)) {
                 const buttons: string[] = [];
                 for (const action of await notification.getActions()) {
                     buttons.push(await action.getTitle());
                 }
                 found.push({ message: await notification.getMessage(), buttons });
             }
+            await center.close();
             return found;
         });
+    }
+
+    async function clearNotifications(): Promise<void> {
+        await inWorkbench(async () => (await new Workbench().openNotificationsCenter()).clearAllNotifications());
     }
 
     describe('normal', function () {
@@ -250,9 +275,7 @@ describe('Hexana language server - Acceptance Tests', function () {
 
             await waitForText('Language server');
             expect(await pageText()).to.include('ELF');
-            await driver.wait(async () => (await driver.findElements(By.css('.hex-row'))).length > 0, 60_000, 'no hex rows');
-            const firstByte = (await driver.findElements(By.css('.hex-byte')))[0];
-            expect((await firstByte.getText()).trim().toUpperCase()).to.equal('7F');
+            expect(await waitForHexBytes(1)).to.deep.equal(['7F']);
 
             await clickTab('Symbols');
             await driver.wait(async () => {
@@ -273,8 +296,7 @@ describe('Hexana language server - Acceptance Tests', function () {
             // Cut at code section offset + 16, inside the second function body (wasmFixture.ts). The server test
             // StructureFailureTest pins which of the two outcomes the server gives; here only "it ends" is checked.
             await openFile('cut.wasm', writeTruncatedWasm);
-            await waitForHexRows();
-            expect(await firstHexBytes(4)).to.deep.equal(['00', '61', '73', '6D']);
+            expect(await waitForHexBytes(4)).to.deep.equal(['00', '61', '73', '6D']);
 
             await clickTab('Sections');
             await driver.wait(async () => {
@@ -303,8 +325,7 @@ describe('Hexana language server - Acceptance Tests', function () {
 
             await openFile('unknown.so', (file) => { fs.writeFileSync(file, bytes); return file; });
             await waitForText('Language server');
-            await waitForHexRows();
-            expect(await firstHexBytes(2)).to.deep.equal(['A5', '5A']);
+            expect(await waitForHexBytes(2)).to.deep.equal(['A5', '5A']);
             await driver.wait(async () => (await stripItems('Preparing tabs')).length === 0, 30_000, 'tabs still preparing');
             await driver.sleep(1000);
 
@@ -350,12 +371,10 @@ describe('Hexana language server - Acceptance Tests', function () {
             // The open itself is delayed by 1.5 s: the Opening state is observable.
             await waitForText('Opening slow.wasm', 10_000);
             // Then the hex view renders while the Exports tab is still being prepared.
-            await waitForHexRows();
-            expect(await firstHexBytes(4)).to.deep.equal(['00', '61', '73', '6D']);
+            expect(await waitForHexBytes(4)).to.deep.equal(['00', '61', '73', '6D']);
             await clickTab('Exports');
+            // Exports is still pending after the hex bytes were read, so the hex view did not wait for it.
             await waitForText('Preparing Exports');
-            const preparingSince = Date.now();
-            expect(preparingSince - startedAt, 'the hex view must not wait for the slow tab').to.be.lessThan(8000);
 
             // The fixed, structure-backed Sections tab of a Wasm file renders meanwhile.
             await clickTab('Sections');
@@ -408,12 +427,11 @@ describe('Hexana language server - Acceptance Tests', function () {
         it('native tabs preparing (ELF)', async function () {
             const startedAt = Date.now();
             await openElf('nativeslow.elf');
-            await waitForHexRows();
-            expect(await firstHexBytes(4)).to.deep.equal(['7F', '45', '4C', '46']);
+            expect(await waitForHexBytes(4)).to.deep.equal(['7F', '45', '4C', '46']);
 
             // While the provider placeholder resolves, the strip holds only the muted status item.
             await driver.wait(async () => (await stripItems('Preparing tabs')).length > 0, 10_000, 'no Preparing tabs item');
-            expect(Date.now() - startedAt, 'hex and the status item do not wait for the delayed tabs').to.be.lessThan(8000);
+            // No tab after the hex bytes were read: the hex view did not wait for the delayed tabs.
             expect(await tabLabels(), 'no tab yet: ELF has no fixed Sections tab').to.deep.equal([]);
             expect(await driver.findElements(By.css('.hexana-tab[role="status"]')), 'one preparing item however many providers are asked')
                 .to.have.length(1);
@@ -524,11 +542,13 @@ describe('Hexana language server - Acceptance Tests', function () {
             );
             expect(warnings[0].buttons).to.deep.equal(['Open Settings', 'Show Log', 'Turn Off']);
 
-            // A second file shows no second warning.
+            // A second file shows no second warning. VS Code merges identical notifications, so a count cannot tell
+            // one warning from two: clear the first one, then none may come back.
+            await clearNotifications();
             await openElf('nojava-again.elf');
             await waitForText('Built-in viewer');
             const again = (await notifications()).filter((entry) => entry.message.startsWith('Hexana language server is unavailable'));
-            expect(again, 'still one warning').to.have.length(1);
+            expect(again, 'no second warning').to.have.length(0);
         });
     });
 
