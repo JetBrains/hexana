@@ -102,6 +102,10 @@ internal class SliceTabModel(val info: SliceRegistrationInfo) {
     var hasError: Boolean = false
         private set
 
+    /** True once a page has arrived, even an empty one. */
+    var hasPage: Boolean = false
+        private set
+
     /** True when there are no more pages and no error. */
     val fullyLoaded: Boolean get() = nextOffset == null && !hasError
 
@@ -114,6 +118,7 @@ internal class SliceTabModel(val info: SliceRegistrationInfo) {
     fun applyPage(page: org.jetbrains.hexana.mcp.scripting.SlicePage) {
         _rows.addAll(page.rows)
         nextOffset = page.nextOffset
+        hasPage = true
         if (_rows.size > SORT_CAP_ROW_COUNT) sortCapped = true
     }
 
