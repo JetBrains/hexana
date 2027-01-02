@@ -148,11 +148,13 @@ class MirrorSyncLogic(
  * than the registry.
  *
  * The exception is a disabled XBreakpoint without [HexanaBinaryBreakpointProperties.enabledInSync] whose entry is not stale.
- * An older version wrote it, and only the user can have disabled it.
+ * An older version wrote it, and only the user can have disabled it. There is no exception with [registryWins], which is for
+ * the XBreakpoints of a saved context: that can be much older than the registry.
  */
 internal fun reconcileEnabled(
     registry: BinaryBreakpointRegistry,
     xbps: Collection<XBreakpoint<HexanaBinaryBreakpointProperties>>,
+    registryWins: Boolean = false,
 ) {
     val entries = registry.breakpoints.value.associateBy { it.id }
     for (xbp in xbps) {
@@ -160,7 +162,7 @@ internal fun reconcileEnabled(
         val entry = entries[properties.registryId] ?: continue
         when {
             entry.enabled == xbp.isEnabled -> Unit
-            !xbp.isEnabled && !properties.enabledInSync && !entry.stale -> registry.setEnabled(entry.id, false)
+            !registryWins && !xbp.isEnabled && !properties.enabledInSync && !entry.stale -> registry.setEnabled(entry.id, false)
             else -> xbp.isEnabled = entry.enabled
         }
         properties.enabledInSync = true
@@ -194,6 +196,11 @@ internal fun findOrphans(
  * therefore not taken for a user's, and after the batch the registry restores what
  * is missing.
  *
+ * On a branch or task switch the platform replaces its breakpoints by those of a saved context, without a batch update.
+ * [beforeContextChange] takes Hexana's XBreakpoints out before that. Only this removal is within a batch of its own, which
+ * ends before the platform clears or loads. That works because no binary breakpoints are left by then. Afterwards the
+ * registry restores them and wins also on their enabled state. So the breakpoints are the same on every branch.
+ *
  * Must be started eagerly; register as a [com.intellij.openapi.startup.ProjectActivity]
  * or via the `<projectService>` eager-init mechanism.
  */
@@ -216,8 +223,11 @@ final class XBreakpointMirror(private val project: Project) {
         onSyncNeeded = { syncLater() },
     )
 
-    /** Above 0 while the platform loads changed settings files again. */
+    /** Above 0 while the platform loads changed settings files again, and while [beforeContextChange] removes XBreakpoints. */
     private val batchDepth = AtomicInteger()
+
+    /** Set from a context change until the restore that follows it. Only the EDT uses it. */
+    private var isContextChanged = false
 
     companion object {
         fun getInstance(project: Project): XBreakpointMirror = project.service()
@@ -272,13 +282,13 @@ final class XBreakpointMirror(private val project: Project) {
         }
     }
 
-    /** Takes over the XBreakpoints that the platform has loaded from its file, at project open and after a reload. */
-    private fun adoptXBreakpoints() {
+    /** Takes over the XBreakpoints that the platform has loaded, from its file or from a saved context. */
+    private fun adoptXBreakpoints(registryWins: Boolean = false) {
         val t = type ?: return
         val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
         val xbps = xbpManager.getBreakpoints(t)
         logic.restart(xbps.mapNotNull { xbp -> xbp.properties?.registryId?.takeIf { it.isNotBlank() } })
-        reconcileEnabled(registry, xbps)
+        reconcileEnabled(registry, xbps, registryWins)
         for (xbp in findOrphans(registry, xbps)) {
             ApplicationManager.getApplication().invokeLater(
                 {
@@ -293,13 +303,31 @@ final class XBreakpointMirror(private val project: Project) {
         }
     }
 
+    /**
+     * Call before the platform replaces its breakpoints by those of a saved context, for example on a branch switch. It sends
+     * the same events for that as for a removal by the user. So the XBreakpoints leave here, without their entries, and the
+     * registry restores them afterwards. Call on the EDT.
+     */
+    fun beforeContextChange() {
+        val t = type ?: return
+        val manager = XDebuggerManager.getInstance(project).breakpointManager
+        isContextChanged = true
+        batchDepth.incrementAndGet()
+        try {
+            manager.getBreakpoints(t).toList().forEach(manager::removeBreakpoint)
+        } finally {
+            if (batchDepth.decrementAndGet() == 0) restoreLater()
+        }
+    }
+
     /** A batch can end on any thread, so the work is queued for the EDT, where it cannot overlap with a sync. */
     private fun restoreLater() {
         ApplicationManager.getApplication().invokeLater(
             {
                 // The end of a newer batch queues this again.
                 if (batchDepth.get() == 0) {
-                    adoptXBreakpoints()
+                    adoptXBreakpoints(registryWins = isContextChanged)
+                    isContextChanged = false
                     logic.onRegistryUpdate(registry.breakpoints.value)
                 }
             },
