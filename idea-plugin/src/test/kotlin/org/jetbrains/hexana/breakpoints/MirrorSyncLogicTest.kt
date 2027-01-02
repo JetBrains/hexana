@@ -197,6 +197,27 @@ class MirrorSyncLogicTest : UsefulTestCase() {
         assertEquals("the state of a seeded entry is not known, so it is sent once", listOf("bp-1" to false), mirrored)
     }
 
+    /** After a reload of the XBreakpoints, only those that are still there are mirrored, and their state is not known. */
+    fun testRestart_forgetsMissingAndResendsState() {
+        val creates = mutableListOf<String>()
+        val removes = mutableListOf<String>()
+        val mirrored = mutableListOf<Pair<String, Boolean>>()
+        val logic = MirrorSyncLogic({ creates.add(it) }, { removes.add(it) }, { _, _ -> }, { id, en -> mirrored.add(id to en) })
+        val all = listOf(makeBp("missing"), makeBp("present"))
+        logic.onRegistryUpdate(all)
+        creates.clear()
+
+        logic.restart(listOf("present"))
+        assertFalse(logic.isMirrored("missing"))
+        assertTrue(logic.isMirrored("present"))
+        logic.onRegistryUpdate(all)
+        logic.onRegistryUpdate(all)
+
+        assertEquals("the missing one is created once", listOf("missing"), creates)
+        assertEquals("the present one gets its state once", listOf("present" to true), mirrored)
+        assertEquals(emptyList<String>(), removes)
+    }
+
     // ---- An event from another thread is a user's change, not an echo ----
 
     fun testChangeFromOtherThreadDuringSync() {

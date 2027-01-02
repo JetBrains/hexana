@@ -1,15 +1,6 @@
 package org.jetbrains.hexana.breakpoints
 
-import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.io.FileUtil
-import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import com.intellij.xdebugger.XDebuggerManager
-import com.intellij.xdebugger.breakpoints.XBreakpoint
-import com.intellij.xdebugger.breakpoints.XBreakpointType
-import java.nio.file.Path
-import kotlin.io.path.createDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -18,14 +9,9 @@ import kotlin.io.path.writeText
  * what it wrote: one of two breakpoints was disabled in the Breakpoints dialog, then the IDE was restarted once. On that restart
  * the old version lost the ids of both XBreakpoints and created them again, always enabled.
  */
-class BreakpointUpgradeTest : BasePlatformTestCase() {
-    private lateinit var settings: Path
-    private val workspace get() = settings.resolve("workspace.xml")
-    private val registryFile get() = settings.resolve("hexanaBinaryBreakpoints.xml")
-
+class BreakpointUpgradeTest : BreakpointProjectTestCase() {
     override fun setUp() {
         super.setUp()
-        settings = FileUtil.createTempDirectory("breakpoint-upgrade", null).toPath().resolve(".idea").createDirectory()
         workspace.writeText(OLD_WORKSPACE)
         registryFile.writeText(OLD_REGISTRY)
     }
@@ -97,32 +83,8 @@ class BreakpointUpgradeTest : BasePlatformTestCase() {
         }
     }
 
-    /** One run of the IDE. The settings are saved at its end. */
-    private fun inProject(check: (Project) -> Unit) {
-        val project = PlatformTestUtil.loadAndOpenProject(settings.parent, testRootDisposable)
-        try {
-            project.service<XBreakpointMirror>()
-            PlatformTestUtil.waitWithEventsDispatching(
-                "both stores have the same breakpoints",
-                { findXbps(project).map { it.properties?.registryId }.toSet() == registry(project).keys },
-                10,
-            )
-            check(project)
-            PlatformTestUtil.saveProject(project, true)
-        } finally {
-            PlatformTestUtil.forceCloseProjectWithoutSaving(project)
-        }
-        assertTrue("the breakpoints are saved", DISABLED in workspace.readText())
-    }
-
     private fun registry(project: Project) =
         BinaryBreakpointRegistry.getInstance(project).breakpoints.value.associate { it.id to it.enabled }
-
-    private fun xbps(project: Project) = findXbps(project).associate { it.properties.registryId to it.isEnabled }
-
-    private fun findXbps(project: Project): Collection<XBreakpoint<HexanaBinaryBreakpointProperties>> =
-        XDebuggerManager.getInstance(project).breakpointManager
-            .getBreakpoints(XBreakpointType.EXTENSION_POINT_NAME.findExtensionOrFail(HexanaBinaryBreakpointType::class.java))
 
     private companion object {
         const val DISABLED = "cd6fdbd2-5ff4-4bf8-be91-3f01f9d0081a"

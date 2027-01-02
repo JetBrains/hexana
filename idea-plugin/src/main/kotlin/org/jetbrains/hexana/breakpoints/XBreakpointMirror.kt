@@ -1,6 +1,8 @@
 package org.jetbrains.hexana.breakpoints
 
+import com.intellij.configurationStore.BatchUpdateListener
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import org.jetbrains.hexana.HexanaLog
 import org.jetbrains.hexana.shared.BinaryBreakpoint
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Pure sync-logic for mirroring [BinaryBreakpoint] registry entries to/from
@@ -128,11 +131,21 @@ class MirrorSyncLogic(
     fun seedMirrored(ids: Collection<String>) {
         synchronized(mirrored) { ids.forEach { mirrored[it] = null } }
     }
+
+    /** Like [seedMirrored], but forgets all other ids, so the next update creates those that the registry still has. */
+    fun restart(ids: Collection<String>) {
+        synchronized(mirrored) {
+            mirrored.clear()
+            changedElsewhere.clear()
+            ids.forEach { mirrored[it] = null }
+        }
+    }
 }
 
 /**
- * Makes the enabled state equal in both stores when the project is opened. The registry wins: its file can have changed while
- * the project was closed, and the platform writes the XBreakpoints to disk less often than the registry.
+ * Makes the enabled state equal in both stores when the project is opened or `workspace.xml` is loaded again. The registry
+ * wins: its file can have changed while the project was closed, and the platform writes the XBreakpoints to disk less often
+ * than the registry.
  *
  * The exception is a disabled XBreakpoint without [HexanaBinaryBreakpointProperties.enabledInSync] whose entry is not stale.
  * An older version wrote it, and only the user can have disabled it.
@@ -176,6 +189,11 @@ internal fun findOrphans(
  * removal under the lock of its breakpoint manager. The listener therefore takes
  * no read or write action and never waits for the EDT.
  *
+ * When `workspace.xml` changes on disk, the platform removes all XBreakpoints and
+ * adds those of the file, within a batch update. A removal during a batch is
+ * therefore not taken for a user's, and after the batch the registry restores what
+ * is missing.
+ *
  * Must be started eagerly; register as a [com.intellij.openapi.startup.ProjectActivity]
  * or via the `<projectService>` eager-init mechanism.
  */
@@ -198,6 +216,9 @@ final class XBreakpointMirror(private val project: Project) {
         onSyncNeeded = { syncLater() },
     )
 
+    /** Above 0 while the platform loads changed settings files again. */
+    private val batchDepth = AtomicInteger()
+
     companion object {
         fun getInstance(project: Project): XBreakpointMirror = project.service()
     }
@@ -206,15 +227,9 @@ final class XBreakpointMirror(private val project: Project) {
         if (type == null) {
             HexanaLog.LOG.warn("XBreakpointMirror: HexanaBinaryBreakpointType not found; mirroring disabled")
         } else {
-            // Reconcile existing XBreakpoints on startup: seed logic with known mirrors.
-            val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
-            val existing = xbpManager.getBreakpoints(type).mapNotNull { xbp ->
-                xbp.properties?.registryId?.takeIf { it.isNotBlank() }
-            }
-            logic.seedMirrored(existing)
-
             // Observe platform breakpoint changes.
-            project.messageBus.connect().subscribe(
+            val connection = project.messageBus.connect()
+            connection.subscribe(
                 XBreakpointListener.TOPIC,
                 object : XBreakpointListener<XBreakpoint<*>> {
                     override fun breakpointChanged(xbp: XBreakpoint<*>) {
@@ -224,6 +239,7 @@ final class XBreakpointMirror(private val project: Project) {
                     }
 
                     override fun breakpointRemoved(xbp: XBreakpoint<*>) {
+                        if (batchDepth.get() > 0) return
                         val props = (xbp.properties as? HexanaBinaryBreakpointProperties) ?: return
                         val id = props.registryId.takeIf { it.isNotBlank() } ?: return
                         // The registry first: a sync that runs in between would otherwise create the breakpoint again.
@@ -233,21 +249,63 @@ final class XBreakpointMirror(private val project: Project) {
                 },
             )
 
-            reconcileEnabled(registry, xbpManager.getBreakpoints(type))
-
-            for (xbp in findOrphans(registry, xbpManager.getBreakpoints(type))) {
-                ApplicationManager.getApplication().invokeLater {
-                    com.intellij.openapi.application.runWriteAction {
-                        xbpManager.removeBreakpoint(xbp)
+            connection.subscribe(
+                BatchUpdateListener.TOPIC,
+                object : BatchUpdateListener {
+                    override fun onBatchUpdateStarted() {
+                        batchDepth.incrementAndGet()
                     }
-                }
-            }
+
+                    override fun onBatchUpdateFinished() {
+                        // The mirror can be created within a batch, and then sees only its end.
+                        if (batchDepth.updateAndGet { maxOf(it - 1, 0) } == 0) restoreLater()
+                    }
+                },
+            )
+
+            adoptXBreakpoints()
 
             // Observe registry and sync to platform.
             registry.breakpoints
                 .onEach { syncLater() }
                 .launchIn(scope)
         }
+    }
+
+    /** Takes over the XBreakpoints that the platform has loaded from its file, at project open and after a reload. */
+    private fun adoptXBreakpoints() {
+        val t = type ?: return
+        val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
+        val xbps = xbpManager.getBreakpoints(t)
+        logic.restart(xbps.mapNotNull { xbp -> xbp.properties?.registryId?.takeIf { it.isNotBlank() } })
+        reconcileEnabled(registry, xbps)
+        for (xbp in findOrphans(registry, xbps)) {
+            ApplicationManager.getApplication().invokeLater(
+                {
+                    // A reload since then can have replaced the XBreakpoint or brought its entry back.
+                    if (xbp !in findOrphans(registry, xbpManager.getBreakpoints(t))) return@invokeLater
+                    com.intellij.openapi.application.runWriteAction {
+                        xbpManager.removeBreakpoint(xbp)
+                    }
+                },
+                project.disposed,
+            )
+        }
+    }
+
+    /** A batch can end on any thread, so the work is queued for the EDT, where it cannot overlap with a sync. */
+    private fun restoreLater() {
+        ApplicationManager.getApplication().invokeLater(
+            {
+                // The end of a newer batch queues this again.
+                if (batchDepth.get() == 0) {
+                    adoptXBreakpoints()
+                    logic.onRegistryUpdate(registry.breakpoints.value)
+                }
+            },
+            ModalityState.nonModal(),
+            project.disposed,
+        )
     }
 
     /** The sync reads the value of the registry when it runs, because an earlier one can be older than a change made since. */
@@ -287,36 +345,46 @@ final class XBreakpointMirror(private val project: Project) {
 
     private fun createXbp(registryId: String) {
         val t = type ?: return
-        ApplicationManager.getApplication().invokeLater {
-            // The entry can be gone or changed since the sync that asked for the XBreakpoint.
-            val entry = registry.breakpoints.value.firstOrNull { it.id == registryId } ?: return@invokeLater
-            com.intellij.openapi.application.runWriteAction {
-                try {
-                    val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
-                    val props = HexanaBinaryBreakpointProperties().also {
-                        it.registryId = registryId
-                        it.enabledInSync = true
+        ApplicationManager.getApplication().invokeLater(
+            {
+                // The entry can be gone or changed since the sync that asked for the XBreakpoint.
+                val entry = registry.breakpoints.value.firstOrNull { it.id == registryId } ?: return@invokeLater
+                com.intellij.openapi.application.runWriteAction {
+                    try {
+                        // A reload since then can have brought the XBreakpoint back.
+                        if (findXbp(registryId) != null) return@runWriteAction
+                        val xbpManager = XDebuggerManager.getInstance(project).breakpointManager
+                        val props = HexanaBinaryBreakpointProperties().also {
+                            it.registryId = registryId
+                            it.enabledInSync = true
+                        }
+                        xbpManager.addBreakpoint(t, props).isEnabled = entry.enabled
+                        logic.seedMirrored(listOf(registryId))
+                    } catch (e: Exception) {
+                        HexanaLog.LOG.warn("XBreakpointMirror: failed to create XBreakpoint for $registryId", e)
                     }
-                    xbpManager.addBreakpoint(t, props).isEnabled = entry.enabled
-                    logic.seedMirrored(listOf(registryId))
-                } catch (e: Exception) {
-                    HexanaLog.LOG.warn("XBreakpointMirror: failed to create XBreakpoint for $registryId", e)
                 }
-            }
-        }
+            },
+            project.disposed,
+        )
     }
 
     private fun removeXbp(registryId: String) {
-        ApplicationManager.getApplication().invokeLater {
-            com.intellij.openapi.application.runWriteAction {
-                try {
-                    val xbp = findXbp(registryId) ?: return@runWriteAction
-                    XDebuggerManager.getInstance(project).breakpointManager.removeBreakpoint(xbp)
-                } catch (e: Exception) {
-                    HexanaLog.LOG.warn("XBreakpointMirror: failed to remove XBreakpoint for $registryId", e)
+        ApplicationManager.getApplication().invokeLater(
+            {
+                com.intellij.openapi.application.runWriteAction {
+                    try {
+                        // A reload since then can have brought the entry back.
+                        if (registry.breakpoints.value.any { it.id == registryId }) return@runWriteAction
+                        val xbp = findXbp(registryId) ?: return@runWriteAction
+                        XDebuggerManager.getInstance(project).breakpointManager.removeBreakpoint(xbp)
+                    } catch (e: Exception) {
+                        HexanaLog.LOG.warn("XBreakpointMirror: failed to remove XBreakpoint for $registryId", e)
+                    }
                 }
-            }
-        }
+            },
+            project.disposed,
+        )
     }
 
     fun dispose() {
