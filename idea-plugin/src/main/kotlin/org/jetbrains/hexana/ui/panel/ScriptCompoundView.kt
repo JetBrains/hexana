@@ -170,7 +170,8 @@ internal fun ScriptCompoundView(
             val idx = selectedIndex
             when {
                 idx < slices.size -> SliceTabContent(
-                    session = session,
+                    fetchPage = session::fetchPage,
+                    consoleSnapshot = session::consoleSnapshot,
                     model = sliceModels[idx],
                     sliceInfo = slices[idx],
                     hexState = hexState,
@@ -199,7 +200,8 @@ internal fun ScriptCompoundView(
 internal fun ProviderTabContent(binding: ScriptTabBinding, hexState: HexViewStateHolder?) {
     val model = remember(binding) { SliceTabModel(binding.tab) }
     SliceTabContent(
-        session = binding.session,
+        fetchPage = binding.session::fetchPage,
+        consoleSnapshot = binding.session::consoleSnapshot,
         model = model,
         sliceInfo = binding.tab,
         hexState = hexState,
@@ -209,8 +211,9 @@ internal fun ProviderTabContent(binding: ScriptTabBinding, hexState: HexViewStat
 }
 
 @Composable
-private fun SliceTabContent(
-    session: HexanaScriptSession,
+internal fun SliceTabContent(
+    fetchPage: (sliceName: String, offset: Int, limit: Int) -> SlicePageResult,
+    consoleSnapshot: () -> List<ScriptConsoleEntry>,
     model: SliceTabModel,
     sliceInfo: SliceRegistrationInfo,
     hexState: HexViewStateHolder?,
@@ -218,16 +221,18 @@ private fun SliceTabContent(
 ) {
     var rows by remember(model) { mutableStateOf(model.rows.toList()) }
     var sortCapped by remember(model) { mutableStateOf(model.sortCapped) }
-    var isLoading by remember(model) { mutableStateOf(!model.fullyLoaded && !model.hasError) }
+    var isLoading by remember(model) { mutableStateOf(!model.hasPage && !model.hasError) }
     var hasError by remember(model) { mutableStateOf(model.hasError) }
 
-    // Load the first page on first composition for this tab (if not yet fetched).
-    LaunchedEffect(model) {
-        if (model.nextOffset == null || model.hasError) {
+    // The only place that fetches, so a table on screen never asks for the same page twice. It runs for the first page and,
+    // when "Load more" sets isLoading, for the next one. A fetch that is cancelled still runs to its end, but applies nothing.
+    LaunchedEffect(model, isLoading) {
+        if (!isLoading) return@LaunchedEffect
+        if (model.fullyLoaded || model.hasError) {
             isLoading = false
             return@LaunchedEffect
         }
-        fetchAndApply(session, model, sliceInfo) { entries ->
+        fetchAndApply(fetchPage, consoleSnapshot, model, sliceInfo) { entries ->
             rows = model.rows.toList()
             sortCapped = model.sortCapped
             hasError = model.hasError
@@ -309,36 +314,21 @@ private fun SliceTabContent(
                 fontSize = 12.sp,
             )
         }
-
-        // Triggered when the user clicks "Load more" and isLoading flips to true.
-        LaunchedEffect(isLoading) {
-            if (!isLoading) return@LaunchedEffect
-            if (model.fullyLoaded || model.hasError) {
-                isLoading = false
-                return@LaunchedEffect
-            }
-            fetchAndApply(session, model, sliceInfo) { entries ->
-                rows = model.rows.toList()
-                sortCapped = model.sortCapped
-                hasError = model.hasError
-                onConsoleFetched(entries)
-            }
-            isLoading = false
-        }
     }
 }
 
 /** Fetches one page on Dispatchers.IO and delivers results on the main thread. */
 private suspend fun fetchAndApply(
-    session: HexanaScriptSession,
+    fetchPage: (sliceName: String, offset: Int, limit: Int) -> SlicePageResult,
+    consoleSnapshot: () -> List<ScriptConsoleEntry>,
     model: SliceTabModel,
     sliceInfo: SliceRegistrationInfo,
     onDone: (List<ScriptConsoleEntry>) -> Unit,
 ) {
     val offset = model.nextOffset ?: return
     withContext(Dispatchers.IO) {
-        val result = session.fetchPage(sliceInfo.name, offset, SLICE_FETCH_LIMIT)
-        val entries = session.consoleSnapshot()
+        val result = fetchPage(sliceInfo.name, offset, SLICE_FETCH_LIMIT)
+        val entries = consoleSnapshot()
         withContext(Dispatchers.Main) {
             when (result) {
                 is SlicePageResult.Ok -> model.applyPage(result.page)
