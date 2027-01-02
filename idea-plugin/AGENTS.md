@@ -31,6 +31,8 @@ Read these files before making structural changes:
   - native-binary IDE helpers that aren't editor panels — currently `NativeDebugCompanionScanner.kt` (ELF build-id / debuglink, Mach-O UUID + dSYM, PE CodeView/PDB, plus nearby `.debug`/`.dbg`/core sweep).
 - `debugger/api/` and `src/native-debug/`:
   - debugging of native programs for other language plugins. The contract (`NativeDebugProvider`) is in `main`; the lldb-dap session is the content module `org.jetbrains.hexana.nativeDebug`, the only code that may use `com.intellij.platform.dap`. The tests also run in other IDEs: `testNativeDebugOn263`, `testNativeDebugOnFloor`, `testNativeDebugWithoutDap`.
+- `src/task-context/`:
+  - the content module `org.jetbrains.hexana.taskContext`, which keeps the binary breakpoints when the platform restores a saved context on a branch or task switch. It is the only code that may use `intellij.platform.tasks`.
 - `wat/`:
   - WAT language support, syntax highlighting, navigation, resolve, inspections/filtering.
 - `wit/`:

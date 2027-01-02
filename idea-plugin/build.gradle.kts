@@ -85,6 +85,10 @@ dependencies {
         bundledModules("intellij.platform.smRunner", "intellij.platform.testRunner")
         // The platform's client for the Debug Adapter Protocol. Only src/native-debug may use it.
         bundledModules("intellij.platform.dap")
+        // The contexts that the platform saves and restores on a branch or task switch. Only src/task-context may use the
+        // first module. The other two implement it and are for tests only.
+        bundledModules("intellij.platform.tasks")
+        testBundledModules("intellij.platform.tasks.impl", "intellij.platform.tasks.impl.debugger")
         // Java / Maven / Gradle / JavaScript ship only in IntelliJ IDEA. Other IDEs (CLion,
         // RustRover via -PtestIdeType) don't bundle them, and `bundledPlugins` has no
         // "optional" form — requesting them there fails intellijPlatformRuntimeClasspath
@@ -566,6 +570,31 @@ tasks.withType<PrepareSandboxTask>().configureEach {
     }
 }
 
+// Keeps the binary breakpoints when the platform restores a saved context, for example on a branch switch. A content module
+// like suiteRunner, so that an IDE without intellij.platform.tasks skips only this part.
+val taskContext: SourceSet = sourceSets.create("taskContext") {
+    kotlin {
+        srcDir("src/task-context/kotlin")
+    }
+    resources.srcDir("src/task-context/resources")
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+}
+
+kotlin.target.compilations.named("taskContext") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
+val taskContextJar = tasks.register<Jar>("taskContextJar") {
+    archiveFileName.set("org.jetbrains.hexana.taskContext.jar")
+    from(taskContext.output)
+}
+
+tasks.withType<PrepareSandboxTask>().configureEach {
+    from(taskContextJar) {
+        into(pluginName.map { "$it/lib/modules" })
+    }
+}
+
 // Driver @Remote probes for ui-driver-tests: a companion plugin of their own (org.jetbrains.hexana.uitest), so that
 // no test code ships in the Hexana ZIP. Like suiteRunner, a friend of main.
 val uiTestProbes: SourceSet = sourceSets.create("uiTestProbes") {
@@ -580,10 +609,11 @@ kotlin.target.compilations.named("uiTestProbes") {
 }
 
 // The idea-plugin unit tests exercise the suite run configuration and native debugging classes and the UI-test probes
-// directly (including internal declarations, hence the friend-path association).
+// directly (including internal declarations, hence the friend-path association). The platform finds taskContext through its
+// descriptor.
 sourceSets.test {
-    compileClasspath += suiteRunner.output + nativeDebug.output + uiTestProbes.output
-    runtimeClasspath += suiteRunner.output + nativeDebug.output + uiTestProbes.output
+    compileClasspath += suiteRunner.output + nativeDebug.output + taskContext.output + uiTestProbes.output
+    runtimeClasspath += suiteRunner.output + nativeDebug.output + taskContext.output + uiTestProbes.output
 }
 kotlin.target.compilations.named("test") {
     associateWith(kotlin.target.compilations.getByName("suiteRunner"))

@@ -1,0 +1,12 @@
+<idea-plugin package="org.jetbrains.hexana.breakpoints.context">
+    <dependencies>
+        <module name="intellij.platform.tasks"/>
+    </dependencies>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- First, so that it runs before the platform's provider for breakpoints. That one has no id, so
+             order="before ..." is not possible. -->
+        <tasks.contextProvider order="first"
+                               implementation="org.jetbrains.hexana.breakpoints.context.BinaryBreakpointContextProvider"/>
+    </extensions>
+</idea-plugin>

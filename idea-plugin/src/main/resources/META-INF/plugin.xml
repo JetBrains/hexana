@@ -96,6 +96,9 @@
         <!-- Debugging of native programs for language plugins, through the platform's DAP client.
              Skipped where the IDE has no intellij.platform.dap. -->
         <module name="org.jetbrains.hexana.nativeDebug"/>
+        <!-- Keeps the breakpoints in binary views on a branch or task switch.
+             Skipped where the IDE has no intellij.platform.tasks. -->
+        <module name="org.jetbrains.hexana.taskContext"/>
     </content>
 
     <!-- Extension points defined by the plugin.
