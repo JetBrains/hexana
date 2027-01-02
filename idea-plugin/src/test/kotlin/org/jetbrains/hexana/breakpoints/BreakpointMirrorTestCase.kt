@@ -1,10 +1,13 @@
 package org.jetbrains.hexana.breakpoints
 
+import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.xmlb.XmlSerializer
 import com.intellij.xdebugger.XDebuggerManager
 import com.intellij.xdebugger.breakpoints.XBreakpoint
 import com.intellij.xdebugger.breakpoints.XBreakpointType
+import org.jdom.Element
 import org.jetbrains.hexana.shared.BinaryAnchor
 import org.jetbrains.hexana.shared.BinaryBreakpoint
 import org.jetbrains.hexana.shared.BinaryIdentity
@@ -40,7 +43,10 @@ abstract class BreakpointMirrorTestCase : BasePlatformTestCase() {
     private fun clearStores() {
         registry.loadState(BinaryBreakpointRegistryState())
         settle()
-        assertEquals("the stores are empty", emptyList<Any>(), xbps())
+        val left = xbps().toList()
+        // Otherwise all later tests of the light project would fail too.
+        left.forEach(manager::removeBreakpoint)
+        assertEquals("the stores are empty", emptyList<Any>(), left)
     }
 
     protected fun xbps(): Collection<XBreakpoint<HexanaBinaryBreakpointProperties>> =
@@ -86,6 +92,17 @@ abstract class BreakpointMirrorTestCase : BasePlatformTestCase() {
         waitFor("the mirror removes it again") { xbpOrNull(last) == null }
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
     }
+
+    /** The class of the state is internal in the platform. */
+    @Suppress("UNCHECKED_CAST")
+    private val debugger get() = XDebuggerManager.getInstance(project) as PersistentStateComponent<Any>
+
+    /** The XBreakpoints as `workspace.xml` stores them. */
+    protected fun storedXbps(): Element = XmlSerializer.serialize(debugger.state!!)
+
+    /** Replaces all XBreakpoints by the [stored] ones, as the platform does when it reads the file. */
+    protected fun loadXbps(stored: Element) =
+        debugger.loadState(XmlSerializer.deserialize(stored.clone(), debugger.state!!.javaClass))
 
     protected fun waitFor(what: String, condition: () -> Boolean) = PlatformTestUtil.waitWithEventsDispatching(what, condition, 10)
 }
