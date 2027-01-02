@@ -12,7 +12,9 @@ import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import kotlinx.coroutines.CoroutineExceptionHandler
 import org.jetbrains.hexana.mcp.scripting.HexanaScriptDiagnostic
+import org.jetbrains.hexana.mcp.scripting.HexanaScriptSessionClosedException
 import org.jetbrains.hexana.mcp.scripting.SliceCellValue
 import org.jetbrains.hexana.mcp.scripting.SlicePage
 import org.jetbrains.hexana.mcp.scripting.SlicePageError
@@ -25,6 +27,7 @@ import org.jetbrains.jewel.bridge.theme.SwingBridgeTheme
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -40,6 +43,7 @@ class SliceTabContentTest : BasePlatformTestCase() {
     private var shown by mutableStateOf(true)
     private var selected by mutableIntStateOf(0)
     private var frames = 0L
+    private val uncaught = CopyOnWriteArrayList<Throwable>()
 
     @Test
     fun firstLoad_showsEachRowOnce() = withTabs(Slice("a", total = 4, pageSize = 10)) { tabs ->
@@ -151,6 +155,41 @@ class SliceTabContentTest : BasePlatformTestCase() {
         assertEquals(listOf("a@0"), tabs.calls())
     }
 
+    @Test
+    fun closedSessionOnFirstLoad_showsAnErrorRow() = withTabs(Slice("a", total = 4, pageSize = 2, closedAt = 0)) { tabs ->
+        tabs.settle(pages = 1)
+
+        assertEquals(listOf(CLOSED_ROW), tabs.rows(0))
+    }
+
+    @Test
+    fun closedSessionOnLoadMore_keepsTheRowsAndShowsAnErrorRow() = withTabs(
+        Slice("a", total = 4, pageSize = 2, closedAt = 2),
+        Slice("b", total = 2, pageSize = 10),
+    ) { tabs ->
+        tabs.settle(pages = 1)
+        tabs.clickLoadMore()
+
+        assertEquals(listOf("a0", "a1", CLOSED_ROW), tabs.rows(0))
+
+        // The view still works: another table loads.
+        selected = 1
+        tabs.settle(pages = 3)
+        assertEquals(listOf("b0", "b1"), tabs.rows(1))
+    }
+
+    /** A cancellation is an IllegalStateException too, and must not become an error row. */
+    @Test
+    fun cancelledFetch_addsNoRow() = withTabs(Slice("a", total = 4, pageSize = 2, cancelledAt = 0)) { tabs ->
+        tabs.drawUntil { tabs.calls().isNotEmpty() }
+        repeat(50) {
+            tabs.draw()
+            Thread.sleep(5)
+        }
+
+        assertEquals(emptyList<String>(), tabs.rows(0))
+    }
+
     private class Slice(
         val name: String,
         val total: Int,
@@ -158,6 +197,9 @@ class SliceTabContentTest : BasePlatformTestCase() {
         /** The fetch of this offset waits for [release]. */
         val heldAt: Int? = null,
         val fails: Boolean = false,
+        /** The fetch of this offset finds the session closed. */
+        val closedAt: Int? = null,
+        val cancelledAt: Int? = null,
     ) {
         val info = SliceRegistrationInfo(
             name = name,
@@ -170,6 +212,8 @@ class SliceTabContentTest : BasePlatformTestCase() {
 
         fun page(offset: Int): SlicePageResult {
             if (offset == heldAt) check(release.await(TIMEOUT_MILLIS.toLong(), TimeUnit.MILLISECONDS)) { "$name@$offset was not released" }
+            if (offset == closedAt) throw HexanaScriptSessionClosedException()
+            if (offset == cancelledAt) throw CancellationException("cancelled")
             if (fails) return SlicePageResult.Err(SlicePageError(HexanaScriptDiagnostic(code = "RUNTIME_ERROR", message = "boom")))
             val end = minOf(offset + pageSize, total)
             val rows = (offset until end).map { SliceRow(anchor = null, cells = listOf(SliceCellValue("$name$it"))) }
@@ -208,7 +252,11 @@ class SliceTabContentTest : BasePlatformTestCase() {
 
         private fun fetchPage(name: String, offset: Int, limit: Int): SlicePageResult {
             calls += "$name@$offset"
-            return slices.single { it.name == name }.page(offset).also { returned.incrementAndGet() }
+            try {
+                return slices.single { it.name == name }.page(offset)
+            } finally {
+                returned.incrementAndGet()
+            }
         }
 
         fun release(tab: Int) = slices[tab].release.countDown()
@@ -216,6 +264,7 @@ class SliceTabContentTest : BasePlatformTestCase() {
         fun draw() {
             Snapshot.sendApplyNotifications()
             uiThread.runTasks()
+            uncaught.firstOrNull()?.let { throw AssertionError("uncaught in the composition: $it", it) }
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             scene.render(frames++ * 16_000_000L).close()
         }
@@ -284,7 +333,7 @@ class SliceTabContentTest : BasePlatformTestCase() {
     }
 
     private fun withTabs(vararg slices: Slice, test: (Tabs) -> Unit) {
-        val scene = newDrawnScene(this, WIDTH, HEIGHT, uiThread)
+        val scene = newDrawnScene(this, WIDTH, HEIGHT, uiThread + CoroutineExceptionHandler { _, e -> uncaught += e })
         try {
             val tabs = Tabs(slices.toList(), scene)
             tabs.show()
@@ -301,6 +350,8 @@ class SliceTabContentTest : BasePlatformTestCase() {
         const val HEIGHT = 300
         val QUIET_NANOS = TimeUnit.MILLISECONDS.toNanos(300)
         const val QUIET_FRAMES = 20
+        const val CLOSED_ROW =
+            "script error: The script was stopped, for example because it ran too long. Refresh the tab or reopen the file to run it again."
         const val TIMEOUT_MILLIS = 20_000
     }
 }

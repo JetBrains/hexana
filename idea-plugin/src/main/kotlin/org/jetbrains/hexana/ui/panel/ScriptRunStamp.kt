@@ -189,12 +189,14 @@ internal fun SliceRegistrationInfo.displayName(): String =
  * Chooses [ScriptRenderMode] from the initial result metadata.
  *
  * [Compound] when at least one slice or one check was registered. [Legacy]
- * when neither was registered (v1 scripts with pure print output).
+ * when neither was registered (v1 scripts with pure print output), and when the session
+ * is not alive: the eval failed, and only the legacy view shows why.
  */
 internal fun renderModeFor(
     slices: List<SliceRegistrationInfo>,
     checks: List<CheckRegistrationInfo>,
-): ScriptRenderMode = if (slices.isNotEmpty() || checks.isNotEmpty()) {
+    sessionAlive: Boolean,
+): ScriptRenderMode = if (sessionAlive && (slices.isNotEmpty() || checks.isNotEmpty())) {
     ScriptRenderMode.Compound
 } else {
     ScriptRenderMode.Legacy

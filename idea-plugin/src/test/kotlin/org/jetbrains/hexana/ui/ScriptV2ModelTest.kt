@@ -247,25 +247,25 @@ class ScriptV2ModelTest : UsefulTestCase() {
 
     fun testRenderModeSlicesOnly() {
         val slices = listOf(sliceInfo())
-        val mode = renderModeFor(slices, emptyList())
+        val mode = renderModeFor(slices, emptyList(), sessionAlive = true)
         assertEquals("slices-only -> Compound", ScriptRenderMode.Compound, mode)
     }
 
     fun testRenderModeChecksOnly() {
         val checks = listOf(CheckRegistrationInfo(id = "user:a", severity = CheckSeverity.ERROR, description = null))
-        val mode = renderModeFor(emptyList(), checks)
+        val mode = renderModeFor(emptyList(), checks, sessionAlive = true)
         assertEquals("checks-only -> Compound", ScriptRenderMode.Compound, mode)
     }
 
     fun testRenderModeBoth() {
         val slices = listOf(sliceInfo())
         val checks = listOf(CheckRegistrationInfo(id = "user:a", severity = CheckSeverity.WARNING, description = null))
-        val mode = renderModeFor(slices, checks)
+        val mode = renderModeFor(slices, checks, sessionAlive = true)
         assertEquals("slices + checks -> Compound", ScriptRenderMode.Compound, mode)
     }
 
     fun testRenderModeNeither() {
-        val mode = renderModeFor(emptyList(), emptyList())
+        val mode = renderModeFor(emptyList(), emptyList(), sessionAlive = true)
         assertEquals("neither -> Legacy", ScriptRenderMode.Legacy, mode)
     }
 
